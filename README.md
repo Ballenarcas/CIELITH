@@ -17,7 +17,7 @@ A self-hosted personal AI agent being built around four promises:
 
 | Area | State |
 |---|---|
-| Chat with streamed replies and saved conversations | Works with OpenAI. Anthropic is implemented but not selectable until its models are verified |
+| Chat with streamed replies and saved conversations | Works with Anthropic and OpenAI; needs your own API key |
 | Monthly budget | The worst case of each request is priced before sending it |
 | Tasks, by hand or through the assistant | Works; the assistant's changes can be undone |
 | Memory | The assistant saves lasting facts you state; you can edit or undo them |

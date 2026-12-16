@@ -1,8 +1,10 @@
 """Test doubles for the AI layer. Nothing here talks to a real provider."""
 
+import json
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
+from app.ai.pricing import Catalog, load_catalog
 from app.ai.providers.base import (
     ChatProvider,
     Completed,
@@ -18,7 +20,7 @@ from app.ai.providers.base import (
 class FakeProvider:
     """Replays scripted events; an exception in the script is raised at that point."""
 
-    # "openai" is the default provider; Anthropic is not selectable yet.
+    # "openai" is the default provider.
     def __init__(
         self,
         name: str = "openai",
@@ -80,6 +82,22 @@ def ask_tools(
         )
     )
     return events
+
+
+def catalog_with_unverified_anthropic() -> Catalog:
+    """The shipped catalog as it would be with Anthropic models nobody has checked."""
+    document = json.loads(load_catalog().model_dump_json(exclude={"fx"}))
+    for model in document["providers"]["anthropic"]["models"]:
+        for key in ("context_window_tokens", "max_output_tokens", "reasoning_efforts"):
+            model[key] = None
+        model["default_reasoning_effort"] = None
+        model["verification"] = {
+            "metadata": "unverified",
+            "live_access": "unverified",
+            "last_checked_on": None,
+            "source": None,
+        }
+    return Catalog.model_validate(document)
 
 
 class FakeRegistry:

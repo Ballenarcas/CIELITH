@@ -1,3 +1,4 @@
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -10,30 +11,52 @@ from app.ai.providers.base import (
     StopReason,
     StreamEvent,
     TextDelta,
+    ToolCall,
     Usage,
     checked_token_count,
     normalize_sdk_error,
 )
 
-_STOP_REASONS: dict[str, StopReason] = {"max_tokens": "max_tokens", "refusal": "refusal"}
+_STOP_REASONS: dict[str, StopReason] = {
+    "max_tokens": "max_tokens",
+    "refusal": "refusal",
+    "tool_use": "tool_calls",
+}
 
 
 def _input_params(request: GenerationRequest) -> dict[str, Any]:
     """What the model reads, shared by generation and counting so the two cannot diverge."""
-    if request.tools or request.tool_rounds:
-        # Tools are implemented for OpenAI only. Refusing is safer than
-        # sending a request the user believes has tools and silently does not.
-        raise ProviderError("invalid_request", "anthropic", "tools are not supported")
+    messages: list[dict[str, Any]] = [
+        {"role": m.role, "content": m.content} for m in request.messages
+    ]
+    for round_ in request.tool_rounds:
+        # The whole assistant turn, thinking blocks included and unchanged: the API rejects
+        # edited ones. Every result of a round goes in one user message.
+        messages.append({"role": "assistant", "content": list(round_.items)})
+        messages.append(
+            {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": r.call_id, "content": r.output}
+                    for r in round_.results
+                ],
+            }
+        )
     params: dict[str, Any] = {
         "model": request.model,
         "system": request.system,
-        "messages": [{"role": m.role, "content": m.content} for m in request.messages],
+        "messages": messages,
     }
+    if request.tools:
+        params["tools"] = [
+            {"name": t.name, "description": t.description, "input_schema": t.parameters}
+            for t in request.tools
+        ]
+        params["tool_choice"] = {"type": "auto" if request.allow_tool_calls else "none"}
     # Thinking is left at the model's default (adaptive). Effort is the supported way
     # to control how much the model thinks, and thinking is billed as output tokens.
-    # The request is the only source: None sends no effort, and
-    # the value is never a top-level `reasoning`. The catalog has no Anthropic effort
-    # vocabulary, so the value is not validated here.
+    # The request is the only source: None sends no effort, and the value is never a
+    # top-level `reasoning`. The catalog validates it against the model's own list.
     if request.reasoning_effort is not None:
         params["output_config"] = {"effort": request.reasoning_effort}
     return params
@@ -86,7 +109,17 @@ class AnthropicProvider:
             + (getattr(usage, "cache_creation_input_tokens", None) or 0)
             + (getattr(usage, "cache_read_input_tokens", None) or 0)
         )
+        stop = _STOP_REASONS.get(final.stop_reason or "", "end")
+        # A call cut off by the output limit may have incomplete arguments: only a turn that
+        # ended by asking for tools runs them.
+        content = tuple(final.content) if stop == "tool_calls" else ()
         yield Completed(
-            stop_reason=_STOP_REASONS.get(final.stop_reason or "", "end"),
+            stop_reason=stop,
             usage=Usage(input_tokens=input_tokens, output_tokens=usage.output_tokens),
+            tool_calls=tuple(
+                ToolCall(call_id=b.id, name=b.name, arguments=json.dumps(b.input))
+                for b in content
+                if b.type == "tool_use"
+            ),
+            continuation=content,
         )

@@ -2,6 +2,7 @@
 
 import asyncio
 import inspect
+import json
 from collections.abc import AsyncIterator
 from contextlib import nullcontext
 from dataclasses import replace
@@ -128,8 +129,7 @@ ANTHROPIC_PAYLOAD = {
     ],
     "timeout": 30.0,
 }
-# The Claude effort values; the catalog has no verified Anthropic vocabulary, so the adapter
-# passes the request's value through without validating it.
+# The Claude effort values. The catalog validates them, not the adapter.
 ANTHROPIC_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
 
@@ -344,9 +344,9 @@ def test_luna_turn_sends_the_catalog_effort_to_the_sdk(db: Session, user: User) 
 
 
 def test_model_without_a_default_effort_sends_none(db: Session, user: User) -> None:
-    # gpt-6-astra's documentation lists efforts but states no default: nothing is sent.
-    call = run_openai_turn(db, user, "gpt-6-astra")
-    assert call["model"] == "gpt-6-astra"
+    # gpt-6.3-astra's documentation lists efforts but states no default: nothing is sent.
+    call = run_openai_turn(db, user, "gpt-6.3-astra")
+    assert call["model"] == "gpt-6.3-astra"
     assert "reasoning" not in call
 
 
@@ -713,18 +713,63 @@ def test_openai_counts_the_tools_it_will_send() -> None:
     assert "include" not in counted  # an output option, not part of the input
 
 
-def test_anthropic_refuses_tools_instead_of_dropping_them() -> None:
+def anthropic_final_with(content: list[Any], stop: str = "tool_use") -> Any:
+    message = anthropic_final(stop)
+    message.content = content
+    return message
+
+
+THINKING = SimpleNamespace(type="thinking", thinking="", signature="sig")
+TOOL_USE = SimpleNamespace(type="tool_use", id="toolu_1", name="list_tasks", input={"q": "ñ"})
+
+
+def test_anthropic_offers_tools_and_returns_the_calls_with_the_blocks_to_resend() -> None:
+    client = FakeAnthropicClient(["Let me look."], anthropic_final_with([THINKING, TOOL_USE]))
+    events = collect(AnthropicProvider("unused", client=client), replace(REQUEST, tools=(TOOL,)))
+    completed = events[-1]
+    assert isinstance(completed, Completed) and completed.stop_reason == "tool_calls"
+    (call,) = completed.tool_calls
+    assert (call.call_id, call.name) == ("toolu_1", "list_tasks")
+    assert json.loads(call.arguments) == {"q": "ñ"}
+    assert completed.continuation == (THINKING, TOOL_USE)  # thinking goes back unchanged
+    assert client.calls[0]["tools"] == [
+        {
+            "name": "list_tasks",
+            "description": "List tasks.",
+            "input_schema": {"type": "object", "properties": {}},
+        }
+    ]
+    assert client.calls[0]["tool_choice"] == {"type": "auto"}
+
+
+def test_anthropic_resends_each_round_and_counts_the_same_input() -> None:
     counter = Counter(SimpleNamespace(input_tokens=5))
     provider, client = anthropic_with_counter(counter)
-    for request in (
-        replace(REQUEST, tools=(TOOL,)),
-        replace(REQUEST, tool_rounds=(ToolRound(items=(), results=()),)),
-    ):
-        with pytest.raises(ProviderError) as stream_error:
-            collect(provider, request)
-        with pytest.raises(ProviderError) as count_error:
-            count(provider, request)
-        assert stream_error.value.kind == count_error.value.kind == "invalid_request"
-    assert client.calls == [] and counter.calls == []  # nothing was sent
-    collect(provider, with_effort("low"))  # without tools it still works
-    assert len(client.calls) == 1
+    round_ = ToolRound(
+        items=(THINKING, TOOL_USE), results=(ToolResult("toolu_1", "a"), ToolResult("toolu_2", "b"))
+    )
+    request = replace(REQUEST, tools=(TOOL,), tool_rounds=(round_,), allow_tool_calls=False)
+    collect(provider, request)
+    assert count(provider, request) == 5
+    (sent,), (counted,) = client.calls, counter.calls
+    assert sent["messages"][-2:] == [
+        {"role": "assistant", "content": [THINKING, TOOL_USE]},
+        {
+            "role": "user",  # every result of the round in one message
+            "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_1", "content": "a"},
+                {"type": "tool_result", "tool_use_id": "toolu_2", "content": "b"},
+            ],
+        },
+    ]
+    assert sent["tool_choice"] == {"type": "none"}  # the last call must answer in text
+    assert counted == {k: v for k, v in sent.items() if k != "max_tokens"}
+
+
+def test_anthropic_never_runs_a_call_cut_off_by_the_output_limit() -> None:
+    client = FakeAnthropicClient([], anthropic_final_with([TOOL_USE], stop="max_tokens"))
+    (completed,) = collect(
+        AnthropicProvider("unused", client=client), replace(REQUEST, tools=(TOOL,))
+    )
+    assert isinstance(completed, Completed) and completed.stop_reason == "max_tokens"
+    assert completed.tool_calls == () and completed.continuation == ()
