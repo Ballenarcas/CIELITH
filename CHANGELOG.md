@@ -1,0 +1,33 @@
+# Changelog
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-16
+
+First tagged release.
+
+### Added
+
+- One-command demo with a simulated model and synthetic data: `docker compose -f docker-compose.demo.yml up --build`.
+- The model can be switched from the chat; the list shows the price of each one.
+- The assistant can read several calendars at once: separate their links with spaces in `CALENDAR_ICS_URL`.
+- Architecture Decision Records in `docs/adr/`.
+- Apache-2.0 license, contributing guide and security policy.
+
+### Changed
+
+- Updated ESLint to clear five advisories in development dependencies, one of them critical (`cross-spawn` on Windows).
+- CI also runs on `develop` and `release/*`, pins its actions, requires 95% backend coverage, scans the whole history for secrets, audits dependencies and uses the demo end to end.
+- The calendar tool reads any private iCal link. **Breaking:** rename the old calendar link and email variables in `.env` to `CALENDAR_ICS_URL` and `CALENDAR_ICS_USER_EMAIL`.
+
+### Fixed
+
+- Changes the assistant made within one clock tick could be listed out of order.
+- Every `app.cli` command, including `create-user`, crashed inside the Docker image.
+
+### Removed
+
+- Projects and notes, from the API, the assistant and the interface. **Destructive:** migration `0010` deletes their data.
+- Internal agent-workflow documents and the previous decision log, replaced by the ADRs.

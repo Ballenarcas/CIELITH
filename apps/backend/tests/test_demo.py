@@ -1,0 +1,97 @@
+"""Demo mode end to end through the API: the real tool loop with the simulated provider."""
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+from sqlalchemy.orm import Session
+
+from app import cli
+from app.ai.providers.base import ProviderError
+from app.ai.providers.registry import ProviderRegistry
+from app.core.config import Settings
+from app.demo import DEMO_EMAIL, DEMO_PASSWORD, seed_demo
+from app.modules.users.service import count_users
+from tests.conftest import login
+
+DEMO_CATALOG = Path(cli.__file__).parent / "ai" / "pricing.demo.json"
+
+
+@pytest.fixture(autouse=True)
+def _demo_env(_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEMO_MODE", "true")
+    monkeypatch.setenv("AI_DEFAULT_PROVIDER", "mock")
+    monkeypatch.setenv("AI_PRICING_FILE", str(DEMO_CATALOG))
+    # A real key must be ignored in demo mode.
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-real-key")
+
+
+def ask(client: TestClient, csrf: str, content: str) -> str:
+    headers = {"X-CSRF-Token": csrf}
+    conversation = client.post("/api/v1/conversations", json={}, headers=headers).json()["id"]
+    path = f"/api/v1/conversations/{conversation}/messages/stream"
+    res = client.post(path, json={"content": content}, headers=headers)
+    assert res.status_code == 200, res.text
+    assert "event: message_completed" in res.text, res.text
+    return res.text
+
+
+def test_demo_chat_lists_adds_and_remembers(client: TestClient, db: Session) -> None:
+    assert seed_demo(db)
+    db.commit()
+    csrf = login(client, DEMO_PASSWORD, DEMO_EMAIL)
+
+    assert "Reply to the venue" in ask(client, csrf, "What tasks are due?")
+
+    added = ask(client, csrf, "Add task: book the dentist")
+    assert "event: action" in added
+    titles = [t["title"] for t in client.get("/api/v1/tasks").json()["items"]]
+    assert "book the dentist" in titles
+
+    assert "event: action" in ask(client, csrf, "Remember that I prefer tea")
+    memories = client.get("/api/v1/memories").json()["items"]
+    assert "I prefer tea" in [m["content"] for m in memories]
+
+    hello = ask(client, csrf, "Hello")
+    assert "event: action" not in hello and "simulated" in hello
+
+
+def test_seeding_twice_changes_nothing(db: Session) -> None:
+    assert seed_demo(db)
+    assert not seed_demo(db)
+    assert count_users(db) == 1
+
+
+def test_seed_command_refuses_outside_demo_mode(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("DEMO_MODE", "false")
+    monkeypatch.setenv("AI_DEFAULT_PROVIDER", "openai")
+    assert cli.main(["seed-demo"]) == 2
+    assert "DEMO_MODE" in capsys.readouterr().err
+
+
+def test_demo_mode_can_only_reach_the_simulated_provider() -> None:
+    registry = ProviderRegistry(Settings(_env_file=None))
+    assert registry.names() == ["mock"]
+    with pytest.raises(ProviderError):
+        registry.get("openai")
+
+
+def test_the_simulated_provider_does_not_exist_outside_demo_mode() -> None:
+    config = Settings(_env_file=None, demo_mode=False, ai_default_provider="openai")
+    assert "mock" not in ProviderRegistry(config).names()
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"environment": "production"},
+        {"demo_mode": False},
+        {"ai_default_provider": "openai"},
+    ],
+)
+def test_unsafe_or_partial_demo_configuration_refuses_to_start(changes: dict[str, object]) -> None:
+    with pytest.raises(ValidationError, match="DEMO_MODE"):
+        Settings(_env_file=None, **changes)  # type: ignore[arg-type]

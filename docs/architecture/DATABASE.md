@@ -1,0 +1,150 @@
+# Database Design
+
+PostgreSQL, accessed only by the backend through SQLAlchemy 2. Migrations live in `apps/backend/alembic/versions`. Constraint names follow a naming convention set on `Base.metadata`, so they are deterministic.
+
+## Tables (revision `0001`)
+
+### `users`
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID | PK, generated in the application (`uuid4`) |
+| `email` | varchar(320) | unique; stored trimmed and lower-cased |
+| `password_hash` | varchar(255) | Argon2id |
+| `display_name` | varchar(100) | |
+| `is_active` | boolean | default true |
+| `created_at`, `updated_at` | timestamptz | |
+
+### `user_settings`
+One row per user (`user_id` is PK and FK to `users`, `ON DELETE CASCADE`). Columns: `timezone` (default `Europe/Madrid`), `locale` (default `es-ES`); both are plain per-user columns and can be changed per user, timestamps. Created with the user and lazily if missing. Add future per-user preferences here.
+
+### `sessions`
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID | PK |
+| `user_id` | UUID | FK to `users`, `ON DELETE CASCADE`, indexed |
+| `token_hash` | varchar(64) | unique; SHA-256 hex of the cookie token |
+| `csrf_token` | varchar(64) | per-session CSRF token |
+| `created_at`, `last_seen_at` | timestamptz | |
+| `expires_at` | timestamptz | absolute expiry; composite index `(user_id, expires_at)` |
+| `revoked_at` | timestamptz, null | set on logout |
+
+Defaults changed in revision `0002` from `UTC`/`en`. That revision only alters the column defaults for new rows; existing rows are never updated, so values a user already has are preserved (verified by an integration test on PostgreSQL).
+
+### `tasks` (revision `0004`, without `project_id` since `0010`)
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID | PK |
+| `user_id` | UUID | FK to `users`, `ON DELETE CASCADE`, not null |
+| `title` | varchar(200) | `ck_tasks_title_not_blank` |
+| `description` | varchar(4000), null | |
+| `status` | varchar(16) | default `todo`; `ck_tasks_status`: `todo`, `in_progress`, `done` |
+| `priority` | varchar(8) | default `medium`; `ck_tasks_priority`: `low`, `medium`, `high` |
+| `due_date` | date, null | a calendar day, not an instant |
+| `completed_at` | timestamptz, null | `ck_tasks_completed_at`: set exactly when `status = 'done'` |
+| `created_at`, `updated_at` | timestamptz | |
+
+Index `ix_tasks_user_id_status_due_date (user_id, status, due_date)` serves the owner filter and the open-by-due-date views.
+
+### `memories` (revision `0007`)
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID | PK |
+| `user_id` | UUID | FK to `users`, `ON DELETE CASCADE`, not null |
+| `content` | text | `ck_memories_content_not_blank`; `ck_memories_content_length` caps it at 2000 characters |
+| `pinned` | boolean | default true; pinned memories are added to the assistant's context |
+| `created_at`, `updated_at` | timestamptz | index `(user_id, updated_at)` |
+
+Revision `0007` revises `0005`.
+
+### `assistant_actions` (revision `0008`)
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID | PK |
+| `user_id` | UUID | FK to `users`, `ON DELETE CASCADE`, not null, indexed |
+| `conversation_id` | UUID | FK to `conversations`, `ON DELETE CASCADE`, not null: deleting a chat deletes its undo history |
+| `message_id` | UUID, null | FK to `messages`, `ON DELETE SET NULL`; set when the reply is stored |
+| `entity` | varchar(16) | check: `task`, `memory` |
+| `entity_id` | UUID | no FK: the item may be deleted |
+| `operation` | varchar(16) | check: `create`, `update`, `delete` |
+| `before`, `after` | JSON, null | snapshots of the item (null before a create / after a delete). Never returned by the API or logged |
+| `created_at` | timestamptz | index `(conversation_id, created_at)` |
+| `undone_at` | timestamptz, null | set by undo |
+
+Revision `0008` revises `0007`. Revision `0009_action_memory_entity` revises `0008` and only widens `ck_assistant_actions_entity`; its downgrade deletes the `memory` rows first. Revision `0010_retire_projects_notes` drops `projects`, `notes` and `tasks.project_id`, and deletes the actions about them; downgrading brings the structure back, not the data. `0006` was never used; do not reuse the number.
+
+### `conversations` (revision `0005`)
+`id` UUID PK · `user_id` FK to `users` (`CASCADE`) · `title` varchar(200), not blank · `created_at`, `updated_at` timestamptz. `updated_at` is bumped when a message is added. Index `(user_id, updated_at)`.
+
+### `messages` (revision `0005`)
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID | PK |
+| `conversation_id` | UUID | FK to `conversations`, `ON DELETE CASCADE`; ownership is the conversation's |
+| `role` | varchar(16) | `ck_messages_role`: `user`, `assistant` |
+| `content` | text | |
+| `status` | varchar(16) | default `completed`; `ck_messages_status`: `completed`, `truncated`, `interrupted`, `error` |
+| `created_at` | timestamptz | index `(conversation_id, created_at)` |
+
+**Order.** Within a conversation, `created_at` is strictly increasing. `add_message` (the only code
+that stores a message) locks the conversation row (`SELECT … FOR UPDATE`), reads the latest
+`created_at` of that conversation and stores `now`, or the latest value plus one microsecond when
+the clock has not moved past it (two messages in one clock tick, or a clock that went back). Lock,
+read and insert share the caller's transaction, so concurrent writers to one conversation
+serialize under PostgreSQL's default `READ COMMITTED`. `conversations.updated_at` takes the same
+value. Readers order by `created_at`, then `id`; the `id` tie-break only matters for rows written
+before this rule, which are not modified. No schema change was needed. On SQLite (unit tests)
+`FOR UPDATE` is a no-op and values come back without a time zone; they are read as UTC.
+
+### `usage_records` (revision `0005`)
+One row per provider call.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID | PK |
+| `user_id` | UUID | FK to `users`, `ON DELETE CASCADE` |
+| `conversation_id`, `message_id` | UUID, null | FKs with `ON DELETE SET NULL`: spending survives deleting the conversation |
+| `provider`, `model` | varchar | |
+| `input_tokens`, `output_tokens` | integer | non-negative |
+| `usage_source` | varchar(16) | `provider` (reported) or `estimated` |
+| `cost` | numeric(12,6) | estimated cost; `currency` is `EUR` |
+| `pricing` | JSON | what `cost` was computed with; see below |
+| `duration_ms` | integer | |
+| `status` | varchar(16) | same values as `messages.status` |
+| `created_at` | timestamptz | index `(user_id, created_at)` for monthly totals |
+
+Token counts and cost live only here, not on messages.
+
+`usage_records.pricing` keys (all strings unless noted):
+
+| Key | Meaning |
+|---|---|
+| `version` | pricing catalog version |
+| `input_per_mtok_usd`, `output_per_mtok_usd` | USD prices per million tokens |
+| `usd_to_eur` | the effective rate `cost` used |
+| `fx_source` | `environment`, `catalog` or `parity_fallback` |
+| `fx_reference` | where the rate came from (text) |
+| `fx_as_of` | date of the rate, or JSON null |
+| `fx_estimated`, `fx_stale`, `fx_floor_applied` | JSON booleans |
+| `fx_base_usd_to_eur` | the selected rate before the parity floor |
+| `fx_margin` | margin applied once |
+
+Records written before the FX resolver have only the first four keys; for them `usd_to_eur` is the rate used and the origin is unknown. No migration was needed: the column is JSON and nothing reads it back to recompute costs.
+
+### `ai_settings` (revision `0005`)
+One row per user (`user_id` is PK and FK, `CASCADE`), created lazily from the environment defaults: `provider`, `model`, `monthly_budget_eur` numeric(8,2) (> 0), `hard_limit_enabled` boolean (default true), `max_output_tokens` (256–32 000), timestamps. **API keys are never stored in the database.**
+
+## Initial-user invariant
+
+`create_initial_user` takes a transaction-scoped PostgreSQL advisory lock (`pg_advisory_xact_lock`) before counting users, so concurrent bootstraps run one at a time and all but the first are refused. A unique constraint was not used because "only one user" must not be baked into the schema once multi-user arrives. Tested with 8 simultaneous attempts (`tests/integration/test_postgres.py`).
+
+## Ownership convention
+
+Every future user-owned table gets `user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE` with an index, and all queries are restricted with `scope_to_owner`.
+
+## Migrations
+
+```bash
+docker compose exec backend alembic upgrade head      # apply
+docker compose exec backend alembic downgrade base    # roll back (drops every table)
+docker compose exec backend alembic check             # models and migrations agree
+```

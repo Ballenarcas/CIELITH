@@ -1,0 +1,114 @@
+# System Architecture
+
+## Overview
+
+A modular monolith in a monorepo, run as three containers on one internal Docker network.
+
+```
+Browser ──► frontend (Vite dev server :5173) ──/api proxy──► backend (FastAPI :8000) ──► database (PostgreSQL)
+```
+
+Only the backend talks to the database. The frontend uses relative URLs (`/api/v1/...`); in development the Vite proxy forwards `/api` to `API_PROXY_TARGET`, and in production a reverse proxy is expected to do the same, so no application code changes.
+
+## Backend (`apps/backend/app`)
+
+| Path | Responsibility |
+|---|---|
+| `main.py` | App factory: logging, error handlers, routers, `/api/v1` prefix |
+| `api/v1/` | HTTP layer only: routing, status codes, and the transaction commit |
+| `api/deps.py` | Auth dependencies: `CurrentUser`, `require_auth`, CSRF and Origin checks |
+| `modules/` | Business logic, framework-independent (`health`, `users`, `auth`, `tasks`, `search`, `conversations`, `memories`). Each module owns its `models`, `schemas` (Pydantic), `service` and `errors` |
+| `cli.py` | Operator commands (`create-user`, `verify-provider`) |
+| `core/` | Settings (pydantic-settings), logging (plain or JSON), error envelope, `utcnow` |
+| `database/` | SQLAlchemy engine, declarative `Base`, `get_db` session dependency |
+| `ai/` | AI layer: provider adapters (Anthropic, OpenAI), pricing catalog, budget, chat orchestration, assistant tools (lookups and writes, with the undoable action log in `ai/actions.py`); `ai/calendar.py` fetches and parses the optional iCal feed (`CALENDAR_ICS_URL`, `CALENDAR_ICS_USER_EMAIL`). See [AI_FOUNDATION.md](AI_FOUNDATION.md) |
+
+`GET /health` (and `/api/v1/health`) runs `SELECT 1` and returns `{"status","database"}`; it returns 503 when the database is unreachable and never exposes connection details. The unversioned alias exists for Docker health checks and proxies.
+
+Errors are returned as `{"error": {"code": "...", "message": "..."}}`; unhandled exceptions are logged server-side and return a generic 500.
+
+Migrations: Alembic (`apps/backend/alembic`), configured from the same settings as the app. Tables are described in [DATABASE.md](DATABASE.md).
+
+### Transactions
+
+Services only `flush()`; the caller commits once, when the whole operation has succeeded. Callers are route handlers, the CLI, AI tool rounds (one commit per round, each call in a savepoint) and, later, job runners. This keeps multi-step operations atomic. The single exception is the session `last_seen_at` touch in `resolve_session`, which commits itself because it runs before any business logic and must persist on read-only requests.
+
+### Module dependencies
+
+`users` depends on no other module. `auth`, `tasks`, `conversations` and `memories` depend only on `users`; `search` uses `tasks`. `app/ai` sits above the modules (it uses `conversations`, `memories`, `tasks` and `users`), and no module imports `app/ai`. Nothing depends back. Shared helpers live in `core/` or `database/`, never in a feature module.
+
+### API routes
+
+All under `/api/v1`; state-changing requests pass the Origin check, and authenticated ones need `X-CSRF-Token`.
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/health` (also unversioned `/health`) | none | Liveness and database check |
+| POST | `/auth/login` | none | Open a session |
+| GET | `/auth/registration` | none | Whether registration is open |
+| POST | `/auth/register` | none | Create an account with the registration code |
+| POST | `/auth/logout` | cookie + CSRF | Revoke the session |
+| GET | `/auth/me` | cookie | Current user, settings, CSRF token |
+| GET, POST | `/tasks` | cookie (+ CSRF on POST) | List (status, open, due range, search) / create |
+| GET, PATCH, DELETE | `/tasks/{id}` | cookie (+ CSRF on writes) | Read / update / delete an owned task |
+| GET | `/search` | cookie | Tasks matching `q` |
+| GET, POST | `/memories` | cookie (+ CSRF on POST) | List (search `q`, `pinned`) / create |
+| GET, PATCH, DELETE | `/memories/{id}` | cookie (+ CSRF on writes) | Read / update (content, pinned) / delete an owned memory |
+| GET, POST | `/conversations` | cookie (+ CSRF on POST) | List / create conversations |
+| GET, PATCH, DELETE | `/conversations/{id}` | cookie (+ CSRF on writes) | Read / rename / delete |
+| GET | `/conversations/{id}/messages` | cookie | Messages, newest first |
+| POST | `/conversations/{id}/messages/stream` | cookie + CSRF | Send a message and stream the reply (server-sent events) |
+| GET, PATCH | `/ai/settings` | cookie (+ CSRF on PATCH) | Provider, model, budget and limits; provider status without credentials; per-model availability and verification (see [AI_FOUNDATION.md](AI_FOUNDATION.md)) |
+| GET | `/ai/usage` | cookie | Estimated spending this month |
+| GET | `/ai/actions?conversation_id=` | cookie | What the assistant changed in one owned conversation, oldest first (`Page`) |
+| POST | `/ai/actions/{id}/undo` | cookie + CSRF | Undo one action; 404 `action_not_found`, 409 `action_already_undone` / `action_conflict` |
+
+Details: [AUTHENTICATION.md](AUTHENTICATION.md), [TASKS_SEARCH.md](TASKS_SEARCH.md).
+
+Errors use `{"error": {"code", "message"}}`. Only `model_not_verified` (422: the selected model's metadata is not verified) adds `details: {provider, model}`; no other error carries `details`, and `details` never contains credentials, prompts or another user's data. List endpoints share the `Page` response (`items`, `total`, `limit`, `offset`) and the `Limit`/`Offset` parameters from `api/deps.py`.
+
+### Migrations
+
+| Revision | Content |
+|---|---|
+| `0001` | `users`, `user_settings`, `sessions` |
+| `0002` | `user_settings` defaults become `Europe/Madrid` / `es-ES` (existing rows untouched) |
+| `0003` | `projects` |
+| `0004` | `tasks`, `notes` |
+| `0005` | `conversations`, `messages`, `usage_records`, `ai_settings` |
+| `0007` | `memories` (revises `0005`; `0006` was never used) |
+| `0008` | `assistant_actions` (revises `0007`) |
+| `0009` | `memory` allowed in `assistant_actions.entity` (revises `0008`) |
+| `0010` | Drops `projects`, `notes` and `tasks.project_id`, with their data |
+
+## Frontend (`apps/frontend/src`)
+
+Routes: `/login`, `/` (dashboard), `/tasks`, `/assistant/:conversationId?` (chat), `/memory` and `/settings` (AI settings); anything else renders a not-found page. All but `/login` sit behind `RequireAuth` and the app shell, which also hosts the command palette (Ctrl/Cmd+K). The feature pages are loaded on demand (`React.lazy`, with a `Suspense` fallback inside the shell); sign-in, shell and overview are in the main bundle. Form controls share one style through `components/ui` (`Input`, `Textarea`, `Select`).
+
+
+`api/` centralized fetch client (`ApiError`, error-envelope parsing) · `features/<name>/` API functions, hooks and components per feature (`auth`, `health`, `tasks`; see [TASKS_SEARCH.md](TASKS_SEARCH.md)) · `components/ui|layout` reusable pieces · `pages/` route components · `routes.tsx` route table (pages render inside a route error boundary, `RouteErrorPage`, so a crash keeps the shell) · `lib/env.ts` Zod-validated env.
+
+## Decisions
+
+- **React Router** over TanStack Router: simpler, sufficient for the current needs.
+- **Tailwind v4** via `@tailwindcss/vite`; shadcn/ui is prepared (`components.json`, `cn` helper, CSS-variable theme tokens) but no components are generated yet.
+- **psycopg 3** driver (`postgresql+psycopg`), the maintained successor to psycopg2.
+- **TypeScript pinned to 6.x**: typescript-eslint does not yet support TS 7, and ESLint is required.
+- **Migrations are run manually**, not on container start, to keep them explicit.
+- **Authentication**: opaque server-side sessions in HttpOnly cookies, not JWT; see [AUTHENTICATION.md](AUTHENTICATION.md) and [SECURITY.md](SECURITY.md).
+- **No request-level auto-commit**: routes commit explicitly, so a transaction boundary is always visible in the code that owns it.
+- **Multi-user readiness**: future tables must carry an owner `user_id` and every query must be scoped by it (`scope_to_owner`).
+
+## Known limitations
+
+- No production deployment: both images run development servers, and there is no reverse proxy, HTTPS termination or backup job in this repository (see [DOCKER_DEPLOYMENT.md](../deployment/DOCKER_DEPLOYMENT.md)).
+- The assistant can look up and change your tasks (every change is shown in the chat and can be undone) and reads the memories you pin; it saves and edits memories when you state something lasting (shown in the chat and undoable) but cannot delete them, and cannot change settings, and its only network access is the optional calendar. At most 6 changes per message. There is no retrieval. Its spending figures are estimates, not a guaranteed cap. Details and further limits are in [AI_FOUNDATION.md](AI_FOUNDATION.md).
+- There is no background job runner or scheduler.
+- Tasks have no recurrence, reminders or time-of-day deadlines.
+- Search is substring matching without ranking. Lists inside pages show one page (up to 100 rows) without a "load more" control.
+- The interface is English only, while dates follow the user's locale, so a Spanish locale shows Spanish month and weekday names next to English labels.
+- Unit tests run on in-memory SQLite; only `tests/integration` runs on PostgreSQL. PostgreSQL-specific behaviour (time zones, `ILIKE`, check constraints) is covered there, not in the unit suite.
+- The login rate limiter, the AI request throttle and the one-reply-at-a-time guard are in memory and assume a single backend process (see [SECURITY.md](SECURITY.md)).
+- There is no password change or reset; `revoke_all_sessions` exists but nothing calls it yet.
+- Validation errors return a generic `validation_error` without per-field details.
+- The main frontend bundle is about 535 kB (166 kB gzipped), mostly vendor code.

@@ -1,0 +1,22 @@
+from fastapi import APIRouter, Depends
+
+from app.api.deps import verify_origin
+from app.api.v1 import (
+    ai,
+    auth,
+    conversations,
+    health,
+    memories,
+    search,
+    tasks,
+)
+
+# Every state-changing request under /api/v1 has its Origin checked.
+api_router = APIRouter(dependencies=[Depends(verify_origin)])
+api_router.include_router(health.router)
+api_router.include_router(auth.router)
+api_router.include_router(tasks.router)
+api_router.include_router(memories.router)
+api_router.include_router(search.router)
+api_router.include_router(conversations.router)
+api_router.include_router(ai.router)

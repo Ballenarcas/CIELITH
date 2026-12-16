@@ -1,0 +1,118 @@
+# CIELITH development stack. See docs/deployment/DOCKER_DEPLOYMENT.md.
+name: cielith
+
+services:
+  database:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-cielith}
+      POSTGRES_USER: ${POSTGRES_USER:-cielith}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    # Host access is for developer tooling only and is bound to localhost.
+    ports:
+      - "127.0.0.1:${DB_HOST_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    networks: [internal]
+
+  backend:
+    build:
+      context: ./apps/backend
+      dockerfile: ../../infra/docker/backend.Dockerfile
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: development
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_JSON: ${LOG_JSON:-false}
+      POSTGRES_HOST: database
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-cielith}
+      POSTGRES_USER: ${POSTGRES_USER:-cielith}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      SESSION_TTL_MINUTES: ${SESSION_TTL_MINUTES:-10080}
+      SESSION_IDLE_TIMEOUT_MINUTES: ${SESSION_IDLE_TIMEOUT_MINUTES:-1440}
+      SESSION_COOKIE_SAMESITE: ${SESSION_COOKIE_SAMESITE:-lax}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      LOGIN_MAX_ATTEMPTS: ${LOGIN_MAX_ATTEMPTS:-5}
+      LOGIN_WINDOW_SECONDS: ${LOGIN_WINDOW_SECONDS:-900}
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
+      # Empty = registration closed.
+      REGISTRATION_CODE: ${REGISTRATION_CODE:-}
+      # Calendar tool: the link is a secret; empty = off.
+      CALENDAR_ICS_URL: ${CALENDAR_ICS_URL:-}
+      CALENDAR_ICS_USER_EMAIL: ${CALENDAR_ICS_USER_EMAIL:-}
+      # AI assistant: keys stay in this container's environment only.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # The default provider and model must be verified in the pricing catalog.
+      AI_DEFAULT_PROVIDER: ${AI_DEFAULT_PROVIDER:-openai}
+      AI_ANTHROPIC_MODEL: ${AI_ANTHROPIC_MODEL:-claude-opus-5-5}
+      AI_OPENAI_MODEL: ${AI_OPENAI_MODEL:-gpt-6-luna}
+      AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-4096}
+      AI_REQUEST_TIMEOUT_SECONDS: ${AI_REQUEST_TIMEOUT_SECONDS:-120}
+      AI_MONTHLY_BUDGET_EUR: ${AI_MONTHLY_BUDGET_EUR:-10}
+      AI_WARNING_THRESHOLDS: ${AI_WARNING_THRESHOLDS:-50,80,100}
+      AI_CONTEXT_MAX_CHARS: ${AI_CONTEXT_MAX_CHARS:-24000}
+      AI_REQUESTS_PER_MINUTE: ${AI_REQUESTS_PER_MINUTE:-20}
+      # Manual USD->EUR rate; empty means unset (the catalog or parity applies).
+      AI_USD_TO_EUR: ${AI_USD_TO_EUR:-}
+      AI_USD_TO_EUR_AS_OF: ${AI_USD_TO_EUR_AS_OF:-}
+      AI_FX_MARGIN: ${AI_FX_MARGIN:-}
+      AI_FX_MAX_AGE_DAYS: ${AI_FX_MAX_AGE_DAYS:-30}
+    volumes:
+      - ./apps/backend/app:/srv/app
+      - ./apps/backend/alembic:/srv/alembic
+    ports:
+      - "127.0.0.1:${BACKEND_HOST_PORT:-8000}:8000"
+    depends_on:
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks: [internal]
+
+  frontend:
+    build:
+      context: ./apps/frontend
+      dockerfile: ../../infra/docker/frontend.Dockerfile
+    restart: unless-stopped
+    environment:
+      API_PROXY_TARGET: http://backend:8000
+    volumes:
+      - ./apps/frontend/src:/app/src
+    ports:
+      - "127.0.0.1:${FRONTEND_HOST_PORT:-5173}:5173"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      # Node is guaranteed to be present; avoids relying on BusyBox wget.
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:5173/').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks: [internal]
+
+volumes:
+  postgres_data:
+
+networks:
+  internal:

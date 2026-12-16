@@ -1,0 +1,44 @@
+{
+  "version": "2026-12-16",
+  "notes": "Catalog for DEMO_MODE only. The model is simulated, so every price is zero.",
+  "currency": {
+    "base_usd_to_eur": 1.0,
+    "as_of": null,
+    "reference": "demo: nothing is billed",
+    "conservative_margin": 0.05
+  },
+  "providers": {
+    "mock": {
+      "label": "Simulated",
+      "auto_routing": false,
+      "models": [
+        {
+          "id": "mock-1",
+          "label": "Simulated model",
+          "input_per_mtok": 0,
+          "output_per_mtok": 0,
+          "auto_routable": false,
+          "verification": {
+            "metadata": "verified",
+            "live_access": "unverified",
+            "last_checked_on": "2026-12-16",
+            "source": "https://github.com/Ballenarcas/CIELITH"
+          }
+        },
+        {
+          "id": "mock-2",
+          "label": "Simulated model 2",
+          "input_per_mtok": 0,
+          "output_per_mtok": 0,
+          "auto_routable": false,
+          "verification": {
+            "metadata": "verified",
+            "live_access": "unverified",
+            "last_checked_on": "2026-12-16",
+            "source": "https://github.com/Ballenarcas/CIELITH"
+          }
+        }
+      ]
+    }
+  }
+}

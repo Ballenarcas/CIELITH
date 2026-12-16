@@ -1,0 +1,677 @@
+@import 'tailwindcss';
+
+@theme {
+  /* Surfaces — Deep cosmic ink base with translucent Liquid Glass layers */
+  --color-sidebar: rgb(11 15 26 / 0.62);
+  --color-background: #070a14;
+  --color-surface: rgb(18 24 40 / 0.56);
+  --color-panel: rgb(18 24 42 / 0.78);
+  --color-elevated: rgb(255 255 255 / 0.08);
+  --color-border: rgb(255 255 255 / 0.12);
+
+  /* Text — Three crisp high-contrast neutral roles */
+  --color-foreground: #f2f5fc;
+  --color-muted: #b0b9cc;
+  --color-subtle: #828da6;
+
+  /* Accent and toned semantics — single luminous cobalt accent */
+  --color-accent: #689bf8;
+  --color-accent-hover: #8cb4ff;
+  --color-accent-strong: #4a7ee0;
+  --color-success: #4cc38a;
+  --color-warning: #e5b863;
+  --color-danger: #ef646b;
+
+  /* Typography — local system stacks only (no third-party font requests) */
+  --font-sans: 'Inter', 'Segoe UI Variable', 'Segoe UI', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', 'JetBrains Mono', Menlo, Consolas, monospace;
+
+  /* Motion — one easing curve across the app */
+  --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-drawer-in: drawer-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-fade-in: fade-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
+
+  @keyframes drawer-in {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+
+/* Safe oklab gradient interpolation token (visual-effects fallback pattern) */
+:root {
+  --in-oklab: ;
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :root {
+    --in-oklab: in oklab;
+  }
+}
+
+@layer base {
+  :root {
+    accent-color: var(--color-accent);
+    --scrollbar-thumb: #53607d;
+    --scrollbar-track: transparent;
+  }
+
+  @media (prefers-contrast: more) {
+    :root {
+      --scrollbar-thumb: #f2f5fc;
+      --scrollbar-track: #070a14;
+    }
+  }
+
+  /* Deep starry cosmos backdrop: soft atmospheric light gives Liquid Glass real depth to refract. */
+  html {
+    color-scheme: dark;
+    scroll-behavior: smooth;
+    background:
+      radial-gradient(ellipse 62% 48% at 18% -6%, rgb(58 108 214 / 0.24), transparent 68%) fixed,
+      radial-gradient(ellipse 54% 46% at 86% 104%, rgb(48 86 184 / 0.22), transparent 70%) fixed,
+      radial-gradient(ellipse 42% 36% at 78% 16%, rgb(96 142 232 / 0.12), transparent 66%) fixed,
+      var(--color-background);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: transparent;
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  #root {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Two prime-tiled star layers behind the UI — sharp starlight, tiny footprint, never moves on scroll. */
+  body::before,
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+  }
+
+  body::before {
+    background-image:
+      radial-gradient(circle at 24px 48px, rgb(255 255 255 / 0.82) 0.9px, transparent 1.6px),
+      radial-gradient(circle at 96px 184px, rgb(202 224 255 / 0.72) 1.1px, transparent 1.9px),
+      radial-gradient(circle at 168px 34px, rgb(255 255 255 / 0.52) 0.7px, transparent 1.4px),
+      radial-gradient(circle at 212px 268px, rgb(255 244 224 / 0.66) 0.9px, transparent 1.6px),
+      radial-gradient(circle at 294px 118px, rgb(255 255 255 / 0.78) 1.2px, transparent 2px),
+      radial-gradient(circle at 352px 326px, rgb(188 214 255 / 0.6) 0.8px, transparent 1.5px),
+      radial-gradient(circle at 410px 72px, rgb(255 255 255 / 0.48) 0.7px, transparent 1.4px),
+      radial-gradient(circle at 64px 362px, rgb(255 255 255 / 0.68) 0.9px, transparent 1.6px),
+      radial-gradient(circle at 142px 394px, rgb(206 226 255 / 0.56) 0.8px, transparent 1.5px),
+      radial-gradient(circle at 266px 388px, rgb(255 255 255 / 0.44) 0.7px, transparent 1.3px),
+      radial-gradient(circle at 388px 218px, rgb(255 255 255 / 0.74) 1px, transparent 1.8px),
+      radial-gradient(circle at 32px 228px, rgb(202 224 255 / 0.5) 0.7px, transparent 1.4px),
+      radial-gradient(circle at 194px 146px, rgb(255 255 255 / 0.42) 0.65px, transparent 1.3px),
+      radial-gradient(circle at 322px 24px, rgb(255 244 224 / 0.58) 0.85px, transparent 1.6px);
+    background-size: 431px 431px;
+  }
+
+  body::after {
+    background-image:
+      radial-gradient(circle at 82px 94px, rgb(255 255 255 / 0.9) 1.3px, transparent 2.4px),
+      radial-gradient(circle at 248px 512px, rgb(186 216 255 / 0.85) 1.4px, transparent 2.6px),
+      radial-gradient(circle at 462px 176px, rgb(255 246 228 / 0.78) 1.2px, transparent 2.2px),
+      radial-gradient(circle at 592px 424px, rgb(255 255 255 / 0.84) 1.3px, transparent 2.4px),
+      radial-gradient(circle at 148px 342px, rgb(255 255 255 / 0.56) 0.85px, transparent 1.6px),
+      radial-gradient(circle at 378px 618px, rgb(204 226 255 / 0.68) 1px, transparent 1.9px),
+      radial-gradient(circle at 536px 76px, rgb(255 255 255 / 0.62) 0.9px, transparent 1.7px),
+      radial-gradient(circle at 634px 282px, rgb(204 226 255 / 0.54) 0.85px, transparent 1.6px),
+      radial-gradient(circle at 44px 584px, rgb(255 255 255 / 0.72) 1px, transparent 1.9px),
+      radial-gradient(circle at 312px 264px, rgb(255 255 255 / 0.46) 0.75px, transparent 1.5px),
+      radial-gradient(circle at 496px 552px, rgb(255 244 224 / 0.62) 0.95px, transparent 1.8px);
+    background-size: 677px 677px;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    text-wrap: balance;
+  }
+
+  p,
+  blockquote,
+  li {
+    text-wrap: pretty;
+  }
+
+  input:not([type='range']):user-invalid,
+  textarea:user-invalid,
+  select:user-invalid {
+    border-color: var(--color-danger);
+  }
+
+  /* Unified icon stroke across the whole app. */
+  .lucide {
+    stroke-width: 1.5;
+  }
+
+  ::selection {
+    background-color: color-mix(in oklab, var(--color-accent) 30%, transparent);
+    color: var(--color-foreground);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  * {
+    scrollbar-width: auto;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
+  @supports not (scrollbar-color: auto) {
+    * {
+      scrollbar-width: auto;
+    }
+
+    ::-webkit-scrollbar {
+      width: 12px;
+      height: 12px;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      border: 3px solid transparent;
+      border-radius: 9999px;
+      background-clip: padding-box;
+      background-color: var(--scrollbar-thumb);
+    }
+
+    ::-webkit-scrollbar-track {
+      background-color: var(--scrollbar-track);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* --- Apple-inspired Liquid Glass materials -------------------------------------------- */
+
+.liquid-glass {
+  position: relative;
+  background: linear-gradient(
+    155deg var(--in-oklab),
+    rgb(255 255 255 / 0.095) 0%,
+    rgb(255 255 255 / 0.03) 38%,
+    rgb(13 18 32 / 0.62) 100%
+  );
+  border: 1px solid rgb(255 255 255 / 0.13);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.22),
+    inset 1px 0 0 rgb(255 255 255 / 0.08),
+    inset 0 -1px 0 rgb(255 255 255 / 0.04),
+    0 1px 2px rgb(0 0 0 / 0.35),
+    0 14px 36px -14px rgb(0 0 0 / 0.62);
+  backdrop-filter: blur(22px) saturate(165%) brightness(1.06);
+  -webkit-backdrop-filter: blur(22px) saturate(165%) brightness(1.06);
+}
+
+.liquid-glass-chrome {
+  background: linear-gradient(180deg var(--in-oklab), rgb(18 24 40 / 0.64), rgb(10 14 25 / 0.72));
+  box-shadow: inset -1px 0 0 rgb(255 255 255 / 0.08);
+  backdrop-filter: blur(26px) saturate(170%);
+  -webkit-backdrop-filter: blur(26px) saturate(170%);
+}
+
+.liquid-glass-topbar {
+  background: linear-gradient(180deg var(--in-oklab), rgb(12 16 28 / 0.72), rgb(10 14 24 / 0.56));
+  box-shadow: inset 0 -1px 0 rgb(255 255 255 / 0.1);
+  backdrop-filter: blur(24px) saturate(170%);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+}
+
+.liquid-glass-control {
+  background: linear-gradient(
+    180deg var(--in-oklab),
+    rgb(255 255 255 / 0.11),
+    rgb(255 255 255 / 0.045)
+  );
+  border: 1px solid rgb(255 255 255 / 0.14);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.24),
+    inset 0 -1px 0 rgb(255 255 255 / 0.04),
+    0 4px 14px -6px rgb(0 0 0 / 0.5);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+}
+
+.liquid-glass-control:hover {
+  background: linear-gradient(
+    180deg var(--in-oklab),
+    rgb(255 255 255 / 0.16),
+    rgb(255 255 255 / 0.07)
+  );
+  border-color: rgb(255 255 255 / 0.22);
+}
+
+.liquid-glass-primary {
+  background: linear-gradient(
+    180deg var(--in-oklab),
+    rgb(248 250 255 / 0.96),
+    rgb(218 228 248 / 0.88)
+  );
+  color: #0b1020;
+  border: 1px solid rgb(255 255 255 / 0.65);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.9),
+    0 2px 6px rgb(0 0 0 / 0.28),
+    0 10px 24px -10px rgb(104 155 248 / 0.35);
+}
+
+.liquid-glass-primary:hover {
+  background: linear-gradient(
+    180deg var(--in-oklab),
+    rgb(255 255 255 / 1),
+    rgb(230 238 255 / 0.94)
+  );
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .liquid-glass,
+  .liquid-glass-chrome,
+  .liquid-glass-topbar,
+  .liquid-glass-control,
+  dialog.cielith-dialog {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: #131826;
+  }
+}
+
+/* --- Native modal <dialog> (Liquid Glass top-layer entry/exit & scroll containment) --- */
+
+dialog.cielith-dialog {
+  margin: auto;
+  max-height: 90dvh;
+  max-width: min(32rem, calc(100% - 2rem));
+  width: 100%;
+  padding: 0;
+  background: linear-gradient(
+    160deg var(--in-oklab),
+    rgb(32 42 68 / 0.82) 0%,
+    rgb(16 21 36 / 0.88) 45%,
+    rgb(12 16 28 / 0.92) 100%
+  );
+  border: 1px solid rgb(255 255 255 / 0.16);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.26),
+    inset 1px 0 0 rgb(255 255 255 / 0.08),
+    0 24px 64px -16px rgb(0 0 0 / 0.78);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  color: var(--color-foreground);
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.2s;
+  transition-timing-function: var(--ease-ui);
+  transition-behavior: allow-discrete;
+}
+
+@media (max-width: 639px) {
+  dialog.cielith-dialog {
+    margin-block-end: 0;
+    max-width: 100%;
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.cielith-dialog {
+    transform: translateY(0.5rem) scale(0.98);
+  }
+}
+
+dialog.cielith-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.cielith-dialog[open]:where(:not([data-closing])) {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateY(0) scale(1);
+
+    @starting-style {
+      transform: translateY(0.5rem) scale(0.98);
+    }
+  }
+}
+
+dialog.cielith-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.cielith-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgb(3 6 14 / 0);
+  backdrop-filter: blur(0px);
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: 0.2s;
+  transition-timing-function: var(--ease-ui);
+  transition-behavior: allow-discrete;
+}
+
+dialog.cielith-dialog[open]:where(:not([data-closing]))::backdrop {
+  background-color: rgb(3 6 14 / 0.58);
+  backdrop-filter: blur(6px);
+
+  @starting-style {
+    background-color: rgb(3 6 14 / 0);
+    backdrop-filter: blur(0px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.cielith-dialog,
+  dialog.cielith-dialog::backdrop {
+    transition-duration: 0.1s !important;
+  }
+}
+
+/* --- Branded <select> (progressive enhancement via appearance: base-select) ----------- */
+
+.brand-select,
+.brand-select::picker(select) {
+  appearance: base-select;
+}
+
+.brand-select {
+  align-items: center;
+  cursor: pointer;
+}
+
+.brand-select::picker-icon {
+  color: var(--color-subtle);
+  transition: transform 0.16s var(--ease-ui);
+}
+
+.brand-select:open::picker-icon {
+  transform: rotate(180deg);
+  color: var(--color-accent);
+}
+
+.brand-select::picker(select) {
+  margin-block-start: 0.25rem;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  border-radius: 0.75rem;
+  background: linear-gradient(160deg var(--in-oklab), rgb(26 34 56 / 0.92), rgb(14 19 34 / 0.96));
+  color: var(--color-foreground);
+  padding: 0.25rem;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.2),
+    0 18px 40px -12px rgb(0 0 0 / 0.72);
+  backdrop-filter: blur(22px) saturate(165%);
+}
+
+.brand-select option {
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.625rem;
+  color: var(--color-foreground);
+  cursor: pointer;
+}
+
+.brand-select option:hover,
+.brand-select option:focus-visible {
+  background-color: rgb(255 255 255 / 0.09);
+}
+
+.brand-select option:checked {
+  background-color: color-mix(in oklab, var(--color-accent) 22%, transparent);
+  color: var(--color-foreground);
+}
+
+.brand-select option:disabled {
+  color: var(--color-subtle);
+  cursor: not-allowed;
+}
+
+.brand-select option::checkmark {
+  color: var(--color-accent);
+}
+
+/* --- Copy button & copyable code blocks ----------------------------------------------- */
+
+.copy-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.copy-button {
+  min-inline-size: 1.75rem;
+  min-block-size: 1.75rem;
+}
+
+.copy-button .copy-icon-done {
+  display: none;
+}
+
+.copy-button[data-copied] .copy-icon-idle {
+  display: none;
+}
+
+.copy-button[data-copied] .copy-icon-done {
+  display: inline-block;
+}
+
+.copy-tip {
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.16s var(--ease-ui);
+  font-size: 0.75rem;
+  line-height: 1;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.copy-button[data-copied] + .copy-tip {
+  opacity: 1;
+  color: var(--color-success);
+}
+
+.copy-button[data-failed] + .copy-tip {
+  opacity: 1;
+  color: var(--color-danger);
+}
+
+.copyable {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.copyable .copy-control {
+  flex: none;
+  order: 1;
+}
+
+.copyable .copy-tip {
+  position: absolute;
+  inset-inline-end: 100%;
+  margin-inline-end: 0.375rem;
+  border-radius: 0.375rem;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background-color: rgb(16 21 36 / 0.92);
+  padding: 0.25rem 0.5rem;
+}
+
+@media (hover: hover) {
+  .copyable {
+    display: block;
+    position: relative;
+  }
+
+  .copyable .copy-control {
+    position: absolute;
+    inset-block-start: 0.5rem;
+    inset-inline-end: 0.5rem;
+  }
+
+  .copyable .copy-button {
+    opacity: 0;
+    transition:
+      opacity 0.16s var(--ease-ui),
+      color 0.16s var(--ease-ui),
+      border-color 0.16s var(--ease-ui),
+      background-color 0.16s var(--ease-ui);
+  }
+
+  .copyable:hover .copy-button,
+  .copyable:focus-within .copy-button,
+  .copyable .copy-button:focus-visible,
+  .copyable .copy-button[data-copied],
+  .copyable .copy-button[data-failed] {
+    opacity: 1;
+  }
+}
+
+/* --- Chat scrollability affordance hints & jump-to-bottom button ---------------------- */
+
+.chat-scroller {
+  position: relative;
+  container-type: scroll-state;
+}
+
+.chat-scroller::before,
+.chat-scroller::after {
+  content: '';
+  display: block;
+  position: sticky;
+  block-size: 1rem;
+  z-index: 10;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s var(--ease-ui);
+}
+
+.chat-scroller::before {
+  inset-block-start: 0;
+  margin-block-end: -1rem;
+  background: radial-gradient(farthest-side at 50% 0, rgb(0 0 0 / 0.42), transparent);
+}
+
+.chat-scroller::after {
+  inset-block-end: 0;
+  margin-block-start: -1rem;
+  background: radial-gradient(farthest-side at 50% 100%, rgb(0 0 0 / 0.42), transparent);
+}
+
+@container scroll-state(scrollable: block-start) {
+  .chat-scroller::before {
+    opacity: 1;
+  }
+}
+
+@container scroll-state(scrollable: block-end) {
+  .chat-scroller::after {
+    opacity: 1;
+  }
+}
+
+@supports not (container-type: scroll-state) {
+  .chat-scroller::before,
+  .chat-scroller::after {
+    animation: chat-show-shadow linear both;
+    animation-timeline: scroll();
+  }
+
+  .chat-scroller::before {
+    animation-range: 0 2rem;
+  }
+
+  .chat-scroller::after {
+    animation-direction: reverse;
+    animation-range: calc(100% - 2rem) 100%;
+  }
+}
+
+@keyframes chat-show-shadow {
+  to {
+    opacity: 1;
+  }
+}
+
+.jump-to-bottom-wrap {
+  position: sticky;
+  inset-block-end: 0.75rem;
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  margin-block-start: -2.25rem;
+}
+
+.jump-to-bottom {
+  pointer-events: auto;
+  visibility: hidden;
+  opacity: 0;
+  translate: 0 0.5rem;
+  transition:
+    visibility 0.18s,
+    opacity 0.18s var(--ease-ui),
+    translate 0.18s var(--ease-ui);
+}
+
+@supports (container-type: scroll-state) {
+  @container scroll-state(scrollable: block-end) {
+    .jump-to-bottom {
+      visibility: visible;
+      opacity: 1;
+      translate: 0 0;
+    }
+  }
+}
+
+.chat-scroller.is-away-from-bottom .jump-to-bottom {
+  visibility: visible;
+  opacity: 1;
+  translate: 0 0;
+}

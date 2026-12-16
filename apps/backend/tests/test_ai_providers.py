@@ -1,0 +1,730 @@
+"""Provider adapters against mocked SDK clients, plus context and configuration units."""
+
+import asyncio
+import inspect
+from collections.abc import AsyncIterator
+from contextlib import nullcontext
+from dataclasses import replace
+from types import SimpleNamespace
+from typing import Any
+
+import anthropic
+import openai
+import pytest
+from sqlalchemy.orm import Session
+
+from app.ai.context import build_context, system_prompt
+from app.ai.orchestrator import prepare_turn, run_turn
+from app.ai.providers.anthropic_provider import AnthropicProvider
+from app.ai.providers.base import (
+    ChatMessage,
+    ChatProvider,
+    Completed,
+    GenerationRequest,
+    ProviderError,
+    StreamEvent,
+    TextDelta,
+    ToolCall,
+    ToolResult,
+    ToolRound,
+    ToolSpec,
+    Usage,
+    generate,
+    normalize_sdk_error,
+)
+from app.ai.providers.openai_provider import OpenAIProvider
+from app.ai.providers.registry import ProviderRegistry
+from app.ai.settings_service import get_ai_settings
+from app.api.deps import get_catalog
+from app.core.config import Settings, get_settings
+from app.modules.conversations import service as conversations
+from app.modules.conversations.models import Message
+from app.modules.users.models import User
+from tests.ai_fakes import FakeRegistry
+
+REQUEST = GenerationRequest(
+    model="some-model",
+    system="Be brief.",
+    messages=[
+        ChatMessage("user", "Hi"),
+        ChatMessage("assistant", "Hello"),
+        ChatMessage("user", "?"),
+    ],
+    max_output_tokens=1234,
+    timeout_seconds=30.0,
+)
+
+
+def collect(provider: ChatProvider, request: GenerationRequest = REQUEST) -> list[StreamEvent]:
+    async def run() -> list[StreamEvent]:
+        return [event async for event in provider.stream(request)]
+
+    return asyncio.run(run())
+
+
+def bare(cls: type[Exception]) -> Exception:
+    """An SDK exception without its HTTP plumbing: only its class matters for mapping."""
+    return cls.__new__(cls)
+
+
+async def _aiter(items: list[Any]) -> AsyncIterator[Any]:
+    for item in items:
+        if isinstance(item, Exception):
+            raise item
+        yield item
+
+
+# --- Anthropic -----------------------------------------------------------------------
+
+
+class FakeAnthropicStream:
+    def __init__(self, chunks: list[Any], final: Any) -> None:
+        self.text_stream = _aiter(chunks)
+        self._final = final
+
+    async def __aenter__(self) -> "FakeAnthropicStream":
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def get_final_message(self) -> Any:
+        return self._final
+
+
+class FakeAnthropicClient:
+    def __init__(self, chunks: list[Any], final: Any = None, open_error: Exception | None = None):
+        self.calls: list[dict[str, Any]] = []
+        self._chunks, self._final, self._open_error = chunks, final, open_error
+        self.messages = SimpleNamespace(stream=self._stream)
+
+    def _stream(self, **params: Any) -> FakeAnthropicStream:
+        self.calls.append(params)
+        if self._open_error:
+            raise self._open_error
+        return FakeAnthropicStream(self._chunks, self._final)
+
+
+def anthropic_final(stop: str = "end_turn", **usage: int) -> Any:
+    return SimpleNamespace(
+        stop_reason=stop,
+        usage=SimpleNamespace(
+            input_tokens=usage.get("input", 10),
+            output_tokens=usage.get("output", 20),
+            cache_creation_input_tokens=usage.get("cache_write"),
+            cache_read_input_tokens=usage.get("cache_read"),
+        ),
+    )
+
+
+ANTHROPIC_PAYLOAD = {
+    "model": "some-model",
+    "max_tokens": 1234,
+    "system": "Be brief.",
+    "messages": [
+        {"role": "user", "content": "Hi"},
+        {"role": "assistant", "content": "Hello"},
+        {"role": "user", "content": "?"},
+    ],
+    "timeout": 30.0,
+}
+# The Claude effort values; the catalog has no verified Anthropic vocabulary, so the adapter
+# passes the request's value through without validating it.
+ANTHROPIC_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+
+
+def with_effort(effort: str | None) -> GenerationRequest:
+    return replace(REQUEST, reasoning_effort=effort)
+
+
+def test_anthropic_adapter_streams_and_reports_usage() -> None:
+    client = FakeAnthropicClient(["Hel", "lo"], anthropic_final(input=7, output=9, cache_read=3))
+    provider = AnthropicProvider("unused", client=client)
+
+    assert collect(provider, with_effort("low")) == [
+        TextDelta("Hel"),
+        TextDelta("lo"),
+        Completed(stop_reason="end", usage=Usage(input_tokens=10, output_tokens=9)),
+    ]
+    (call,) = client.calls
+    # Exactly these fields: the effort goes in output_config, never as a top-level
+    # `reasoning`; sampling and thinking parameters are rejected by current Claude models.
+    assert call == {**ANTHROPIC_PAYLOAD, "output_config": {"effort": "low"}}
+
+
+@pytest.mark.parametrize("effort", ANTHROPIC_EFFORTS)
+def test_anthropic_sends_the_request_effort_as_output_config(effort: str) -> None:
+    client = FakeAnthropicClient([], anthropic_final())
+    collect(AnthropicProvider("unused", client=client), with_effort(effort))
+    assert client.calls == [{**ANTHROPIC_PAYLOAD, "output_config": {"effort": effort}}]
+
+
+def test_anthropic_without_an_effort_sends_no_output_config() -> None:
+    # No hidden default: REQUEST leaves reasoning_effort unset, and an explicit None is
+    # the same. Neither the adapter nor its constructor has an effort of its own.
+    assert REQUEST.reasoning_effort is None
+    for request in (REQUEST, with_effort(None)):
+        client = FakeAnthropicClient([], anthropic_final())
+        collect(AnthropicProvider("unused", client=client), request)
+        assert client.calls == [ANTHROPIC_PAYLOAD]
+    assert "effort" not in inspect.signature(AnthropicProvider).parameters
+
+
+def test_anthropic_effort_ignores_the_retired_environment_variable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # AI_ANTHROPIC_EFFORT was retired: a value left in the environment is
+    # ignored, never used to replace or fill in the request's effort.
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    monkeypatch.setenv("AI_ANTHROPIC_EFFORT", "max")
+    settings = Settings()
+    assert not hasattr(settings, "ai_anthropic_effort")
+    provider = ProviderRegistry(settings).get("anthropic")
+    assert isinstance(provider, AnthropicProvider)
+    client = FakeAnthropicClient([], anthropic_final())
+    provider._client = client  # the real SDK client is never called
+    collect(provider, with_effort(None))
+    collect(provider, with_effort("medium"))
+    assert client.calls == [
+        ANTHROPIC_PAYLOAD,  # no effort requested: none sent, not "max"
+        {**ANTHROPIC_PAYLOAD, "output_config": {"effort": "medium"}},  # not replaced by "max"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("stop", "expected"), [("max_tokens", "max_tokens"), ("refusal", "refusal"), (None, "end")]
+)
+def test_anthropic_stop_reasons(stop: str | None, expected: str) -> None:
+    client = FakeAnthropicClient([], anthropic_final(stop))  # type: ignore[arg-type]
+    provider = AnthropicProvider("unused", client=client)
+    (completed,) = collect(provider)
+    assert isinstance(completed, Completed) and completed.stop_reason == expected
+    assert "output_config" not in client.calls[0]  # no effort configured, none sent
+
+
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [
+        (anthropic.AuthenticationError, "auth"),
+        (anthropic.PermissionDeniedError, "auth"),
+        (anthropic.RateLimitError, "rate_limit"),
+        (anthropic.NotFoundError, "invalid_request"),
+        (anthropic.BadRequestError, "invalid_request"),
+        (anthropic.APITimeoutError, "timeout"),
+        (anthropic.APIConnectionError, "unavailable"),
+    ],
+)
+def test_anthropic_errors_are_normalized(error: type[Exception], kind: str) -> None:
+    failing = FakeAnthropicClient([], open_error=bare(error))
+    with pytest.raises(ProviderError) as before:
+        collect(AnthropicProvider("unused", client=failing), with_effort("high"))
+    assert before.value.kind == kind and before.value.provider == "anthropic"
+    # The request reached the SDK with the request's effort; the error is still normalized.
+    assert failing.calls == [{**ANTHROPIC_PAYLOAD, "output_config": {"effort": "high"}}]
+
+    midway = AnthropicProvider("unused", client=FakeAnthropicClient(["partial", bare(error)]))
+    with pytest.raises(ProviderError) as during:
+        collect(midway)
+    assert during.value.kind == kind
+
+
+# --- OpenAI --------------------------------------------------------------------------
+
+
+class FakeOpenAIStream:
+    def __init__(self, events: list[Any]) -> None:
+        self._events = events
+        self.closed = False
+
+    def __aiter__(self) -> AsyncIterator[Any]:
+        return _aiter(self._events)
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+class FakeOpenAIClient:
+    def __init__(self, events: list[Any], open_error: Exception | None = None) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.stream = FakeOpenAIStream(events)
+        self._open_error = open_error
+        self.responses = SimpleNamespace(create=self._create)
+
+    async def _create(self, **params: Any) -> FakeOpenAIStream:
+        self.calls.append(params)
+        if self._open_error:
+            raise self._open_error
+        return self.stream
+
+
+def delta(text: str, kind: str = "response.output_text.delta") -> Any:
+    return SimpleNamespace(type=kind, delta=text)
+
+
+def final(kind: str = "response.completed", usage: tuple[int, int] | None = (11, 22)) -> Any:
+    reported = SimpleNamespace(input_tokens=usage[0], output_tokens=usage[1]) if usage else None
+    return SimpleNamespace(type=kind, response=SimpleNamespace(usage=reported))
+
+
+def test_openai_adapter_streams_and_reports_usage() -> None:
+    client = FakeOpenAIClient(
+        [SimpleNamespace(type="response.created"), delta("Hel"), delta("lo"), final()]
+    )
+    assert collect(OpenAIProvider("unused", client=client)) == [
+        TextDelta("Hel"),
+        TextDelta("lo"),
+        Completed(stop_reason="end", usage=Usage(input_tokens=11, output_tokens=22)),
+    ]
+    (call,) = client.calls
+    assert call == {
+        "model": "some-model",
+        "instructions": "Be brief.",
+        "input": [
+            {"role": "user", "content": "Hi"},
+            {"role": "assistant", "content": "Hello"},
+            {"role": "user", "content": "?"},
+        ],
+        "max_output_tokens": 1234,
+        "stream": True,
+        "store": False,
+        "timeout": 30.0,
+    }
+    assert client.stream.closed is True
+
+
+def test_openai_temperature_only_when_requested() -> None:
+    client = FakeOpenAIClient([final()])
+    request = GenerationRequest(**{**REQUEST.__dict__, "temperature": 0.3})
+    collect(OpenAIProvider("unused", client=client), request)
+    assert client.calls[0]["temperature"] == 0.3
+
+
+def test_openai_reasoning_effort_sent_only_when_set() -> None:
+    client = FakeOpenAIClient([final()])
+    request = GenerationRequest(**{**REQUEST.__dict__, "reasoning_effort": "medium"})
+    collect(OpenAIProvider("unused", client=client), request)
+    assert client.calls[0]["reasoning"] == {"effort": "medium"}
+
+    without = FakeOpenAIClient([final()])
+    collect(OpenAIProvider("unused", client=without))  # REQUEST has no effort
+    assert "reasoning" not in without.calls[0]
+
+
+def run_openai_turn(db: Session, user: User, model: str) -> dict[str, Any]:
+    """One real prepare_turn/run_turn through the OpenAI adapter with a mocked SDK client."""
+    sdk = FakeOpenAIClient([delta("Hi"), final()])
+    registry = FakeRegistry(OpenAIProvider("unused", client=sdk))
+    config, catalog = get_settings(), get_catalog(get_settings())
+    get_ai_settings(db, user, config, catalog).model = model
+    db.flush()
+    conversation = conversations.create_conversation(db, user)
+    turn = prepare_turn(
+        db,
+        user,
+        conversation.id,
+        "Hello",
+        config=config,
+        registry=registry,  # type: ignore[arg-type]
+        catalog=catalog,
+    )
+
+    async def drain() -> None:
+        async for _ in run_turn(turn, lambda: nullcontext(db)):
+            pass
+
+    asyncio.run(drain())
+    (call,) = sdk.calls
+    return call
+
+
+def test_luna_turn_sends_the_catalog_effort_to_the_sdk(db: Session, user: User) -> None:
+    call = run_openai_turn(db, user, "gpt-6-luna")
+    assert call["model"] == "gpt-6-luna"
+    assert call["reasoning"] == {"effort": "medium"}
+
+
+def test_model_without_a_default_effort_sends_none(db: Session, user: User) -> None:
+    # gpt-6-astra's documentation lists efforts but states no default: nothing is sent.
+    call = run_openai_turn(db, user, "gpt-6-astra")
+    assert call["model"] == "gpt-6-astra"
+    assert "reasoning" not in call
+
+
+def test_openai_incomplete_refusal_and_missing_usage() -> None:
+    cut = collect(
+        OpenAIProvider(
+            "unused", client=FakeOpenAIClient([delta("a"), final("response.incomplete")])
+        )
+    )
+    assert cut[-1] == Completed(stop_reason="max_tokens", usage=Usage(11, 22))
+
+    refused = collect(
+        OpenAIProvider(
+            "unused",
+            client=FakeOpenAIClient([delta("I cannot", "response.refusal.delta"), final()]),
+        )
+    )
+    assert refused[0] == TextDelta("I cannot")
+    assert isinstance(refused[-1], Completed) and refused[-1].stop_reason == "refusal"
+
+    silent = collect(OpenAIProvider("unused", client=FakeOpenAIClient([final(usage=None)])))
+    assert silent == [Completed(stop_reason="end", usage=None)]  # never invented
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        [delta("x"), SimpleNamespace(type="response.failed")],
+        [SimpleNamespace(type="error", code="server_error", message="boom")],
+        [delta("stream just ends")],
+    ],
+)
+def test_openai_broken_streams_raise(events: list[Any]) -> None:
+    client = FakeOpenAIClient(events)
+    with pytest.raises(ProviderError) as raised:
+        collect(OpenAIProvider("unused", client=client))
+    assert raised.value.kind == "unknown" and client.stream.closed is True
+
+
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [
+        (openai.AuthenticationError, "auth"),
+        (openai.RateLimitError, "rate_limit"),
+        (openai.BadRequestError, "invalid_request"),
+        (openai.APITimeoutError, "timeout"),
+        (openai.APIConnectionError, "unavailable"),
+    ],
+)
+def test_openai_errors_are_normalized(error: type[Exception], kind: str) -> None:
+    with pytest.raises(ProviderError) as before:
+        collect(OpenAIProvider("unused", client=FakeOpenAIClient([], open_error=bare(error))))
+    assert before.value.kind == kind and before.value.provider == "openai"
+    with pytest.raises(ProviderError) as during:
+        collect(OpenAIProvider("unused", client=FakeOpenAIClient([delta("x"), bare(error)])))
+    assert during.value.kind == kind
+
+
+# --- shared contract -----------------------------------------------------------------
+
+
+def test_status_errors_map_by_status_code() -> None:
+    def status_error(code: int) -> Exception:
+        exc = bare(anthropic.APIStatusError)
+        exc.status_code = code  # type: ignore[attr-defined]
+        return exc
+
+    assert normalize_sdk_error(anthropic, "anthropic", status_error(529)).kind == "unavailable"
+    assert normalize_sdk_error(anthropic, "anthropic", status_error(402)).kind == "rate_limit"
+    assert normalize_sdk_error(anthropic, "anthropic", status_error(418)).kind == "unknown"
+    assert normalize_sdk_error(anthropic, "anthropic", RuntimeError("x")).kind == "unknown"
+    error = ProviderError("timeout", "openai", "APITimeoutError")
+    assert error.retryable and "APITimeoutError" not in error.message
+    assert not ProviderError("auth", "openai").retryable
+
+
+def test_generate_collects_a_full_response() -> None:
+    client = FakeAnthropicClient(["Full ", "text"], anthropic_final())
+    text, completed = asyncio.run(generate(AnthropicProvider("unused", client=client), REQUEST))
+    assert text == "Full text" and completed.usage == Usage(10, 20)
+
+
+def test_registry_only_offers_configured_providers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "  sk-test  ")
+    registry = ProviderRegistry(Settings())
+    assert registry.names() == ["anthropic", "openai"]
+    assert registry.is_configured("openai") and not registry.is_configured("anthropic")
+    assert not registry.is_configured("mistral")
+    provider = registry.get("openai")
+    assert provider.name == "openai" and registry.get("openai") is provider
+    with pytest.raises(ProviderError) as missing:
+        registry.get("anthropic")
+    assert missing.value.kind == "not_configured"
+
+
+# --- input token counting --------------------------------------------------
+
+
+class Counter:
+    """A fake SDK token counter: records its arguments and returns a scripted result."""
+
+    def __init__(self, result: Any = None, error: Exception | None = None) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self._result, self._error = result, error
+
+    async def __call__(self, **params: Any) -> Any:
+        self.calls.append(params)
+        if self._error:
+            raise self._error
+        return self._result
+
+
+def count(provider: ChatProvider, request: GenerationRequest) -> int:
+    return asyncio.run(provider.count_input_tokens(request))
+
+
+def openai_with_counter(counter: Counter) -> tuple[OpenAIProvider, FakeOpenAIClient]:
+    client = FakeOpenAIClient([delta("Hi"), final()])
+    client.responses.input_tokens = SimpleNamespace(count=counter)
+    return OpenAIProvider("unused", client=client), client
+
+
+def anthropic_with_counter(counter: Counter) -> tuple[AnthropicProvider, FakeAnthropicClient]:
+    client = FakeAnthropicClient(["Hi"], anthropic_final())
+    client.messages.count_tokens = counter
+    return AnthropicProvider("unused", client=client), client
+
+
+def test_openai_counts_exactly_the_generation_input() -> None:
+    counter = Counter(SimpleNamespace(input_tokens=42, object="response.input_tokens"))
+    provider, client = openai_with_counter(counter)
+    request = replace(REQUEST, reasoning_effort="medium", temperature=0.5)
+    assert count(provider, request) == 42
+    collect(provider, request)
+    (counted,), (generated,) = counter.calls, client.calls
+    # Same model, instructions, input and effort; nothing that only affects the output.
+    shared = {"model", "instructions", "input", "reasoning"}
+    assert counted == {**{k: generated[k] for k in shared}, "timeout": 30.0}
+    assert counted["reasoning"] == {"effort": "medium"}
+    assert client.calls == [generated]  # counting made no generation call
+
+
+def test_anthropic_counts_exactly_the_generation_input() -> None:
+    counter = Counter(SimpleNamespace(input_tokens=17))
+    provider, client = anthropic_with_counter(counter)
+    request = with_effort("high")
+    assert count(provider, request) == 17
+    collect(provider, request)
+    (counted,), (generated,) = counter.calls, client.calls
+    shared = {"model", "system", "messages", "output_config"}
+    assert counted == {**{k: generated[k] for k in shared}, "timeout": 30.0}
+    # Without an effort in the request, the count carries none either.
+    without = Counter(SimpleNamespace(input_tokens=5))
+    count(anthropic_with_counter(without)[0], REQUEST)
+    assert "output_config" not in without.calls[0]
+
+
+@pytest.mark.parametrize("value", [0, -3, None, "12", 12.0, True])
+@pytest.mark.parametrize("make", [openai_with_counter, anthropic_with_counter])
+def test_an_invalid_count_is_an_error_never_zero(make: Any, value: Any) -> None:
+    provider, _ = make(Counter(SimpleNamespace(input_tokens=value)))
+    with pytest.raises(ProviderError) as exc:
+        count(provider, REQUEST)
+    assert exc.value.kind == "unknown"
+
+
+def test_a_response_without_a_count_is_an_error() -> None:
+    provider, _ = openai_with_counter(Counter(SimpleNamespace(object="response.input_tokens")))
+    with pytest.raises(ProviderError):
+        count(provider, REQUEST)
+
+
+@pytest.mark.parametrize(
+    ("make", "sdk"), [(openai_with_counter, openai), (anthropic_with_counter, anthropic)]
+)
+def test_count_errors_are_normalized(make: Any, sdk: Any) -> None:
+    provider, _ = make(Counter(error=bare(sdk.RateLimitError)))
+    with pytest.raises(ProviderError) as exc:
+        count(provider, REQUEST)
+    assert exc.value.kind == "rate_limit"
+
+
+def test_an_sdk_client_without_a_counter_is_an_error() -> None:
+    openai_client = FakeOpenAIClient([])  # no responses.input_tokens
+    anthropic_client = FakeAnthropicClient([])  # no messages.count_tokens
+    for provider in (
+        OpenAIProvider("unused", client=openai_client),
+        AnthropicProvider("unused", client=anthropic_client),
+    ):
+        with pytest.raises(ProviderError, match="no input token counter"):
+            count(provider, REQUEST)
+
+
+def test_registry_passes_the_sdk_retry_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    for retries in (0, 1):
+        registry = ProviderRegistry(Settings(), max_retries=retries)
+        for name in ("openai", "anthropic"):
+            provider: Any = registry.get(name)
+            assert provider._client.max_retries == retries
+
+
+# --- context and configuration -------------------------------------------------------
+
+
+def message(role: str, content: str, status: str = "completed") -> Message:
+    return Message(role=role, content=content, status=status)
+
+
+def test_context_drops_failed_replies_and_merges_roles() -> None:
+    history = [
+        message("assistant", "stray greeting"),
+        message("user", "one"),
+        message("assistant", "broken", "error"),
+        message("assistant", "half", "interrupted"),
+        message("user", "two"),
+        message("assistant", "cut", "truncated"),
+        message("user", "three"),
+    ]
+    assert [(m.role, m.content) for m in build_context(history, 10_000)] == [
+        ("user", "one\n\ntwo"),
+        ("assistant", "cut"),
+        ("user", "three"),
+    ]
+    assert build_context([], 100) == []
+    assert "Ada" in system_prompt("Ada") and "the owner" in system_prompt("  ")
+
+
+def test_context_window_keeps_the_newest_messages() -> None:
+    history = [message("user", "a" * 50), message("assistant", "b" * 50), message("user", "c" * 50)]
+    assert [m.content[0] for m in build_context(history, 100)] == ["c"]  # must start with a user
+    assert [m.content[0] for m in build_context(history, 150)] == ["a", "b", "c"]
+    assert len(build_context([message("user", "z" * 500)], 100)) == 1  # newest is never dropped
+
+
+def test_ai_configuration_validation(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert Settings().ai_warning_threshold_list == [50, 80, 100]
+    assert Settings().ai_monthly_budget_eur == 10.0
+    monkeypatch.setenv("AI_WARNING_THRESHOLDS", "90, 60,60")
+    assert Settings().ai_warning_threshold_list == [60, 90]
+    for bad in ("half", "0,50", "50,150"):
+        monkeypatch.setenv("AI_WARNING_THRESHOLDS", bad)
+        with pytest.raises(ValueError):
+            Settings()
+    monkeypatch.setenv("AI_WARNING_THRESHOLDS", "50")
+    for key, value in (("AI_MONTHLY_BUDGET_EUR", "0"), ("AI_MAX_OUTPUT_TOKENS", "10")):
+        monkeypatch.setenv(key, value)
+        with pytest.raises(ValueError):
+            Settings()
+        monkeypatch.delenv(key)
+    monkeypatch.setenv("AI_DEFAULT_PROVIDER", "mistral")
+    with pytest.raises(ValueError):
+        Settings()
+
+
+# --- tools ---------------------------------------------------------------
+
+TOOL = ToolSpec("list_tasks", "List tasks.", {"type": "object", "properties": {}})
+
+
+def function_call(call_id: str = "call_1", name: str = "list_tasks", args: str = "{}") -> Any:
+    return SimpleNamespace(type="function_call", call_id=call_id, name=name, arguments=args)
+
+
+def final_with(output: list[Any], kind: str = "response.completed") -> Any:
+    response = SimpleNamespace(
+        usage=SimpleNamespace(input_tokens=11, output_tokens=22), output=output
+    )
+    return SimpleNamespace(type=kind, response=response)
+
+
+def test_openai_offers_tools_and_returns_the_calls_with_the_items_to_resend() -> None:
+    reasoning = SimpleNamespace(type="reasoning", id="rs_1", encrypted_content="blob")
+    call = function_call(args='{"open_only":true}')
+    client = FakeOpenAIClient([final_with([reasoning, call])])
+    request = replace(REQUEST, tools=(TOOL,), reasoning_effort="medium")
+    events = collect(OpenAIProvider("unused", client=client), request)
+
+    assert events == [
+        Completed(
+            stop_reason="tool_calls",
+            usage=Usage(11, 22),
+            tool_calls=(ToolCall("call_1", "list_tasks", '{"open_only":true}'),),
+            continuation=(reasoning, call),  # reasoning travels with its call, unchanged
+        )
+    ]
+    (sent,) = client.calls
+    # Responses tools are flat (not nested under "function"); not strict, see the adapter.
+    assert sent["tools"] == [
+        {
+            "type": "function",
+            "name": "list_tasks",
+            "description": "List tasks.",
+            "parameters": {"type": "object", "properties": {}},
+            "strict": False,
+        }
+    ]
+    assert sent["tool_choice"] == "auto"
+    # Nothing is stored at OpenAI, so the reasoning must come back encrypted.
+    assert sent["include"] == ["reasoning.encrypted_content"]
+
+
+def test_openai_tool_options_only_when_they_apply() -> None:
+    def sent(request: GenerationRequest) -> dict[str, Any]:
+        client = FakeOpenAIClient([final()])
+        collect(OpenAIProvider("unused", client=client), request)
+        return client.calls[0]
+
+    plain = sent(REQUEST)
+    assert not {"tools", "tool_choice", "include"} & plain.keys()  # chat without tools unchanged
+    no_effort = sent(replace(REQUEST, tools=(TOOL,)))
+    assert "tools" in no_effort and "include" not in no_effort
+    last = sent(replace(REQUEST, tools=(TOOL,), allow_tool_calls=False))
+    assert last["tool_choice"] == "none"  # the last call of a turn must answer in text
+
+
+def test_openai_resends_earlier_calls_and_their_results_after_the_conversation() -> None:
+    item = function_call()
+    round_ = ToolRound(items=(item,), results=(ToolResult("call_1", '{"total":0}'),))
+    client = FakeOpenAIClient([final()])
+    collect(
+        OpenAIProvider("unused", client=client),
+        replace(REQUEST, tools=(TOOL,), tool_rounds=(round_,)),
+    )
+    sent = client.calls[0]["input"]
+    assert sent[:3] == [
+        {"role": "user", "content": "Hi"},
+        {"role": "assistant", "content": "Hello"},
+        {"role": "user", "content": "?"},
+    ]
+    assert sent[3] is item
+    assert sent[4] == {"type": "function_call_output", "call_id": "call_1", "output": '{"total":0}'}
+
+
+def test_openai_tool_calls_never_hide_a_refusal_or_a_cut_off_reply() -> None:
+    calls = [function_call()]
+    refused = collect(
+        OpenAIProvider(
+            "unused",
+            client=FakeOpenAIClient([delta("No", "response.refusal.delta"), final_with(calls)]),
+        )
+    )
+    assert refused[-1].stop_reason == "refusal" and refused[-1].tool_calls == ()  # type: ignore[union-attr]
+    cut = collect(
+        OpenAIProvider(
+            "unused", client=FakeOpenAIClient([final_with(calls, "response.incomplete")])
+        )
+    )
+    assert cut[-1].stop_reason == "max_tokens" and cut[-1].continuation == ()  # type: ignore[union-attr]
+    plain = collect(OpenAIProvider("unused", client=FakeOpenAIClient([final_with([])])))
+    assert plain[-1] == Completed(stop_reason="end", usage=Usage(11, 22))
+
+
+def test_openai_counts_the_tools_it_will_send() -> None:
+    counter = Counter(SimpleNamespace(input_tokens=42))
+    provider, client = openai_with_counter(counter)
+    request = replace(REQUEST, tools=(TOOL,), reasoning_effort="medium")
+    assert count(provider, request) == 42
+    collect(provider, request)
+    (counted,), (generated,) = counter.calls, client.calls
+    shared = {"model", "instructions", "input", "reasoning", "tools", "tool_choice"}
+    assert counted == {**{k: generated[k] for k in shared}, "timeout": 30.0}
+    assert "include" not in counted  # an output option, not part of the input
+
+
+def test_anthropic_refuses_tools_instead_of_dropping_them() -> None:
+    counter = Counter(SimpleNamespace(input_tokens=5))
+    provider, client = anthropic_with_counter(counter)
+    for request in (
+        replace(REQUEST, tools=(TOOL,)),
+        replace(REQUEST, tool_rounds=(ToolRound(items=(), results=()),)),
+    ):
+        with pytest.raises(ProviderError) as stream_error:
+            collect(provider, request)
+        with pytest.raises(ProviderError) as count_error:
+            count(provider, request)
+        assert stream_error.value.kind == count_error.value.kind == "invalid_request"
+    assert client.calls == [] and counter.calls == []  # nothing was sent
+    collect(provider, with_effort("low"))  # without tools it still works
+    assert len(client.calls) == 1

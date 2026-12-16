@@ -1,0 +1,178 @@
+"""Per-user AI settings, model availability and verified defaults.
+
+Nothing here ever substitutes one model or provider for another: an unknown, unverified or
+unconfigured choice is refused or reported, never replaced.
+"""
+
+from collections.abc import Iterable
+from datetime import date
+from decimal import Decimal
+from typing import Any, Literal
+
+from sqlalchemy.orm import Session
+
+from app.ai.errors import ModelNotVerifiedError, ProviderNotConfiguredError, UnknownModelError
+from app.ai.models import MAX_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS, AiSettings
+from app.ai.pricing import Catalog, ModelPrice
+from app.ai.providers.registry import ProviderRegistry
+from app.core.config import Settings
+from app.modules.users.models import User
+
+UPDATABLE_FIELDS = frozenset(
+    {"provider", "model", "monthly_budget_eur", "hard_limit_enabled", "max_output_tokens"}
+)
+UnavailableReason = Literal["metadata_unverified", "provider_not_configured"]
+
+
+class CatalogConfigError(ValueError):
+    """The configured defaults do not match the catalog. Startup refuses to continue."""
+
+
+def availability(
+    registry: ProviderRegistry, catalog: Catalog, provider: str, price: ModelPrice
+) -> tuple[bool, UnavailableReason | None]:
+    """V10: available = metadata verified AND provider configured; unverified wins."""
+    if not catalog.is_verified(price):
+        return False, "metadata_unverified"
+    if not registry.is_configured(provider):
+        return False, "provider_not_configured"
+    return True, None
+
+
+def configured_model(config: Settings, provider: str) -> str:
+    """The model id the environment names for a provider (it may be unknown or unverified)."""
+    return {
+        "anthropic": config.ai_anthropic_model,
+        "openai": config.ai_openai_model,
+        "mock": "mock-1",
+    }.get(provider, "")
+
+
+def default_model(config: Settings, catalog: Catalog, provider: str) -> str | None:
+    """V12: the configured model, only if it is in the catalog and verified; never another."""
+    model = configured_model(config, provider)
+    price = catalog.find(provider, model)
+    return model if price is not None and catalog.is_verified(price) else None
+
+
+def check_ai_defaults(config: Settings, catalog: Catalog) -> None:
+    """V13 and V12 for the default provider. Raises CatalogConfigError naming the variable.
+
+    The other provider's configured model is tolerated even if unverified: that provider
+    simply has no selectable default until it is verified.
+    """
+    provider = config.ai_default_provider
+    if provider not in catalog.providers or not catalog.verified_models(provider):
+        raise CatalogConfigError(
+            f"AI_DEFAULT_PROVIDER={provider} has no model with verified metadata in the "
+            "pricing catalog; choose a provider that has one."
+        )
+    variable = f"AI_{provider.upper()}_MODEL"
+    model = configured_model(config, provider)
+    price = catalog.find(provider, model)
+    if price is None:
+        raise CatalogConfigError(
+            f"{variable}={model} is not a model of provider {provider} in the pricing catalog."
+        )
+    if not catalog.is_verified(price):
+        raise CatalogConfigError(
+            f"{variable}={model} has unverified metadata; the default model must be verified."
+        )
+
+
+def check_catalog_at_startup(catalog: Catalog, adapters: Iterable[str], today: date) -> None:
+    """V2 and V5, which need the registered adapters and today's date; the catalog
+    validator stays pure, so test catalogs may use made-up providers."""
+    missing = sorted(set(catalog.providers) - set(adapters))
+    if missing:
+        raise CatalogConfigError(
+            f"Pricing catalog provider(s) {', '.join(missing)} have no registered adapter (V2)."
+        )
+    for provider_id, entry in catalog.providers.items():
+        for model in entry.models:
+            checked = model.verification.last_checked_on
+            if checked is not None and checked > today:
+                raise CatalogConfigError(
+                    f"Model {provider_id}/{model.id} has last_checked_on {checked}, which is in "
+                    "the future (V5)."
+                )
+
+
+def get_ai_settings(db: Session, user: User, config: Settings, catalog: Catalog) -> AiSettings:
+    """The user's AI settings, created from the verified environment defaults on first use.
+
+    An existing row is returned as stored, even if its model is no longer available.
+    """
+    settings = db.get(AiSettings, user.id)
+    if settings is None:
+        provider = config.ai_default_provider
+        model = default_model(config, catalog, provider)
+        if model is None:  # startup's check_ai_defaults prevents this
+            raise CatalogConfigError(
+                f"AI_DEFAULT_PROVIDER={provider} has no verified default model."
+            )
+        settings = AiSettings(
+            user_id=user.id,
+            provider=provider,
+            model=model,
+            monthly_budget_eur=Decimal(str(config.ai_monthly_budget_eur)),
+            hard_limit_enabled=True,
+            max_output_tokens=min(
+                max(config.ai_max_output_tokens, MIN_OUTPUT_TOKENS), MAX_OUTPUT_TOKENS
+            ),
+        )
+        db.add(settings)
+        db.flush()
+    return settings
+
+
+def update_ai_settings(
+    db: Session,
+    user: User,
+    changes: dict[str, Any],
+    *,
+    config: Settings,
+    catalog: Catalog,
+    registry: ProviderRegistry,
+) -> AiSettings:
+    """Apply a partial update. `changes` holds only the fields the client sent.
+
+    A provider/model change is checked in a fixed order — unknown_model, then
+    model_not_verified, then provider_not_configured — and nothing is written on refusal.
+    A change that touches only the budget or limits leaves the stored selection as it is.
+    """
+    unknown = changes.keys() - UPDATABLE_FIELDS
+    if unknown:
+        raise ValueError(f"Not updatable: {sorted(unknown)}")
+    settings = get_ai_settings(db, user, config, catalog)
+
+    if "provider" in changes or "model" in changes:
+        provider = changes.get("provider", settings.provider)
+        if provider not in catalog.providers:
+            raise UnknownModelError(f"Unknown provider: {provider}.")
+        if "model" in changes:
+            model = changes["model"]
+        elif provider != settings.provider:
+            # The provider's configured model, as named; never a substitute.
+            model = configured_model(config, provider)
+        else:
+            model = settings.model
+        price = catalog.find(provider, model)
+        if price is None:
+            raise UnknownModelError(
+                f"{model} is not a model of provider {provider} in the pricing catalog."
+            )
+        if not catalog.is_verified(price):
+            raise ModelNotVerifiedError(provider, model, price.label)
+        if not registry.is_configured(provider):
+            raise ProviderNotConfiguredError(
+                f"The {provider} provider has no API key configured on the server."
+            )
+        settings.provider = provider
+        settings.model = model
+
+    for field in ("monthly_budget_eur", "hard_limit_enabled", "max_output_tokens"):
+        if field in changes:
+            setattr(settings, field, changes[field])
+    db.flush()
+    return settings

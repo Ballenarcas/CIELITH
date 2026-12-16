@@ -1,0 +1,167 @@
+import uuid
+from datetime import date
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.ai.models import MAX_BUDGET_EUR, MAX_OUTPUT_TOKENS, MIN_BUDGET_EUR, MIN_OUTPUT_TOKENS
+from app.core.schemas import UtcDatetime, reject_null
+
+
+class ModelVerificationOut(BaseModel):
+    # Documentary verification against the provider's official documentation.
+    metadata: Literal["verified", "unverified"]
+    # Whether a real call with the owner's key has succeeded. Never implied by `metadata`.
+    live_access: Literal["verified", "unverified"]
+    last_checked_on: date | None
+
+
+class ModelOut(BaseModel):
+    """A catalog model as the user may see it.
+
+    Prices and capabilities are published only for a model with verified metadata; for an
+    unverified one they are null (not zero, and not omitted: the keys are required).
+    """
+
+    id: str
+    label: str
+    # V10: verified metadata AND an API key for the provider.
+    available: bool
+    unavailable_reason: Literal["metadata_unverified", "provider_not_configured"] | None
+    warnings: list[Literal["live_access_unverified"]]
+    verification: ModelVerificationOut
+    input_per_mtok_usd: float | None
+    output_per_mtok_usd: float | None
+    context_window_tokens: int | None
+    max_output_tokens: int | None
+    reasoning_efforts: list[str] | None
+    default_reasoning_effort: str | None
+
+
+class ProviderOut(BaseModel):
+    id: str
+    label: str
+    # True when the server has an API key for it. The key itself is never returned.
+    configured: bool
+    # True when it has an API key AND at least one model with verified metadata.
+    available: bool
+    # The configured model if it is in the catalog and verified; otherwise null.
+    default_model: str | None
+    models: list[ModelOut]
+
+
+class FxOut(BaseModel):
+    """Where the effective USD->EUR rate (`AiSettingsOut.usd_to_eur`) comes from.
+
+    The rate itself is published once, as `usd_to_eur`; this only explains it.
+    """
+
+    source: Literal["environment", "catalog", "parity_fallback"]
+    reference: str
+    # Date of the selected source's rate, not of today.
+    as_of: date | None
+    # True when the rate is undated, stale or the parity fallback: costs use at least parity.
+    estimated: bool
+    stale: bool
+    margin: float
+    max_age_days: int
+
+
+class AiSettingsOut(BaseModel):
+    provider: str
+    model: str
+    max_output_tokens: int
+    monthly_budget_eur: float
+    hard_limit_enabled: bool
+    warning_thresholds: list[int]
+    request_timeout_seconds: int
+    providers: list[ProviderOut]
+    pricing_version: str
+    # The one effective rate used for every cost, reservation and budget check.
+    usd_to_eur: float
+    fx: FxOut
+    limits: dict[str, float]
+
+
+class AiSettingsUpdate(BaseModel):
+    """Partial update. Changing `provider` without `model` selects that provider's default."""
+
+    model_config = ConfigDict(extra="forbid")
+    provider: str | None = Field(default=None, min_length=1, max_length=32)
+    model: str | None = Field(default=None, min_length=1, max_length=100)
+    monthly_budget_eur: Decimal | None = Field(
+        default=None, ge=MIN_BUDGET_EUR, le=MAX_BUDGET_EUR, decimal_places=2
+    )
+    hard_limit_enabled: bool | None = None
+    max_output_tokens: int | None = Field(default=None, ge=MIN_OUTPUT_TOKENS, le=MAX_OUTPUT_TOKENS)
+
+    _required = field_validator(
+        "provider", "model", "monthly_budget_eur", "hard_limit_enabled", "max_output_tokens"
+    )(reject_null)
+
+
+class ModelUsageOut(BaseModel):
+    provider: str
+    model: str
+    requests: int
+    input_tokens: int
+    output_tokens: int
+    cost_eur: float
+
+
+class BudgetOut(BaseModel):
+    """Estimated spending for the current calendar month (UTC)."""
+
+    month: str
+    currency: Literal["EUR"] = "EUR"
+    budget_eur: float
+    spent_eur: float
+    # Part of `spent_eur` computed from estimated (not provider-reported) token counts.
+    estimated_eur: float
+    remaining_eur: float
+    percent: float
+    hard_limit_enabled: bool
+    # New requests are refused while this is true.
+    blocked: bool
+    thresholds: list[int]
+    reached: list[int]
+    requests: int
+    input_tokens: int
+    output_tokens: int
+    by_model: list[ModelUsageOut]
+    # Whether the current effective rate (used for new costs, the cap check and
+    # `remaining_eur`) is an estimate. Past records keep their own rate in their snapshot.
+    fx_estimated: bool
+
+
+class UsageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    provider: str
+    model: str
+    input_tokens: int
+    output_tokens: int
+    usage_source: Literal["provider", "estimated"]
+    cost: float
+    currency: str
+    duration_ms: int
+    status: Literal["completed", "truncated", "interrupted", "error"]
+    created_at: UtcDatetime
+
+
+class ActionOut(BaseModel):
+    """One change the assistant made. Snapshots are never part of it."""
+
+    id: uuid.UUID
+    conversation_id: uuid.UUID
+    message_id: uuid.UUID | None
+    entity: Literal["task", "memory"]
+    entity_id: uuid.UUID
+    operation: Literal["create", "update", "delete"]
+    # The title or name (a memory's text, cut to 80): after for create/update, before for delete.
+    label: str
+    # Changed field names for an update, empty otherwise.
+    fields: list[str]
+    created_at: UtcDatetime
+    undone_at: UtcDatetime | None

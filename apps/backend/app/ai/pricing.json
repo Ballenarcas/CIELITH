@@ -1,0 +1,152 @@
+{
+  "version": "2026-11-12",
+  "notes": "Prices are USD per million tokens, standard (non-batch) rates. Update this file when a provider changes prices or releases models; bump `version`. `currency` is the manual USD->EUR rate: set `base_usd_to_eur` and its `as_of` date from a reference you trust (AI_USD_TO_EUR and AI_USD_TO_EUR_AS_OF override it). An undated, stale or missing rate is floored at parity (1.0); `conservative_margin` is always added. Both overstate costs in euros on purpose. A model can be selected only when `verification.metadata` is `verified` (checked against the provider's official documentation, see `source`); `live_access` records whether a real call with the owner's key has succeeded and is never implied by `metadata`. Automatic routing does not exist: `auto_routing` and `auto_routable` stay false.",
+  "currency": {
+    "base_usd_to_eur": 1.0,
+    "as_of": null,
+    "reference": "parity fallback: no verified reference rate configured",
+    "conservative_margin": 0.05
+  },
+  "providers": {
+    "anthropic": {
+      "label": "Anthropic",
+      "auto_routing": false,
+      "long_context_threshold_tokens": null,
+      "models": [
+        {
+          "id": "claude-opus-5-5",
+          "label": "Claude Opus 5.5",
+          "input_per_mtok": 4.0,
+          "output_per_mtok": 20.0,
+          "supports_temperature": false,
+          "context_window_tokens": null,
+          "max_output_tokens": null,
+          "reasoning_efforts": null,
+          "default_reasoning_effort": null,
+          "auto_routable": false,
+          "verification": {
+            "metadata": "unverified",
+            "live_access": "unverified",
+            "last_checked_on": null,
+            "source": null
+          }
+        },
+        {
+          "id": "claude-sonnet-5-5",
+          "label": "Claude Sonnet 5.5",
+          "input_per_mtok": 2.0,
+          "output_per_mtok": 10.0,
+          "supports_temperature": false,
+          "context_window_tokens": null,
+          "max_output_tokens": null,
+          "reasoning_efforts": null,
+          "default_reasoning_effort": null,
+          "auto_routable": false,
+          "verification": {
+            "metadata": "unverified",
+            "live_access": "unverified",
+            "last_checked_on": null,
+            "source": null
+          }
+        },
+        {
+          "id": "claude-haiku-5-5",
+          "label": "Claude Haiku 5.5",
+          "input_per_mtok": 0.1,
+          "output_per_mtok": 0.5,
+          "supports_temperature": false,
+          "context_window_tokens": null,
+          "max_output_tokens": null,
+          "reasoning_efforts": null,
+          "default_reasoning_effort": null,
+          "auto_routable": false,
+          "verification": {
+            "metadata": "unverified",
+            "live_access": "unverified",
+            "last_checked_on": null,
+            "source": null
+          }
+        }
+      ]
+    },
+    "openai": {
+      "label": "OpenAI",
+      "auto_routing": false,
+      "long_context_threshold_tokens": 272000,
+      "models": [
+        {
+          "id": "gpt-6-astra",
+          "label": "GPT-6 Astra",
+          "input_per_mtok": 10.0,
+          "output_per_mtok": 50.0,
+          "supports_temperature": false,
+          "context_window_tokens": 1050000,
+          "max_output_tokens": 128000,
+          "reasoning_efforts": ["low", "medium", "high", "xhigh", "max"],
+          "default_reasoning_effort": null,
+          "auto_routable": false,
+          "verification": {
+            "metadata": "verified",
+            "live_access": "unverified",
+            "last_checked_on": "2026-11-12",
+            "source": "https://developers.openai.com/api/docs/models/gpt-6-astra"
+          }
+        },
+        {
+          "id": "gpt-6.1-sol",
+          "label": "GPT-6.1 Sol",
+          "input_per_mtok": 2.0,
+          "output_per_mtok": 10.0,
+          "supports_temperature": false,
+          "context_window_tokens": 1050000,
+          "max_output_tokens": 128000,
+          "reasoning_efforts": ["low", "medium", "high", "xhigh", "max"],
+          "default_reasoning_effort": "medium",
+          "auto_routable": false,
+          "verification": {
+            "metadata": "verified",
+            "live_access": "unverified",
+            "last_checked_on": "2026-11-12",
+            "source": "https://developers.openai.com/api/docs/models/gpt-6.1-sol"
+          }
+        },
+        {
+          "id": "gpt-6.1-terra",
+          "label": "GPT-6.1 Terra",
+          "input_per_mtok": 1.0,
+          "output_per_mtok": 5.0,
+          "supports_temperature": false,
+          "context_window_tokens": 1050000,
+          "max_output_tokens": 128000,
+          "reasoning_efforts": ["none", "low", "medium", "high", "xhigh", "max"],
+          "default_reasoning_effort": "medium",
+          "auto_routable": false,
+          "verification": {
+            "metadata": "verified",
+            "live_access": "unverified",
+            "last_checked_on": "2026-11-12",
+            "source": "https://developers.openai.com/api/docs/models/gpt-6.1-terra"
+          }
+        },
+        {
+          "id": "gpt-6-luna",
+          "label": "GPT-6 Luna",
+          "input_per_mtok": 0.1,
+          "output_per_mtok": 0.5,
+          "supports_temperature": false,
+          "context_window_tokens": 1050000,
+          "max_output_tokens": 128000,
+          "reasoning_efforts": ["none", "low", "medium", "high", "xhigh", "max"],
+          "default_reasoning_effort": "medium",
+          "auto_routable": false,
+          "verification": {
+            "metadata": "verified",
+            "live_access": "unverified",
+            "last_checked_on": "2026-11-12",
+            "source": "https://developers.openai.com/api/docs/models/gpt-6-luna"
+          }
+        }
+      ]
+    }
+  }
+}

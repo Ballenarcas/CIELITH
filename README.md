@@ -1,0 +1,75 @@
+# CIELITH
+
+[![CI](https://github.com/Ballenarcas/CIELITH/actions/workflows/ci.yml/badge.svg)](https://github.com/Ballenarcas/CIELITH/actions/workflows/ci.yml)
+
+A self-hosted personal AI agent being built around four promises:
+
+- **Contained by design.** What the agent may do is decided in code, not in the prompt.
+- **Verifiable approvals.** Anything irreversible needs your approval of the exact action.
+- **Auditable.** Every decision is kept in an append-only log.
+- **Predictable cost.** Every model call is priced before it is made.
+
+**Status: early development.** Today it is a working assistant with a budget, not yet a proactive agent. The assistant changes your data immediately, with undo; risk tiers, approvals and the audit log arrive in v0.3.0.
+
+![The assistant lists the open tasks and adds one, with an Undo button, using the simulated model of the demo](docs/images/chat.png)
+
+## What works today
+
+| Area | State |
+|---|---|
+| Chat with streamed replies and saved conversations | Works with OpenAI. Anthropic is implemented but not selectable until its models are verified |
+| Monthly budget | The worst case of each request is priced before sending it |
+| Tasks, by hand or through the assistant | Works; the assistant's changes can be undone |
+| Memory | The assistant saves lasting facts you state; you can edit or undo them |
+| Calendar | Optional, read-only, from one or more iCal links. Recurring events appear only on their first date |
+| Accounts | Server-side sessions, CSRF protection, login limits and invite-only registration |
+| Production deployment | Not yet: the Compose stack runs development servers |
+
+## Try the demo
+
+You need Docker with Compose v2. No keys, no configuration:
+
+```bash
+docker compose -f docker-compose.demo.yml up --build
+```
+
+Open http://localhost:5180 and sign in as `demo@example.com` with `cielith-demo-1234`. Ask the assistant `What tasks are due?` or `Add task: book the dentist`.
+
+The model is simulated and the data is invented: nothing is sent to a provider. The data is discarded with `docker compose -f docker-compose.demo.yml down`.
+
+## Use it with your own data
+
+```bash
+cp .env.example .env        # then set POSTGRES_PASSWORD
+docker compose up --build -d
+docker compose exec backend alembic upgrade head
+docker compose exec backend python -m app.cli create-user --email you@example.com --name "Your Name"
+```
+
+Open http://localhost:5173. To use the assistant, set `OPENAI_API_KEY` in `.env` and run `docker compose up -d` again. More in [Development setup](docs/development/DEVELOPMENT_SETUP.md).
+
+## Roadmap
+
+| Release | Delivers |
+|---|---|
+| v0.1.0 | Clean repository, ADRs, stricter CI, generic calendar, demo without keys, switching model from the chat |
+| v0.2.0 | Durable events, jobs, timers and quiet hours |
+| v0.3.0 | Risk tiers, approvals, audit log and the prompt-injection suite |
+| v0.4.0 | Email: triage, drafts and approved sending |
+| v0.5.0 | Model routing, prompt caching and providers over raw HTTP |
+| v0.6.0 | Hybrid memory |
+| v0.7.0 | Briefings, notifications and voice in the browser |
+| v0.8.0 | Phone calls |
+| v0.9.0 | Production deployment, backups and benchmarks |
+| v1.0.0 | The whole loop, stable |
+
+## Documentation
+
+- [Decisions (ADRs)](docs/adr/README.md)
+- [System architecture](docs/architecture/SYSTEM_ARCHITECTURE.md) · [AI layer](docs/architecture/AI_FOUNDATION.md) · [Database](docs/architecture/DATABASE.md)
+- [Security design](docs/architecture/SECURITY.md) · [Authentication](docs/architecture/AUTHENTICATION.md)
+- [Development setup](docs/development/DEVELOPMENT_SETUP.md) · [Coding standards](docs/development/CODING_STANDARDS.md) · [Docker](docs/deployment/DOCKER_DEPLOYMENT.md)
+
+## License
+
+[Apache-2.0](LICENSE). To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, read [SECURITY.md](SECURITY.md).

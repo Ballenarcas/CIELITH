@@ -1,0 +1,18 @@
+# Architecture Decision Records
+
+One file per decision: context, options, trade-offs, decision. An accepted ADR is not rewritten; a later ADR supersedes it and both link to each other.
+
+"Accepted" means the direction is approved, not that the code exists. Each ADR says which release delivers it.
+
+| ADR | Decision | Delivered in |
+|---|---|---|
+| [0001](0001-adopt-adrs.md) | Adopt ADRs; retire the previous decision log and guardrails | v0.1.0 |
+| [0002](0002-v1-scope.md) | v1.0 is one end-to-end loop | v1.0.0 |
+| [0003](0003-keep-python.md) | Keep Python for the backend | v0.1.0 |
+| [0004](0004-postgres-durable-queue.md) | Durable execution on PostgreSQL | v0.2.0 |
+| [0005](0005-risk-tiers-and-approvals.md) | Risk tiers, provenance and approvals | v0.3.0 |
+| [0006](0006-append-only-audit-log.md) | Append-only, hash-chained audit log | v0.3.0 |
+| [0007](0007-model-routing-and-budgets.md) | Model routing and autonomous budgets | v0.5.0 |
+| [0008](0008-hybrid-memory.md) | Hybrid memory on PostgreSQL | v0.6.0 |
+| [0009](0009-voice-adapter.md) | Voice behind an adapter | v0.7.0 |
+| [0010](0010-raw-http-providers.md) | Replace provider SDKs with raw HTTP | v0.5.0 |

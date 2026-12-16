@@ -1,0 +1,63 @@
+# One-command demo: simulated model, synthetic data, no keys and no .env.
+#   docker compose -f docker-compose.demo.yml up --build
+# Open http://localhost:5180. It is separate from the development stack, and everything in it
+# is discarded when its containers are removed.
+name: cielith-demo
+
+services:
+  database:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: cielith
+      POSTGRES_USER: cielith
+      POSTGRES_PASSWORD: demo-only-password
+    tmpfs: /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cielith -d cielith"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  backend:
+    build:
+      context: ./apps/backend
+      dockerfile: ../../infra/docker/backend.Dockerfile
+    environment:
+      DEMO_MODE: "true"
+      AI_DEFAULT_PROVIDER: mock
+      AI_PRICING_FILE: /srv/app/ai/pricing.demo.json
+      ALLOWED_ORIGINS: http://localhost:5180,http://127.0.0.1:5180
+      POSTGRES_HOST: database
+      POSTGRES_PASSWORD: demo-only-password
+    command:
+      - sh
+      - -c
+      - >-
+        alembic upgrade head &&
+        python -m app.cli seed-demo &&
+        exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-proxy-headers
+    depends_on:
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  frontend:
+    build:
+      context: ./apps/frontend
+      dockerfile: ../../infra/docker/frontend.Dockerfile
+    environment:
+      API_PROXY_TARGET: http://backend:8000
+    ports:
+      - "127.0.0.1:5180:5173"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173/').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 30

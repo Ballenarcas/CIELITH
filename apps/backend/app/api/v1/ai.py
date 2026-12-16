@@ -1,0 +1,168 @@
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query
+
+from app.ai import actions, budget
+from app.ai.models import (
+    MAX_BUDGET_EUR,
+    MAX_OUTPUT_TOKENS,
+    MIN_BUDGET_EUR,
+    MIN_OUTPUT_TOKENS,
+    AiSettings,
+)
+from app.ai.pricing import Catalog, ModelPrice
+from app.ai.providers.registry import ProviderRegistry, get_provider_registry
+from app.ai.schemas import (
+    ActionOut,
+    AiSettingsOut,
+    AiSettingsUpdate,
+    BudgetOut,
+    FxOut,
+    ModelOut,
+    ModelVerificationOut,
+    ProviderOut,
+)
+from app.ai.settings_service import (
+    availability,
+    default_model,
+    get_ai_settings,
+    update_ai_settings,
+)
+from app.api.deps import CurrentUser, DbDep, Limit, Offset, SettingsDep, get_catalog
+from app.core.config import Settings
+from app.core.schemas import Page
+
+router = APIRouter(prefix="/ai", tags=["ai"])
+
+RegistryDep = Annotated[ProviderRegistry, Depends(get_provider_registry)]
+CatalogDep = Annotated[Catalog, Depends(get_catalog)]
+
+
+def _model_out(
+    m: ModelPrice, provider_id: str, catalog: Catalog, registry: ProviderRegistry
+) -> ModelOut:
+    available, reason = availability(registry, catalog, provider_id, m)
+    # An unverified model keeps its internal values, but none is published as usable.
+    verified = catalog.is_verified(m)
+    return ModelOut(
+        id=m.id,
+        label=m.label,
+        available=available,
+        unavailable_reason=reason,
+        warnings=["live_access_unverified"] if m.verification.live_access != "verified" else [],
+        verification=ModelVerificationOut(
+            metadata=m.verification.metadata,
+            live_access=m.verification.live_access,
+            last_checked_on=m.verification.last_checked_on,
+        ),
+        input_per_mtok_usd=float(m.input_per_mtok) if verified else None,
+        output_per_mtok_usd=float(m.output_per_mtok) if verified else None,
+        context_window_tokens=m.context_window_tokens if verified else None,
+        max_output_tokens=m.max_output_tokens if verified else None,
+        reasoning_efforts=m.reasoning_efforts if verified else None,
+        default_reasoning_effort=m.default_reasoning_effort if verified else None,
+    )
+
+
+def _out(
+    settings: AiSettings, config: Settings, catalog: Catalog, registry: ProviderRegistry
+) -> AiSettingsOut:
+    return AiSettingsOut(
+        provider=settings.provider,
+        model=settings.model,
+        max_output_tokens=settings.max_output_tokens,
+        monthly_budget_eur=float(settings.monthly_budget_eur),
+        hard_limit_enabled=settings.hard_limit_enabled,
+        warning_thresholds=config.ai_warning_threshold_list,
+        request_timeout_seconds=config.ai_request_timeout_seconds,
+        providers=[
+            ProviderOut(
+                id=provider_id,
+                label=entry.label,
+                configured=registry.is_configured(provider_id),
+                available=registry.is_configured(provider_id)
+                and bool(catalog.verified_models(provider_id)),
+                default_model=default_model(config, catalog, provider_id),
+                models=[_model_out(m, provider_id, catalog, registry) for m in entry.models],
+            )
+            for provider_id, entry in catalog.providers.items()
+        ],
+        pricing_version=catalog.version,
+        usd_to_eur=float(catalog.usd_to_eur),
+        fx=FxOut(
+            source=catalog.fx.source,
+            reference=catalog.fx.reference,
+            as_of=catalog.fx.as_of,
+            estimated=catalog.fx.estimated,
+            stale=catalog.fx.stale,
+            margin=float(catalog.fx.margin),
+            max_age_days=catalog.fx.max_age_days,
+        ),
+        limits={
+            "min_budget_eur": float(MIN_BUDGET_EUR),
+            "max_budget_eur": float(MAX_BUDGET_EUR),
+            "min_output_tokens": MIN_OUTPUT_TOKENS,
+            "max_output_tokens": MAX_OUTPUT_TOKENS,
+        },
+    )
+
+
+@router.get("/settings", response_model=AiSettingsOut)
+def read_settings(
+    user: CurrentUser, db: DbDep, config: SettingsDep, catalog: CatalogDep, registry: RegistryDep
+) -> AiSettingsOut:
+    settings = get_ai_settings(db, user, config, catalog)
+    db.commit()  # the row may have been created lazily
+    return _out(settings, config, catalog, registry)
+
+
+@router.patch("/settings", response_model=AiSettingsOut)
+def change_settings(
+    body: AiSettingsUpdate,
+    user: CurrentUser,
+    db: DbDep,
+    config: SettingsDep,
+    catalog: CatalogDep,
+    registry: RegistryDep,
+) -> AiSettingsOut:
+    settings = update_ai_settings(
+        db,
+        user,
+        body.model_dump(exclude_unset=True),
+        config=config,
+        catalog=catalog,
+        registry=registry,
+    )
+    db.commit()
+    return _out(settings, config, catalog, registry)
+
+
+@router.get("/usage", response_model=BudgetOut)
+def read_usage(user: CurrentUser, db: DbDep, config: SettingsDep, catalog: CatalogDep) -> BudgetOut:
+    settings = get_ai_settings(db, user, config, catalog)
+    db.commit()
+    return budget.summarize(
+        db, user, settings, config.ai_warning_threshold_list, fx_estimated=catalog.fx.estimated
+    )
+
+
+@router.get("/actions", response_model=Page[ActionOut])
+def list_actions(
+    conversation_id: Annotated[uuid.UUID, Query()],
+    user: CurrentUser,
+    db: DbDep,
+    limit: Limit = 50,
+    offset: Offset = 0,
+) -> Page[ActionOut]:
+    """What the assistant changed in one conversation, oldest first."""
+    items, total = actions.list_actions(db, user, conversation_id, limit=limit, offset=offset)
+    return Page(items=[actions.to_out(a) for a in items], total=total, limit=limit, offset=offset)
+
+
+@router.post("/actions/{action_id}/undo", response_model=ActionOut)
+def undo_action(action_id: uuid.UUID, user: CurrentUser, db: DbDep) -> ActionOut:
+    action = actions.undo_action(db, user, action_id)
+    out = actions.to_out(action)
+    db.commit()
+    return out

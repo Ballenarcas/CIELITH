@@ -1,0 +1,490 @@
+import { AlertTriangle, Check, KeyRound } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
+
+import { ApiError } from '@/api/client'
+import { Badge } from '@/components/ui/Badge'
+import { Button } from '@/components/ui/Button'
+import { Card } from '@/components/ui/Card'
+import { EmptyState } from '@/components/ui/EmptyState'
+import { Input } from '@/components/ui/Input'
+import { PageHeader } from '@/components/ui/PageHeader'
+import { SectionHeader } from '@/components/ui/SectionHeader'
+import { Select } from '@/components/ui/Select'
+import {
+  formatEur,
+  modelOption,
+  unavailableReasonText,
+  type AiFx,
+  type AiProvider,
+  type AiSettings,
+  type Budget,
+} from '@/features/ai/api'
+import { useAiSettings, useAiUsage, useUpdateAiSettings } from '@/features/ai/useAi'
+import { useCurrentUser } from '@/features/auth/useAuth'
+import { cn } from '@/lib/utils'
+
+const ENV_VAR: Record<string, string> = {
+  anthropic: 'ANTHROPIC_API_KEY',
+  openai: 'OPENAI_API_KEY',
+}
+
+function percentLabel(fraction: number): string {
+  return `${Number((fraction * 100).toFixed(2))}%`
+}
+
+/** Why the rate is an estimate, or null when it is a fresh, dated rate. */
+function estimateReason(fx: AiFx): string | null {
+  if (!fx.estimated) return null
+  const floor = `at least parity plus the ${percentLabel(fx.margin)} margin`
+  if (fx.source === 'parity_fallback')
+    return `No exchange rate is configured, so costs use ${floor}.`
+  if (fx.stale)
+    return `The exchange rate is older than ${fx.max_age_days} days, so it is treated as an estimate: costs use ${floor}.`
+  return `The exchange rate has no date, so it is treated as an estimate: costs use ${floor}.`
+}
+
+const hasVerifiedModel = (provider: AiProvider) =>
+  provider.models.some((m) => m.verification.metadata === 'verified')
+
+function errorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 0) return 'Unable to reach the server. Try again.'
+    if (error.status === 422) return 'That value is not allowed. Check the limits and try again.'
+    return error.message
+  }
+  return 'The settings could not be saved. Try again.'
+}
+
+export function SettingsPage() {
+  const settings = useAiSettings()
+  const usage = useAiUsage()
+
+  return (
+    <div className="flex flex-col gap-8">
+      <PageHeader
+        title="Settings"
+        description="Choose which AI provider and model the assistant uses, and how much it may spend."
+      />
+
+      {settings.isPending ? (
+        <Card role="status" className="h-48 animate-pulse bg-surface/60">
+          <span className="sr-only">Loading settings…</span>
+        </Card>
+      ) : settings.isError ? (
+        <Card className="p-6">
+          <EmptyState
+            icon={AlertTriangle}
+            title="Settings could not be loaded"
+            description="Check your connection and try again."
+            action={
+              <Button variant="secondary" size="sm" onClick={() => void settings.refetch()}>
+                Retry
+              </Button>
+            }
+          />
+        </Card>
+      ) : (
+        <>
+          <ProviderSection settings={settings.data} />
+          <BudgetSection
+            // Remount when the saved values change so the form shows them.
+            key={`${settings.data.monthly_budget_eur}-${settings.data.max_output_tokens}-${settings.data.hard_limit_enabled}`}
+            settings={settings.data}
+            usage={usage.data}
+            usageFailed={usage.isError}
+          />
+        </>
+      )}
+    </div>
+  )
+}
+
+function ProviderSection({ settings }: { settings: AiSettings }) {
+  const update = useUpdateAiSettings()
+  const active = settings.providers.find((p) => p.id === settings.provider)
+  const current = active?.models.find((m) => m.id === settings.model)
+
+  return (
+    <section aria-labelledby="provider-heading" className="space-y-4">
+      <SectionHeader
+        id="provider-heading"
+        title="Provider and model"
+        description="One provider is active at a time. If it fails, the assistant says so instead of switching silently."
+      />
+      {current && !current.available && (
+        // The stored choice is kept as it is; nothing is selected in its place.
+        <p role="alert" className="text-sm text-danger">
+          Your selected model, {current.id}, is not available:{' '}
+          {unavailableReasonText(current.unavailable_reason)}. Choose another model.
+        </p>
+      )}
+      <div role="radiogroup" aria-label="AI provider" className="grid gap-3 sm:grid-cols-2">
+        {settings.providers.map((provider) => {
+          const selected = provider.id === settings.provider
+          return (
+            <button
+              key={provider.id}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              disabled={!provider.available || update.isPending}
+              onClick={() => !selected && update.mutate({ provider: provider.id })}
+              className={cn(
+                'flex flex-col gap-2 rounded-xl border p-4 text-left transition-colors focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none',
+                selected
+                  ? 'border-accent/50 bg-accent/[0.06]'
+                  : 'border-border bg-surface hover:border-accent/30',
+                !provider.available && 'cursor-not-allowed opacity-70 hover:border-border',
+              )}
+            >
+              <span className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-foreground">{provider.label}</span>
+                {selected && <Check className="size-4 text-accent" aria-label="Active" />}
+              </span>
+              {!hasVerifiedModel(provider) ? (
+                <>
+                  <Badge variant="warning" className="w-fit">
+                    Not verified
+                  </Badge>
+                  <span className="text-xs leading-relaxed text-subtle">
+                    Implemented, but its models have not been verified against {provider.label}
+                    &apos;s documentation, so it cannot be used yet.
+                  </span>
+                </>
+              ) : provider.id === 'mock' ? (
+                <Badge className="w-fit">Simulated, no key needed</Badge>
+              ) : provider.configured ? (
+                <Badge variant="success" className="w-fit">
+                  API key configured
+                </Badge>
+              ) : (
+                <>
+                  <Badge variant="warning" className="w-fit">
+                    <KeyRound className="size-3" aria-hidden />
+                    API key missing
+                  </Badge>
+                  <span className="text-xs leading-relaxed text-subtle">
+                    Set <code className="font-mono">{ENV_VAR[provider.id] ?? 'the API key'}</code>{' '}
+                    in the server environment and restart the backend.
+                  </span>
+                </>
+              )}
+            </button>
+          )
+        })}
+      </div>
+
+      {active && (
+        <Card className="flex flex-col gap-3 p-5">
+          <label htmlFor="ai-model" className="text-sm font-medium text-foreground">
+            Model
+          </label>
+          <Select
+            id="ai-model"
+            value={settings.model}
+            disabled={update.isPending}
+            onChange={(event) => update.mutate({ model: event.target.value })}
+            className="sm:max-w-md"
+          >
+            {active.models.map((model) => (
+              <option key={model.id} value={model.id} disabled={!model.available}>
+                {modelOption(model)}
+              </option>
+            ))}
+          </Select>
+          {active.id !== 'mock' &&
+            current?.verification.metadata === 'verified' &&
+            current.warnings.includes('live_access_unverified') && (
+              <p className="text-xs leading-relaxed text-subtle">
+                Details checked against {active.label}&apos;s documentation
+                {current.verification.last_checked_on
+                  ? ` on ${current.verification.last_checked_on}`
+                  : ''}
+                . Access with your API key has not been tested yet.
+              </p>
+            )}
+          <p className="text-xs leading-relaxed text-subtle">
+            Prices come from the pricing catalog on the server (version {settings.pricing_version}).
+            Converted at {settings.usd_to_eur} EUR per USD ({settings.fx.reference}
+            {settings.fx.as_of ? `, dated ${settings.fx.as_of}` : ''}), including a{' '}
+            {percentLabel(settings.fx.margin)} safety margin. API keys are never shown here and
+            never leave the server.
+          </p>
+          {estimateReason(settings.fx) && (
+            <p role="note" className="text-xs leading-relaxed text-warning">
+              {estimateReason(settings.fx)}
+            </p>
+          )}
+        </Card>
+      )}
+      {update.isError && (
+        <p role="alert" className="text-sm text-danger">
+          {errorMessage(update.error)}
+        </p>
+      )}
+    </section>
+  )
+}
+
+function BudgetSection({
+  settings,
+  usage,
+  usageFailed,
+}: {
+  settings: AiSettings
+  usage: Budget | undefined
+  usageFailed: boolean
+}) {
+  const { data: auth } = useCurrentUser()
+  const locale = auth?.settings.locale
+  const update = useUpdateAiSettings()
+  const [budget, setBudget] = useState(String(settings.monthly_budget_eur))
+  const [tokens, setTokens] = useState(String(settings.max_output_tokens))
+  const [capped, setCapped] = useState(settings.hard_limit_enabled)
+  const { limits } = settings
+
+  const dirty =
+    Number(budget) !== settings.monthly_budget_eur ||
+    Number(tokens) !== settings.max_output_tokens ||
+    capped !== settings.hard_limit_enabled
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    update.mutate({
+      monthly_budget_eur: Number(budget),
+      max_output_tokens: Number(tokens),
+      hard_limit_enabled: capped,
+    })
+  }
+
+  return (
+    <section aria-labelledby="budget-heading" className="space-y-4">
+      <SectionHeader
+        id="budget-heading"
+        title="Budget and limits"
+        description="Spending is estimated from the tokens each request used."
+      />
+
+      <Card className="flex flex-col gap-4 p-5">
+        {usage ? (
+          <UsageSummary usage={usage} locale={locale} />
+        ) : (
+          <p role={usageFailed ? 'alert' : 'status'} className="text-sm text-subtle">
+            {usageFailed ? 'Usage could not be loaded.' : 'Loading usage…'}
+          </p>
+        )}
+      </Card>
+
+      <Card className="p-5">
+        <form onSubmit={submit} className="flex flex-col gap-5">
+          <div className="grid gap-5 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="ai-budget" className="text-sm font-medium text-foreground">
+                Monthly budget (EUR)
+              </label>
+              <Input
+                id="ai-budget"
+                type="number"
+                inputMode="decimal"
+                min={limits.min_budget_eur}
+                max={limits.max_budget_eur}
+                step="0.5"
+                required
+                value={budget}
+                onChange={(event) => setBudget(event.target.value)}
+                aria-describedby="ai-budget-hint"
+              />
+              <p id="ai-budget-hint" className="text-xs text-subtle">
+                €5–15 is a sensible range for personal use.
+              </p>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="ai-tokens" className="text-sm font-medium text-foreground">
+                Maximum output tokens per reply
+              </label>
+              <Input
+                id="ai-tokens"
+                type="number"
+                inputMode="numeric"
+                min={limits.min_output_tokens}
+                max={limits.max_output_tokens}
+                step="1"
+                required
+                value={tokens}
+                onChange={(event) => setTokens(event.target.value)}
+                aria-describedby="ai-tokens-hint"
+              />
+              <p id="ai-tokens-hint" className="text-xs text-subtle">
+                Longer replies cost more; a reply that hits the limit is cut off.
+              </p>
+            </div>
+          </div>
+
+          <label className="flex items-start gap-3 text-sm text-foreground">
+            <input
+              type="checkbox"
+              checked={capped}
+              onChange={(event) => setCapped(event.target.checked)}
+              className="mt-0.5 size-4 accent-[var(--color-accent)]"
+            />
+            <span>
+              Block new requests when the monthly budget is reached
+              <span className="mt-0.5 block text-xs leading-relaxed text-subtle">
+                {capped
+                  ? 'Requests that could take you over budget are refused with an explanation.'
+                  : 'Off: the assistant keeps working past the budget. Spending is still shown.'}
+              </span>
+            </span>
+          </label>
+
+          {update.isError && (
+            <p role="alert" className="text-sm text-danger">
+              {errorMessage(update.error)}
+            </p>
+          )}
+          <div className="flex items-center gap-3 border-t border-border/70 pt-4">
+            <Button type="submit" disabled={!dirty || update.isPending}>
+              {update.isPending ? 'Saving…' : 'Save changes'}
+            </Button>
+            {update.isSuccess && !dirty && (
+              <span role="status" className="text-xs text-success">
+                Saved
+              </span>
+            )}
+          </div>
+        </form>
+      </Card>
+
+      <p className="max-w-3xl text-xs leading-relaxed text-subtle">
+        These figures are CIELITH's own estimate, not your provider's invoice. Provider billing can
+        lag or differ, and usage made outside CIELITH is not counted, so the limit here is not a
+        guaranteed cap. Set a spending limit in the provider's console as well.
+      </p>
+    </section>
+  )
+}
+
+function UsageSummary({ usage, locale }: { usage: Budget; locale: string | undefined }) {
+  const percent = Math.min(usage.percent, 100)
+  const tone = usage.percent >= 100 ? 'bg-danger' : usage.percent >= 80 ? 'bg-warning' : 'bg-accent'
+
+  return (
+    <>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-xs text-subtle">Estimated spend, {usage.month}</p>
+          <p className="font-mono text-2xl font-medium tracking-tight text-foreground tabular-nums">
+            {formatEur(usage.spent_eur, locale)}
+            <span className="font-sans text-sm font-normal text-muted">
+              {' '}
+              of {formatEur(usage.budget_eur, locale)}
+            </span>
+          </p>
+        </div>
+        <p className="text-sm text-muted tabular-nums">
+          {formatEur(usage.remaining_eur, locale)} estimated remaining · {usage.percent.toFixed(1)}%
+          used
+        </p>
+      </div>
+
+      <div className="relative">
+        <div
+          role="progressbar"
+          aria-label="Monthly AI budget used"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(percent)}
+          className="h-2 overflow-hidden rounded-full bg-elevated"
+        >
+          <div
+            className={cn('h-full rounded-full transition-[width] duration-300', tone)}
+            style={{ width: `${percent}%` }}
+          />
+        </div>
+        {usage.thresholds
+          .filter((t) => t < 100)
+          .map((threshold) => (
+            <span
+              key={threshold}
+              aria-hidden
+              title={`${threshold}% warning`}
+              className="absolute top-0 h-2 w-px bg-background/80"
+              style={{ left: `${threshold}%` }}
+            />
+          ))}
+      </div>
+
+      {usage.blocked ? (
+        <p role="alert" className="text-sm text-danger">
+          The monthly budget is reached, so new requests are blocked. Raise the budget or turn off
+          the limit below to continue.
+        </p>
+      ) : usage.reached.length > 0 ? (
+        <p role="status" className="text-sm text-warning">
+          Warning: {usage.reached.at(-1)}% of the monthly budget has been used.
+        </p>
+      ) : (
+        <p className="text-xs text-subtle">
+          Warnings at {usage.thresholds.map((t) => `${t}%`).join(', ')} of the budget.
+        </p>
+      )}
+
+      {usage.fx_estimated && (
+        <p className="text-xs text-subtle">
+          Amounts use an estimated exchange rate, so they may be higher than the invoice.
+        </p>
+      )}
+
+      {usage.estimated_eur > 0 && (
+        <p className="text-xs text-subtle">
+          {formatEur(usage.estimated_eur, locale)} of this is based on estimated token counts
+          (replies that were interrupted before the provider reported usage).
+        </p>
+      )}
+
+      {usage.by_model.length > 0 && (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[28rem] text-left text-sm">
+            <caption className="sr-only">Usage by model this month</caption>
+            <thead className="text-xs text-subtle">
+              <tr>
+                <th scope="col" className="py-1.5 pr-3 font-medium">
+                  Model
+                </th>
+                <th scope="col" className="py-1.5 pr-3 text-right font-medium">
+                  Requests
+                </th>
+                <th scope="col" className="py-1.5 pr-3 text-right font-medium">
+                  Input tokens
+                </th>
+                <th scope="col" className="py-1.5 pr-3 text-right font-medium">
+                  Output tokens
+                </th>
+                <th scope="col" className="py-1.5 text-right font-medium">
+                  Estimated cost
+                </th>
+              </tr>
+            </thead>
+            <tbody className="text-muted tabular-nums">
+              {usage.by_model.map((row) => (
+                <tr key={`${row.provider}/${row.model}`} className="border-t border-border/60">
+                  <th scope="row" className="py-1.5 pr-3 font-normal text-foreground">
+                    {row.model}
+                  </th>
+                  <td className="py-1.5 pr-3 text-right">{row.requests}</td>
+                  <td className="py-1.5 pr-3 text-right">
+                    {row.input_tokens.toLocaleString(locale)}
+                  </td>
+                  <td className="py-1.5 pr-3 text-right">
+                    {row.output_tokens.toLocaleString(locale)}
+                  </td>
+                  <td className="py-1.5 text-right">{formatEur(row.cost_eur, locale)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  )
+}

@@ -1,0 +1,7 @@
+# Keep source and container files LF even on Windows checkouts (core.autocrlf).
+* text=auto eol=lf
+
+# Native Windows scripts keep CRLF when they are added later.
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
