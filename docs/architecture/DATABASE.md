@@ -133,6 +133,38 @@ Records written before the FX resolver have only the first four keys; for them `
 ### `ai_settings` (revision `0005`)
 One row per user (`user_id` is PK and FK, `CASCADE`), created lazily from the environment defaults: `provider`, `model`, `monthly_budget_eur` numeric(8,2) (> 0), `hard_limit_enabled` boolean (default true), `max_output_tokens` (256–32 000), timestamps. **API keys are never stored in the database.**
 
+### `events` (revision `0011`)
+Something that happened, stored once however many times its source reports it.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID | PK |
+| `user_id` | UUID | FK to `users`, `ON DELETE CASCADE`, not null |
+| `source` | varchar(64) | who reported it |
+| `external_id` | varchar(255) | the source's own identifier, not blank. `uq_events_user_id`: unique with `user_id` and `source` |
+| `kind` | varchar(64) | what happened |
+| `payload` | JSON | untrusted data: never instructions, never logged |
+| `created_at` | timestamptz | |
+
+`record_event` stores the event and the job that handles it in the caller's transaction. The unique constraint decides between simultaneous deliveries; a repeat returns the stored event and creates nothing. Tested with 8 at once on PostgreSQL.
+
+### `jobs` (revision `0011`)
+Background work. Nothing runs it yet: the worker is the next delivery ([ADR 0004](../adr/0004-postgres-durable-queue.md)).
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID | PK |
+| `user_id` | UUID | FK to `users`, `ON DELETE CASCADE`, not null, indexed |
+| `event_id` | UUID, null | FK to `events`, `ON DELETE CASCADE`, indexed; null for work no event caused |
+| `kind` | varchar(64) | which handler runs it |
+| `payload` | JSON | the handler's input |
+| `status` | varchar(16) | `pending`, `running`, `done`, `dead` (every attempt failed), `review` (unknown outcome, never retried automatically) |
+| `run_at` | timestamptz | not before this time; index `(status, run_at)` |
+| `lease_until` | timestamptz, null | `ck_jobs_lease`: set exactly while `status = 'running'` |
+| `attempts`, `max_attempts` | integer | defaults 0 and 5 |
+| `last_error` | text, null | |
+| `created_at`, `updated_at` | timestamptz | |
+
 ## Initial-user invariant
 
 `create_initial_user` takes a transaction-scoped PostgreSQL advisory lock (`pg_advisory_xact_lock`) before counting users, so concurrent bootstraps run one at a time and all but the first are refused. A unique constraint was not used because "only one user" must not be baked into the schema once multi-user arrives. Tested with 8 simultaneous attempts (`tests/integration/test_postgres.py`).
