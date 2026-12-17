@@ -194,7 +194,8 @@ def test_ai_tables_constraints_and_usage_survives_conversation_delete(pg: None) 
     from app.modules.conversations.models import Message
 
     catalog = get_catalog(get_settings())
-    price = catalog.providers["anthropic"].models[0]
+    price = catalog.find("anthropic", "claude-opus-5-5")
+    assert price is not None
     with Session(get_engine()) as db:
         user = create_initial_user(db, email="ai@example.com", password=PASSWORD, display_name="A")
         conversation = conversations.create_conversation(db, user)

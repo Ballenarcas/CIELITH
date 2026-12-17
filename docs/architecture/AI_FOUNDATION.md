@@ -1,6 +1,6 @@
 # AI Foundation
 
-Persistent conversations, Anthropic and OpenAI behind one contract, streamed replies, per-user provider and model selection, estimated cost tracking with a monthly budget, and tools. Only models whose metadata has been verified can be selected or used: today that is the four OpenAI models, and the default is `gpt-6-luna`. Anthropic is implemented but not selectable until its models are verified. The assistant can read and change the user's workspace; changes apply immediately and can be undone. [ADR 0005](../adr/0005-risk-tiers-and-approvals.md) replaces that with risk tiers and approvals in v0.3.0.
+Persistent conversations, Anthropic and OpenAI behind one contract, streamed replies, per-user provider and model selection, estimated cost tracking with a monthly budget, and tools. Only models whose metadata has been verified can be selected or used: today that is four Anthropic and four OpenAI models, and the default is `gpt-6-luna`. The assistant can read and change the user's workspace; changes apply immediately and can be undone. [ADR 0005](../adr/0005-risk-tiers-and-approvals.md) replaces that with risk tiers and approvals in v0.3.0.
 
 ## Layout
 
@@ -45,7 +45,7 @@ Provider specifics:
 | API | `messages.stream()` | `responses.create(stream=True)` |
 | System prompt | `system` | `instructions` |
 | Output limit | `max_tokens` | `max_output_tokens` |
-| Reasoning | Model default (adaptive). The request's effort (the selected model's catalog `default_reasoning_effort`) is sent as `output_config.effort`, never as a top-level `reasoning`; nothing is sent when it is null, which is the case for every Anthropic model today. It is not validated, because the catalog has no Anthropic effort vocabulary. No environment variable sets or replaces it | The selected model's catalog `default_reasoning_effort` is sent as `reasoning.effort` (`gpt-6-luna`: `medium`); nothing is sent when it is null |
+| Reasoning | Model default (adaptive). The request's effort (the selected model's catalog `default_reasoning_effort`) is sent as `output_config.effort`, never as a top-level `reasoning`; nothing is sent when it is null. The catalog validates it against the model's own list. No environment variable sets or replaces it | The selected model's catalog `default_reasoning_effort` is sent as `reasoning.effort` (`gpt-6-luna`: `medium`); nothing is sent when it is null |
 | Temperature | Never sent (current Claude models reject sampling parameters) | Sent only if `AI_TEMPERATURE` is set and the catalog entry has `supports_temperature: true` |
 | Retention | Provider default | `store: false` |
 | Usage | `input_tokens` (+ cache tokens) and `output_tokens` from the final message | `input_tokens`, `output_tokens` from the completed event |
@@ -103,7 +103,7 @@ The catalog validator runs on every construction of the catalog (load, startup, 
 
 **In the API.** Each model in `GET`/`PATCH /ai/settings` has `available`, `unavailable_reason`, `warnings`, `verification` (`metadata`, `live_access`, `last_checked_on`), prices and capabilities. For an unverified model the prices (`input_per_mtok_usd`, `output_per_mtok_usd`, now `number | null`) and capabilities (`context_window_tokens`, `max_output_tokens`, `reasoning_efforts`, `default_reasoning_effort`) are JSON `null`: never zero, never omitted. The catalog keeps the internal prices, and costs and usage snapshots always use them. Each provider has `available` (an API key and at least one verified model) and `default_model` (null when its configured model is unknown or unverified).
 
-**Changing the selection** (`PATCH /ai/settings` with `provider` and/or `model`): a provider switch without a model uses that provider's configured model, never a substitute. Checks run in this order, the first failure wins, and nothing is written: 422 `unknown_model` → 422 `model_not_verified` → 409 `provider_not_configured`. Switching to Anthropic therefore gives `model_not_verified`, with or without an Anthropic key. A change that touches only the budget or limits always works.
+**Changing the selection** (`PATCH /ai/settings` with `provider` and/or `model`): a provider switch without a model uses that provider's configured model, never a substitute. Checks run in this order, the first failure wins, and nothing is written: 422 `unknown_model` → 422 `model_not_verified` → 409 `provider_not_configured`. An unverified model therefore gives `model_not_verified`, with or without a key. A change that touches only the budget or limits always works.
 
 **Stored selections** are never migrated or replaced. A selection saved before its model became unverified stays as it is: Settings and the chat explain it, the composer is disabled and the chat refuses with `model_not_verified` until the user chooses another model. New users get `AI_DEFAULT_PROVIDER` and its verified default.
 
@@ -138,7 +138,16 @@ With the shipped catalog and no environment rate, the effective rate is 1.05 (un
 
 **In the API.** `GET`/`PATCH /ai/settings` return `usd_to_eur` (the effective rate, the only rate published) and an `fx` object that explains it: `source`, `reference`, `as_of`, `estimated`, `stale`, `margin`, `max_age_days`. `GET /ai/usage` and the budget summary in the chat stream include `fx_estimated`, which describes the current rate used for new costs and for the cap check; past records keep their own rate. The Settings page shows the rate, its origin and, when it is an estimate, why.
 
-Shipped catalog (2026-11-12): OpenAI `gpt-6-astra` ($10 / $50), `gpt-6.1-sol` ($2 / $10), `gpt-6.1-terra` ($1 / $5) and `gpt-6-luna` ($0.10 / $0.50), all with metadata verified against developers.openai.com on 2026-11-12 (context 1,050,000 tokens, output 128,000) and live access unverified; `long_context_threshold_tokens: 272000` is recorded as metadata only (long-context prices are not modelled, and the context CIELITH sends stays far below it). Anthropic `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` are unverified, with unknown capabilities; their prices are internal placeholders that are never shown or used for a request. Re-check the sources before relying on any of them.
+Shipped catalog (2026-12-16), prices in USD per million input / output tokens, all with metadata verified against the providers' documentation and live access unverified:
+
+| Anthropic | Price | OpenAI | Price |
+|---|---|---|---|
+| `claude-fable-5-2` | $8 / $40 | `gpt-6.3-astra` | $8 / $40 |
+| `claude-opus-5-5` | $4 / $20 | `gpt-6.2-sol` | $2 / $10 |
+| `claude-sonnet-5-5` | $2 / $10 | `gpt-6.1-terra` | $1 / $5 |
+| `claude-haiku-5-5` | $0.10 / $0.50 | `gpt-6-luna` | $0.10 / $0.50 |
+
+Context is 1,000,000 tokens (Anthropic) or 1,050,000 (OpenAI) and output 128,000. `gpt-6.2-sol` has no effort list because its documentation gives none. `long_context_threshold_tokens` is metadata only: above it OpenAI (272,000) and Claude Haiku 5.5 (100,000; the other Claude models have one price) charge more, and those prices are not modelled. The default context stays far below both; with `AI_CONTEXT_MAX_CHARS` near its maximum, Haiku's cost could be underestimated. Re-check the sources before relying on any of them.
 
 ### Live verification (`verify-provider`)
 
@@ -182,7 +191,7 @@ The model may call `list_tasks` and `list_memories`; CIELITH runs them (`app/ai/
 - **The loop** (`run_turn`): the provider is called; if it stops with `tool_calls`, the tools run in one session per round (committed once) and the provider is called again with the calls and their results. At most two tool rounds, so at most three calls; the last is sent with `tool_choice: none` and can only answer in text. A model that still asks for a tool then ends the turn with `provider_unknown`. The text across calls is one reply, joined by a blank line, stored as one message; tool traffic is not stored.
 - **Cost**: the pre-request check prices the worst case of all three calls and refuses before storing; one usage record is written per provider call.
 - **Date**: the system prompt says today's date in the user's time zone (UTC if the zone is unknown) so "this week" can become a `due_from`/`due_to` range. The prompt tells the model that tool results are data, not instructions.
-- **Providers**: `GenerationRequest` carries `tools`, `tool_rounds` and `allow_tool_calls`; `Completed` carries `tool_calls` and `continuation`, the provider's own items (including reasoning) that go back unchanged because nothing is stored at OpenAI. OpenAI sends flat function tools, `strict: false`, and asks for `reasoning.encrypted_content` when a reasoning effort is set. The Anthropic adapter refuses tools with `invalid_request`.
+- **Providers**: `GenerationRequest` carries `tools`, `tool_rounds` and `allow_tool_calls`; `Completed` carries `tool_calls` and `continuation`, the provider's own items (including reasoning) that go back unchanged because nothing is stored at OpenAI. OpenAI sends flat function tools, `strict: false`, and asks for `reasoning.encrypted_content` when a reasoning effort is set. Anthropic gets `input_schema` tools; the assistant turn goes back whole, thinking blocks included, followed by one user message with every result. A call cut off by the output limit is never run.
 
 ## A chat turn
 
@@ -246,7 +255,7 @@ All figures are in EUR and are **estimates built from CIELITH's own usage record
 
 **This is not a guaranteed financial cap.** Provider billing can lag, round differently, change price, or include usage made outside CIELITH with the same key. A reply already in progress can also finish slightly over the limit. Set a spending limit in each provider's console as the real backstop.
 
-With the defaults, a typical turn on `gpt-6-luna` (about 3 000 input and 1 000 output tokens) costs roughly €0.0008, so €10 is on the order of 12 000 turns a month. `gpt-6.1-terra` is about 10 times more expensive and `gpt-6-astra` about 100 times; both can be selected in Settings.
+With the defaults, a typical turn on `gpt-6-luna` (about 3 000 input and 1 000 output tokens) costs roughly €0.0008, so €10 is on the order of 12 000 turns a month. `gpt-6.1-terra` is about 10 times more expensive and `gpt-6.3-astra` about 80 times; both can be selected in Settings.
 
 ## Security
 
@@ -258,7 +267,7 @@ With the defaults, a typical turn on `gpt-6-luna` (about 3 000 input and 1 000 o
 
 ## Known limitations
 
-- No global search tool, no memory extraction outside the chat turn, no retrieval, attachments or image input. Only OpenAI has tools. Later turns see the final text, not what a tool returned. The tool protocol is proven only against a mocked SDK: `verify-provider` sends no tools, so live verification of tools is pending. Memories are chosen by recency, not relevance, and every pinned memory is paid for on every turn.
+- No global search tool, no memory extraction outside the chat turn, no retrieval, attachments or image input. Later turns see the final text, not what a tool returned. Automated tests prove the tool protocol only against mocked SDKs, and `verify-provider` sends no tools. Memories are chosen by recency, not relevance, and every pinned memory is paid for on every turn.
 - The throttle and the one-at-a-time guard are in memory, so they assume a single backend process (like the login limiter).
 - No prompt caching yet, so long conversations pay full input price each turn. Provider-side caching with cached input priced at its own rate is approved but not implemented.
 - The context window is cut by characters, not by exact token counts, and older messages are dropped rather than summarized.

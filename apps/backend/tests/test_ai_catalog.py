@@ -22,6 +22,7 @@ from app.ai.settings_service import (
     default_model,
 )
 from app.core.config import Settings
+from tests.ai_fakes import catalog_with_unverified_anthropic
 
 LEGACY_MESSAGE = (
     "The pricing catalog uses the removed top-level 'usd_to_eur'. "
@@ -75,72 +76,64 @@ def document(*models: dict[str, Any], **provider: Any) -> dict[str, Any]:
 
 # --- shipped catalog -----------------------------------------------------------------
 
-SHIPPED_OPENAI = {
+ANTHROPIC_DOCS = "https://platform.claude.com/docs/en/models/{}/overview"
+SHIPPED: dict[str, dict[str, Any]] = {
     # id: (input, output, efforts, default effort)
-    "gpt-6-astra": ("10", "50", ALL_EFFORTS[1:], None),
-    "gpt-6.1-sol": ("2", "10", ALL_EFFORTS[1:], "medium"),
-    "gpt-6.1-terra": ("1", "5", ALL_EFFORTS, "medium"),
-    "gpt-6-luna": ("0.1", "0.5", ALL_EFFORTS, "medium"),
-}
-SHIPPED_ANTHROPIC = {
-    "claude-opus-5-5": ("4", "20"),
-    "claude-sonnet-5-5": ("2", "10"),
-    "claude-haiku-5-5": ("0.1", "0.5"),
+    "anthropic": {
+        "claude-fable-5-2": ("8", "40", ALL_EFFORTS[1:], "high"),
+        "claude-opus-5-5": ("4", "20", ALL_EFFORTS[1:], "medium"),
+        "claude-sonnet-5-5": ("2", "10", ALL_EFFORTS[1:], "high"),
+        "claude-haiku-5-5": ("0.1", "0.5", ALL_EFFORTS[1:], "medium"),
+    },
+    "openai": {
+        "gpt-6.3-astra": ("8", "40", ALL_EFFORTS[1:], None),
+        "gpt-6.2-sol": ("2", "10", None, None),  # its page does not list them
+        "gpt-6.1-terra": ("1", "5", ALL_EFFORTS, "medium"),
+        "gpt-6-luna": ("0.1", "0.5", ALL_EFFORTS, "medium"),
+    },
 }
 
 
-def test_shipped_openai_models_are_documented_but_not_live_tested() -> None:
+@pytest.mark.parametrize(
+    ("provider", "context", "threshold"),
+    [("anthropic", 1_000_000, 100_000), ("openai", 1_050_000, 272_000)],
+)
+def test_shipped_models_are_documented_but_not_live_tested(
+    provider: str, context: int, threshold: int
+) -> None:
     catalog = load_catalog()
-    openai = catalog.providers["openai"]
-    assert openai.auto_routing is False
-    assert openai.long_context_threshold_tokens == 272000
-    assert [m.id for m in openai.models] == list(SHIPPED_OPENAI)
+    shipped = catalog.providers[provider]
+    assert shipped.auto_routing is False
+    assert shipped.long_context_threshold_tokens == threshold
+    assert [m.id for m in shipped.models] == list(SHIPPED[provider])
 
-    for entry in openai.models:
-        price_in, price_out, efforts, default = SHIPPED_OPENAI[entry.id]
+    for entry in shipped.models:
+        price_in, price_out, efforts, default = SHIPPED[provider][entry.id]
         assert (entry.input_per_mtok, entry.output_per_mtok) == (
             Decimal(price_in),
             Decimal(price_out),
         )
-        assert entry.context_window_tokens == 1_050_000 and entry.max_output_tokens == 128_000
+        assert entry.context_window_tokens == context and entry.max_output_tokens == 128_000
         assert entry.reasoning_efforts == efforts
         assert entry.default_reasoning_effort == default
         assert entry.auto_routable is False
         assert entry.verification.metadata == "verified"
         assert entry.verification.live_access == "unverified"  # never implied by metadata
-        assert entry.verification.last_checked_on == date(2026, 11, 12)
-        assert entry.verification.source == OPENAI_DOCS + entry.id
+        assert entry.verification.last_checked_on == date(2026, 12, 16)
+        assert entry.verification.source == (
+            OPENAI_DOCS + entry.id
+            if provider == "openai"
+            else ANTHROPIC_DOCS.format(entry.id.removeprefix("claude-"))
+        )
         assert catalog.is_verified(entry)
 
-    assert [m.id for m in catalog.verified_models("openai")] == list(SHIPPED_OPENAI)
-
-
-def test_shipped_anthropic_models_stay_unverified_with_unknown_capabilities() -> None:
-    catalog = load_catalog()
-    anthropic = catalog.providers["anthropic"]
-    assert anthropic.auto_routing is False and anthropic.long_context_threshold_tokens is None
-    assert [m.id for m in anthropic.models] == list(SHIPPED_ANTHROPIC)
-
-    for entry in anthropic.models:
-        # Internal placeholder prices are kept unchanged; they are never published.
-        assert (str(entry.input_per_mtok), str(entry.output_per_mtok)) == SHIPPED_ANTHROPIC[
-            entry.id
-        ]
-        assert entry.context_window_tokens is None and entry.max_output_tokens is None
-        assert entry.reasoning_efforts is None and entry.default_reasoning_effort is None
-        assert entry.auto_routable is False
-        assert entry.verification.metadata == "unverified"
-        assert entry.verification.live_access == "unverified"
-        assert entry.verification.source is None
-        assert not catalog.is_verified(entry)
-
-    assert catalog.verified_models("anthropic") == []
+    assert [m.id for m in catalog.verified_models(provider)] == list(SHIPPED[provider])
     assert catalog.verified_models("nobody") == []
 
 
 def test_shipped_catalog_keeps_version_and_currency_block() -> None:
     catalog = load_catalog()
-    assert catalog.version == "2026-11-12"
+    assert catalog.version == "2026-12-16"
     assert catalog.currency.base_usd_to_eur == Decimal("1")
     assert catalog.currency.as_of is None
     assert catalog.currency.reference == "parity fallback: no verified reference rate configured"
@@ -235,7 +228,7 @@ def test_invalid_model_metadata_is_rejected(overrides: dict[str, Any], match: st
 
 
 def test_default_effort_may_be_unknown_when_efforts_are_listed() -> None:
-    # gpt-6-astra: its documentation lists efforts but states no default.
+    # gpt-6.3-astra: its documentation lists efforts but states no default.
     catalog = Catalog.model_validate(document(model(default_reasoning_effort=None)))
     assert catalog.providers["p"].models[0].default_reasoning_effort is None
 
@@ -267,8 +260,10 @@ TODAY = date(2026, 11, 13)
 
 def test_shipped_catalog_passes_v1_to_v9() -> None:
     catalog = load_catalog()  # V1, V3, V4, V6, V7, V8, V9: model validation
-    assert catalog.version == "2026-11-12"  # unchanged by V9
-    check_catalog_at_startup(catalog, ProviderRegistry(defaults()).names(), TODAY)  # V2, V5
+    assert catalog.version == "2026-12-16"  # unchanged by V9
+    check_catalog_at_startup(
+        catalog, ProviderRegistry(defaults()).names(), date(2026, 12, 16)
+    )  # V2, V5
 
 
 def test_v1_duplicate_model_id_is_rejected() -> None:
@@ -368,29 +363,28 @@ def test_v12_default_model_is_the_configured_verified_one_or_none() -> None:
     catalog = load_catalog()
     assert default_model(defaults(), catalog, "openai") == "gpt-6-luna"
     assert (
-        default_model(defaults(ai_openai_model="gpt-6.1-sol"), catalog, "openai") == "gpt-6.1-sol"
+        default_model(defaults(ai_openai_model="gpt-6.2-sol"), catalog, "openai") == "gpt-6.2-sol"
     )
     # Unknown: no fallback to the provider's first catalog model.
     assert default_model(defaults(ai_openai_model="gpt-retired"), catalog, "openai") is None
-    # Unverified (the tolerated Anthropic default): no default, and no substitute.
-    assert default_model(defaults(), catalog, "anthropic") is None
-    assert (
-        default_model(defaults(ai_anthropic_model="claude-haiku-5-5"), catalog, "anthropic") is None
-    )
+    assert default_model(defaults(), catalog, "anthropic") == "claude-opus-5-5"
+    # Unverified: no default, and no substitute.
+    assert default_model(defaults(), catalog_with_unverified_anthropic(), "anthropic") is None
     assert default_model(defaults(), catalog, "nobody") is None
 
 
-def test_v13_shipped_defaults_pass_and_tolerate_the_unverified_anthropic_model() -> None:
+def test_v13_shipped_defaults_pass_and_tolerate_an_unverified_anthropic_model() -> None:
     config = defaults()
     assert (config.ai_default_provider, config.ai_openai_model) == ("openai", "gpt-6-luna")
-    assert config.ai_anthropic_model == "claude-opus-5-5"  # unverified, tolerated
+    assert config.ai_anthropic_model == "claude-opus-5-5"
     check_ai_defaults(config, load_catalog())  # does not raise, and needs no API key
+    check_ai_defaults(config, catalog_with_unverified_anthropic())
+    check_ai_defaults(defaults(ai_default_provider="anthropic"), load_catalog())
 
 
 @pytest.mark.parametrize(
     ("env", "variable", "problem"),
     [
-        ({"ai_default_provider": "anthropic"}, "AI_DEFAULT_PROVIDER", "no model with verified"),
         (
             {"ai_openai_model": "gpt-retired"},
             "AI_OPENAI_MODEL",
@@ -411,6 +405,14 @@ def test_v13_invalid_defaults_are_configuration_errors(
     assert str(exc.value).startswith(variable)
 
 
+def test_v13_default_provider_needs_a_verified_model() -> None:
+    with pytest.raises(CatalogConfigError, match="no model with verified") as exc:
+        check_ai_defaults(
+            defaults(ai_default_provider="anthropic"), catalog_with_unverified_anthropic()
+        )
+    assert str(exc.value).startswith("AI_DEFAULT_PROVIDER")
+
+
 def test_v12_unverified_default_model_is_a_configuration_error() -> None:
     unverified_default = document(
         model(id="gpt-6-luna", verification=verification("unverified")), model(id="other")
@@ -421,10 +423,15 @@ def test_v12_unverified_default_model_is_a_configuration_error() -> None:
         check_ai_defaults(defaults(), catalog)
 
 
-def test_startup_enforces_the_default_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_startup_enforces_the_default_checks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from app.core.config import get_settings
     from app.main import create_app
 
+    unverified = tmp_path / "pricing.json"
+    unverified.write_text(catalog_with_unverified_anthropic().model_dump_json(exclude={"fx"}))
+    monkeypatch.setenv("AI_PRICING_FILE", str(unverified))
     monkeypatch.setenv("AI_DEFAULT_PROVIDER", "anthropic")
     get_settings.cache_clear()
     with pytest.raises(
