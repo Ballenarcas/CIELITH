@@ -16,7 +16,12 @@ from app.ai.pricing import Catalog
 from app.ai.providers.base import ProviderError
 from app.api.deps import get_catalog
 from app.core.config import Settings
-from tests.ai_fakes import FakeProvider, FakeRegistry, reply
+from tests.ai_fakes import (
+    FakeProvider,
+    FakeRegistry,
+    catalog_with_unverified_anthropic,
+    reply,
+)
 
 NOW = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
 SECRET = "sk-test-SECRET-VALUE-0000"
@@ -25,6 +30,11 @@ LUNA, TERRA = "gpt-6-luna", "gpt-6.1-terra"
 
 def shipped_catalog() -> Catalog:
     return get_catalog(Settings(_env_file=None))
+
+
+def unverified_catalog() -> Catalog:
+    providers = catalog_with_unverified_anthropic().providers
+    return shipped_catalog().model_copy(update={"providers": providers})
 
 
 def no_provider(name: str) -> Any:
@@ -265,15 +275,17 @@ def test_a_model_without_a_price_is_never_called() -> None:
 def test_an_unverified_model_is_refused_without_any_call() -> None:
     provider = FakeProvider(name="anthropic")
     report, code, _ = run(
-        vp.Options("anthropic", ["claude-opus-5-5"], execute=True), provider=provider
+        vp.Options("anthropic", ["claude-opus-5-5"], execute=True),
+        provider=provider,
+        catalog=unverified_catalog,
     )
     assert code == 1 and statuses(report) == ["refused"]
     assert provider.requests == [] and provider.count_requests == []
 
 
 def test_nothing_to_check_is_not_a_success() -> None:
-    # Anthropic has no verified model: an empty run must not exit 0.
-    report, code, _ = run(vp.Options("anthropic", []))
+    # A provider with no verified model: an empty run must not exit 0.
+    report, code, _ = run(vp.Options("anthropic", []), catalog=unverified_catalog)
     assert code == 1 and report["models"] == []
     assert "no verified model" in report["error"]
     report, code, _ = run(vp.Options("mistral", []))

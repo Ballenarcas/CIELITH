@@ -7,6 +7,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - Storage for events and background jobs. An event received twice is stored once. Nothing uses it yet.
+- Claude Fable 5.2, Opus 5.5, Sonnet 5.5 and Haiku 5.5 can be selected.
+
+### Changed
+
+- OpenAI models updated: GPT-6.3 Astra replaces GPT-6 Astra, and GPT-6.2 Sol replaces GPT-6.1 Sol. Whoever had a replaced model selected must choose another one.
+
+### Fixed
+
+- Claude could not be used: its models were never verified and its adapter rejected every request with tools, which is every chat message.
 
 ## [0.1.0] - 2026-12-16
 

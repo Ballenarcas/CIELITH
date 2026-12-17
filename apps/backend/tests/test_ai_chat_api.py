@@ -5,6 +5,7 @@ import uuid
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -26,7 +27,13 @@ from app.core.time import utcnow
 from app.modules.conversations import service
 from app.modules.conversations.models import Message
 from app.modules.users.models import User
-from tests.ai_fakes import FakeProvider, FakeRegistry, reply
+from tests.ai_fakes import (
+    FakeProvider,
+    FakeRegistry,
+    ask_tools,
+    catalog_with_unverified_anthropic,
+    reply,
+)
 from tests.conftest import login
 
 URL = "/api/v1/conversations"
@@ -37,6 +44,14 @@ USAGE = "/api/v1/ai/usage"
 def use(client: TestClient, *providers: FakeProvider) -> None:
     registry = FakeRegistry(*providers)
     client.app.dependency_overrides[get_provider_registry] = lambda: registry  # type: ignore[attr-defined]
+
+
+@pytest.fixture
+def unverified_anthropic(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    path = tmp_path / "pricing.json"
+    path.write_text(catalog_with_unverified_anthropic().model_dump_json(exclude={"fx"}))
+    monkeypatch.setenv("AI_PRICING_FILE", str(path))
+    get_settings.cache_clear()
 
 
 def events(res: Any) -> list[tuple[str, dict[str, Any]]]:
@@ -522,8 +537,8 @@ def test_budget_blocks_requests_until_raised_or_disabled(
     provider = FakeProvider()
     use(client, provider)
     conversation = new_conversation(client, csrf)
-    # gpt-6-astra's worst case (4 096 output tokens at $50/M, about EUR 0.22) exceeds 1 cent.
-    client.patch(SETTINGS, json={"model": "gpt-6-astra"}, headers=headers)
+    # gpt-6.3-astra's worst case (4 096 output tokens at $40/M, about EUR 0.17) exceeds 1 cent.
+    client.patch(SETTINGS, json={"model": "gpt-6.3-astra"}, headers=headers)
     spend(db, user, "9.99")  # 1 cent left
 
     blocked = send(client, csrf, conversation, "Am I blocked?")
@@ -553,14 +568,14 @@ def test_worst_case_estimate_uses_the_output_limit(
     headers = {"X-CSRF-Token": csrf}
     use(client, FakeProvider())
     conversation = new_conversation(client, csrf)
-    client.patch(SETTINGS, json={"model": "gpt-6-astra"}, headers=headers)
+    client.patch(SETTINGS, json={"model": "gpt-6.3-astra"}, headers=headers)
     # The worst case covers every call a turn may make (up to three, each with
     # the output limit, and the later ones re-sending output and tool results).
-    # gpt-6-astra with 32 000 output tokens is about EUR 6.3: more than the EUR 1.50 left.
+    # gpt-6.3-astra with 32 000 output tokens is about EUR 5: more than the EUR 1.50 left.
     spend(db, user, "8.50")
     client.patch(SETTINGS, json={"max_output_tokens": 32000}, headers=headers)
     assert send(client, csrf, conversation).status_code == 402
-    # With 4 096 output tokens it is about EUR 1.06, which fits.
+    # With 4 096 output tokens it is about EUR 0.85, which fits.
     client.patch(SETTINGS, json={"max_output_tokens": 4096}, headers=headers)
     assert send(client, csrf, conversation).status_code == 200
 
@@ -577,8 +592,8 @@ def test_fx5_worst_case_reservation_uses_the_effective_rate(
 ) -> None:
     """FX-5: the pre-request check converts the worst case at the effective rate.
 
-    gpt-6-astra, 4 096 output tokens, three possible calls: about EUR 1.01 at 1.0 and EUR 1.82
-    at 1.8. With EUR 1.40 left it fits at 1.0 but not at 1.8. A check that ignored the rate
+    gpt-6.3-astra, 4 096 output tokens, three possible calls: about EUR 0.81 at 1.0 and EUR 1.46
+    at 1.8. With EUR 1.10 left it fits at 1.0 but not at 1.8. A check that ignored the rate
     would accept both.
     """
     monkeypatch.setenv("AI_USD_TO_EUR", rate)
@@ -590,10 +605,10 @@ def test_fx5_worst_case_reservation_uses_the_effective_rate(
     use(client, provider)
     conversation = new_conversation(client, csrf)
     client.patch(
-        SETTINGS, json={"model": "gpt-6-astra", "max_output_tokens": 4096}, headers=headers
+        SETTINGS, json={"model": "gpt-6.3-astra", "max_output_tokens": 4096}, headers=headers
     )
     assert client.get(SETTINGS).json()["usd_to_eur"] == float(rate)  # dated: no floor, no margin
-    spend(db, user, "8.60")
+    spend(db, user, "8.90")
 
     res = send(client, csrf, conversation, "Fits?")
     assert res.status_code == status
@@ -637,6 +652,7 @@ def test_fx10_single_effective_rate(client: TestClient, csrf: str, db: Session, 
 # --- settings ------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("unverified_anthropic")
 def test_settings_show_status_without_credentials(
     client: TestClient, csrf: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -670,6 +686,7 @@ def test_settings_show_status_without_credentials(
     assert openai["configured"] is False and openai["available"] is False
     assert openai["default_model"] == "gpt-6-luna"
     assert {m["id"] for m in anthropic["models"]} == {
+        "claude-fable-5-2",
         "claude-opus-5-5",
         "claude-sonnet-5-5",
         "claude-haiku-5-5",
@@ -703,7 +720,7 @@ def test_settings_show_status_without_credentials(
         "verification": {
             "metadata": "verified",
             "live_access": "unverified",
-            "last_checked_on": "2026-11-12",
+            "last_checked_on": "2026-12-16",
         },
         "input_per_mtok_usd": 0.1,
         "output_per_mtok_usd": 0.5,
@@ -713,8 +730,8 @@ def test_settings_show_status_without_credentials(
         "default_reasoning_effort": "medium",
     }
     assert [m["id"] for m in openai["models"]] == [
-        "gpt-6-astra",
-        "gpt-6.1-sol",
+        "gpt-6.3-astra",
+        "gpt-6.2-sol",
         "gpt-6.1-terra",
         "gpt-6-luna",
     ]
@@ -722,6 +739,7 @@ def test_settings_show_status_without_credentials(
     assert "sk-ant" not in repr(get_settings())
 
 
+@pytest.mark.usefixtures("unverified_anthropic")
 def test_unverified_model_is_unavailable_with_or_without_a_key(
     client: TestClient, csrf: str
 ) -> None:
@@ -804,14 +822,35 @@ def test_switching_model_within_the_verified_catalog(
     # 2000 input at $1/M + 1000 output at $5/M = $0.007, EUR 0.00735 at the 1.05 rate.
     assert stream[-2][1]["cost"] == pytest.approx(0.00735)
 
-    sol = client.patch(SETTINGS, json={"model": "gpt-6.1-sol"}, headers=headers)
-    assert sol.status_code == 200 and sol.json()["model"] == "gpt-6.1-sol"
+    sol = client.patch(SETTINGS, json={"model": "gpt-6.2-sol"}, headers=headers)
+    assert sol.status_code == 200 and sol.json()["model"] == "gpt-6.2-sol"
     # Re-selecting the current provider without a model keeps the stored model.
     same = client.patch(SETTINGS, json={"provider": "openai"}, headers=headers)
-    assert same.status_code == 200 and same.json()["model"] == "gpt-6.1-sol"
-    assert settings_row(db)["model"] == "gpt-6.1-sol"
+    assert same.status_code == 200 and same.json()["model"] == "gpt-6.2-sol"
+    assert settings_row(db)["model"] == "gpt-6.2-sol"
 
 
+def test_switching_to_anthropic_uses_its_default_model_and_its_tools(
+    client: TestClient, csrf: str, db: Session
+) -> None:
+    headers = {"X-CSRF-Token": csrf}
+    anthropic = FakeProvider(
+        "anthropic", calls=[ask_tools(("create_task", '{"title": "Water"}')), reply("Added.")]
+    )
+    use(client, FakeProvider(), anthropic)
+    switched = client.patch(SETTINGS, json={"provider": "anthropic"}, headers=headers)
+    assert switched.status_code == 200
+    assert (switched.json()["provider"], switched.json()["model"]) == (
+        "anthropic",
+        "claude-opus-5-5",
+    )
+    stream = events(send(client, csrf, new_conversation(client, csrf), "Add a task"))
+    assert [name for name, _ in stream if name == "action"] == ["action"]
+    assert anthropic.requests[0].tools and len(anthropic.requests[1].tool_rounds) == 1
+    assert {r.provider for r in db.scalars(select(UsageRecord))} == {"anthropic"}
+
+
+@pytest.mark.usefixtures("unverified_anthropic")
 def test_patch_refusal_order_and_no_write(client: TestClient, csrf: str, db: Session) -> None:
     headers = {"X-CSRF-Token": csrf}
     use(client, FakeProvider(), FakeProvider("anthropic"))  # both keys present
@@ -855,7 +894,7 @@ def test_patch_refusal_order_and_no_write(client: TestClient, csrf: str, db: Ses
 
     # 3. provider_not_configured last: a verified model, but no OpenAI key.
     use(client, FakeProvider("anthropic"))
-    missing = patch({"model": "gpt-6.1-sol"})
+    missing = patch({"model": "gpt-6.2-sol"})
     assert (missing.status_code, code_of(missing)) == (409, "provider_not_configured")
     assert "details" not in missing.json()["error"]
     assert settings_row(db) == before
@@ -870,6 +909,7 @@ def stored_anthropic_selection(client: TestClient, db: Session) -> dict[str, Any
     return settings_row(db)
 
 
+@pytest.mark.usefixtures("unverified_anthropic")
 def test_unverified_stored_selection_is_refused_without_side_effects(
     client: TestClient, csrf: str, db: Session
 ) -> None:
@@ -903,6 +943,7 @@ def test_unverified_stored_selection_is_refused_without_side_effects(
     assert code_of(retry) == "model_not_verified" and openai.requests == []
 
 
+@pytest.mark.usefixtures("unverified_anthropic")
 def test_provider_switch_without_model_keeps_the_configured_default(
     client: TestClient, csrf: str, db: Session
 ) -> None:
@@ -912,7 +953,7 @@ def test_provider_switch_without_model_keeps_the_configured_default(
     # The configured default is not the provider's first catalog model, so a substitute
     # would be visible here.
     first = get_catalog(get_settings()).verified_models("openai")[0].id
-    assert first == "gpt-6-astra" and get_settings().ai_openai_model == "gpt-6-luna"
+    assert first == "gpt-6.3-astra" and get_settings().ai_openai_model == "gpt-6-luna"
 
     res = client.patch(SETTINGS, json={"provider": "openai"}, headers={"X-CSRF-Token": csrf})
     assert res.status_code == 200
@@ -921,6 +962,7 @@ def test_provider_switch_without_model_keeps_the_configured_default(
     assert (row["provider"], row["model"]) == ("openai", "gpt-6-luna")
 
 
+@pytest.mark.usefixtures("unverified_anthropic")
 def test_budget_only_patch_works_with_an_unverified_selection(
     client: TestClient, csrf: str, db: Session
 ) -> None:
