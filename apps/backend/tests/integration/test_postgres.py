@@ -356,3 +356,43 @@ def test_concurrent_writers_to_one_conversation_get_increasing_timestamps(
             .order_by(Message.created_at)
         ).all()
     assert stored == [frozen, frozen + timedelta(microseconds=1)]  # distinct and increasing
+
+
+def test_simultaneous_deliveries_store_one_event_and_one_job(pg: None) -> None:
+    from app.modules.events.service import record_event
+    from app.modules.users.models import User
+
+    n = 8
+    with Session(get_engine()) as db:
+        user_id = create_initial_user(
+            db, email="events@example.com", password=PASSWORD, display_name="E"
+        ).id
+        db.commit()
+
+    barrier = threading.Barrier(n)
+    outcomes: list[tuple[uuid.UUID, bool]] = []
+
+    def deliver(i: int) -> None:
+        with Session(get_engine()) as db:
+            user = db.get_one(User, user_id)
+            barrier.wait()
+            event, created = record_event(
+                db, user, source="simulator", external_id="evt-1", kind="k", payload={"from": i}
+            )
+            db.commit()
+            outcomes.append((event.id, created))
+
+    threads = [threading.Thread(target=deliver, args=(i,)) for i in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+
+    assert len(outcomes) == n and len({event_id for event_id, _ in outcomes}) == 1
+    assert sum(created for _, created in outcomes) == 1
+    with Session(get_engine()) as db:
+        assert db.scalar(text("SELECT count(*) FROM events")) == 1
+        assert db.scalar(text("SELECT count(*) FROM jobs")) == 1
+        db.delete(db.get_one(User, user_id))
+        db.commit()
+        assert db.scalar(text("SELECT count(*) FROM jobs")) == 0

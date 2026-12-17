@@ -17,7 +17,7 @@ Only the backend talks to the database. The frontend uses relative URLs (`/api/v
 | `main.py` | App factory: logging, error handlers, routers, `/api/v1` prefix |
 | `api/v1/` | HTTP layer only: routing, status codes, and the transaction commit |
 | `api/deps.py` | Auth dependencies: `CurrentUser`, `require_auth`, CSRF and Origin checks |
-| `modules/` | Business logic, framework-independent (`health`, `users`, `auth`, `tasks`, `search`, `conversations`, `memories`). Each module owns its `models`, `schemas` (Pydantic), `service` and `errors` |
+| `modules/` | Business logic, framework-independent (`health`, `users`, `auth`, `tasks`, `search`, `conversations`, `memories`, `events`). Each module owns its `models`, `schemas` (Pydantic), `service` and `errors` |
 | `cli.py` | Operator commands (`create-user`, `verify-provider`) |
 | `core/` | Settings (pydantic-settings), logging (plain or JSON), error envelope, `utcnow` |
 | `database/` | SQLAlchemy engine, declarative `Base`, `get_db` session dependency |
@@ -80,6 +80,7 @@ Errors use `{"error": {"code", "message"}}`. Only `model_not_verified` (422: the
 | `0008` | `assistant_actions` (revises `0007`) |
 | `0009` | `memory` allowed in `assistant_actions.entity` (revises `0008`) |
 | `0010` | Drops `projects`, `notes` and `tasks.project_id`, with their data |
+| `0011` | `events`, `jobs` |
 
 ## Frontend (`apps/frontend/src`)
 

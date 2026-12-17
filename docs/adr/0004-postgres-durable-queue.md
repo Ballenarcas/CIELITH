@@ -17,7 +17,7 @@ Events must survive a crash, be retried safely and respect quiet hours. Today al
 
 Option 3.
 
-- **Deduplication:** an event has a unique `(source, external_id)`. Receiving it twice creates it once.
+- **Deduplication:** an event has a unique `(source, external_id)` for each user. Receiving it twice creates it once.
 - **Claims:** a worker takes a job under a lease and renews it. An expired lease makes the job available again.
 - **Retries:** exponential backoff with jitter and a maximum; then the job is dead-lettered and visible.
 - **Timers:** jobs with a future `run_at`. Quiet hours move `run_at`, in the user's time zone; urgent items are exempt.
