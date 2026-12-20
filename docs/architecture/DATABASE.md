@@ -15,7 +15,7 @@ PostgreSQL, accessed only by the backend through SQLAlchemy 2. Migrations live i
 | `created_at`, `updated_at` | timestamptz | |
 
 ### `user_settings`
-One row per user (`user_id` is PK and FK to `users`, `ON DELETE CASCADE`). Columns: `timezone` (default `Europe/Madrid`), `locale` (default `es-ES`); both are plain per-user columns and can be changed per user, timestamps. Created with the user and lazily if missing. Add future per-user preferences here.
+One row per user (`user_id` is PK and FK to `users`, `ON DELETE CASCADE`). Columns: `timezone` (default `Europe/Madrid`), `locale` (default `es-ES`), timestamps and, since `0012`, `quiet_start` and `quiet_end`: local times in `timezone`, both null when quiet hours are off (`ck_user_settings_quiet_hours`: both or neither, and different). An end before the start is on the next day. Created with the user and lazily if missing. Add future per-user preferences here.
 
 ### `sessions`
 | Column | Type | Notes |
@@ -160,6 +160,7 @@ Background work, run by the `worker` process ([ADR 0004](../adr/0004-postgres-du
 | `payload` | JSON | the handler's input |
 | `status` | varchar(16) | `pending`, `running`, `done`, `dead` (every attempt failed), `review` (unknown outcome, never retried automatically) |
 | `run_at` | timestamptz | not before this time; index `(status, run_at)` |
+| `urgent` | boolean | since `0012`, default false: an urgent job also runs during quiet hours |
 | `lease_until` | timestamptz, null | `ck_jobs_lease`: set exactly while `status = 'running'` |
 | `attempts`, `max_attempts` | integer | defaults 0 and 5. `attempts` grows with every claim and is never reset |
 | `last_error` | text, null | the name of the error only: its message can quote the payload |
@@ -168,9 +169,10 @@ Background work, run by the `worker` process ([ADR 0004](../adr/0004-postgres-du
 How a job runs (`modules/events/queue.py`, `app/worker.py`):
 
 1. **Claim.** `FOR UPDATE SKIP LOCKED` takes the oldest due job, sets a 60-second lease, adds 1 to `attempts` and commits. A second thread renews the lease every 20 seconds.
-2. **Complete.** The handler's changes and `status = 'done'` commit in one transaction, and only if `attempts` is still the claimed value. A worker that lost its lease therefore rolls back.
-3. **Fail.** The changes are rolled back and the job waits about 30 s, 1 min, 2 min… (at most 1 hour, with jitter). After the last attempt it is `dead`.
-4. **Crash.** The job stays `running` until its lease expires; then any worker claims it again. If that was its last attempt it becomes `dead`.
+2. **Quiet hours.** A due job that is not urgent is not claimed during its user's quiet hours: `run_at` moves to their end and no attempt is used. Changing the settings does not bring that time forward for jobs already moved.
+3. **Complete.** The handler's changes and `status = 'done'` commit in one transaction, and only if `attempts` is still the claimed value. A worker that lost its lease therefore rolls back.
+4. **Fail.** The changes are rolled back and the job waits about 30 s, 1 min, 2 min… (at most 1 hour, with jitter). After the last attempt it is `dead`.
+5. **Crash.** The job stays `running` until its lease expires; then any worker claims it again. If that was its last attempt it becomes `dead`.
 
 This covers changes in the database. An effect outside it could happen twice, which is what `review` is for; nothing sets that status yet because no handler has outside effects. Tested on PostgreSQL with four workers at once and with a process killed in the middle of a job.
 

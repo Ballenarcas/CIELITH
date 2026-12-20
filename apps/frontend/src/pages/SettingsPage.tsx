@@ -20,7 +20,8 @@ import {
   type Budget,
 } from '@/features/ai/api'
 import { useAiSettings, useAiUsage, useUpdateAiSettings } from '@/features/ai/useAi'
-import { useCurrentUser } from '@/features/auth/useAuth'
+import type { UserSettings } from '@/features/auth/api'
+import { useCurrentUser, useUpdateUserSettings } from '@/features/auth/useAuth'
 import { cn } from '@/lib/utils'
 
 const ENV_VAR: Record<string, string> = {
@@ -58,12 +59,13 @@ function errorMessage(error: unknown): string {
 export function SettingsPage() {
   const settings = useAiSettings()
   const usage = useAiUsage()
+  const { data: auth } = useCurrentUser()
 
   return (
     <div className="flex flex-col gap-8">
       <PageHeader
         title="Settings"
-        description="Choose which AI provider and model the assistant uses, and how much it may spend."
+        description="Choose which AI provider and model the assistant uses, how much it may spend, and when it stays quiet."
       />
 
       {settings.isPending ? (
@@ -95,7 +97,128 @@ export function SettingsPage() {
           />
         </>
       )}
+
+      {auth && <QuietHoursSection settings={auth.settings} />}
     </div>
+  )
+}
+
+function QuietHoursSection({ settings }: { settings: UserSettings }) {
+  const update = useUpdateUserSettings()
+  const [timezone, setTimezone] = useState(settings.timezone)
+  const [quiet, setQuiet] = useState(settings.quiet_start !== null)
+  const [start, setStart] = useState(settings.quiet_start ?? '22:00')
+  const [end, setEnd] = useState(settings.quiet_end ?? '08:00')
+  // The saved zone may be missing from the browser's list (UTC is, in some browsers).
+  const zones = [...new Set([settings.timezone, ...Intl.supportedValuesOf('timeZone')])].sort()
+
+  const changes = {
+    timezone,
+    quiet_start: quiet ? start : null,
+    quiet_end: quiet ? end : null,
+  }
+  const dirty =
+    timezone !== settings.timezone ||
+    changes.quiet_start !== settings.quiet_start ||
+    changes.quiet_end !== settings.quiet_end
+  const sameTime = quiet && start === end
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    update.mutate(changes)
+  }
+
+  return (
+    <section aria-labelledby="quiet-heading" className="space-y-4">
+      <SectionHeader
+        id="quiet-heading"
+        title="Time zone and quiet hours"
+        description="During quiet hours, notices wait until the end. Urgent ones still arrive."
+      />
+      <Card className="p-5">
+        <form onSubmit={submit} className="flex flex-col gap-5">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="timezone" className="text-sm font-medium text-foreground">
+              Time zone
+            </label>
+            <Select
+              id="timezone"
+              value={timezone}
+              onChange={(event) => setTimezone(event.target.value)}
+              className="sm:max-w-md"
+            >
+              {zones.map((zone) => (
+                <option key={zone} value={zone}>
+                  {zone.replaceAll('_', ' ')}
+                </option>
+              ))}
+            </Select>
+          </div>
+
+          <label className="flex items-center gap-3 text-sm text-foreground">
+            <input
+              type="checkbox"
+              checked={quiet}
+              onChange={(event) => setQuiet(event.target.checked)}
+              className="size-4 accent-[var(--color-accent)]"
+            />
+            Keep quiet hours every day
+          </label>
+
+          {quiet && (
+            <div className="grid gap-5 sm:max-w-md sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="quiet-start" className="text-sm font-medium text-foreground">
+                  From
+                </label>
+                <Input
+                  id="quiet-start"
+                  type="time"
+                  required
+                  value={start}
+                  onChange={(event) => setStart(event.target.value)}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="quiet-end" className="text-sm font-medium text-foreground">
+                  Until
+                </label>
+                <Input
+                  id="quiet-end"
+                  type="time"
+                  required
+                  value={end}
+                  onChange={(event) => setEnd(event.target.value)}
+                  aria-invalid={sameTime}
+                  aria-describedby={sameTime ? 'quiet-error' : undefined}
+                />
+              </div>
+            </div>
+          )}
+
+          {sameTime && (
+            <p id="quiet-error" role="alert" className="text-sm text-danger">
+              Choose a different end time.
+            </p>
+          )}
+          {update.isError && (
+            <p role="alert" className="text-sm text-danger">
+              {errorMessage(update.error)}
+            </p>
+          )}
+          <div className="flex items-center gap-3 border-t border-border/70 pt-4">
+            <Button type="submit" disabled={!dirty || sameTime || update.isPending}>
+              {update.isPending ? 'Saving…' : 'Save quiet hours'}
+            </Button>
+            {update.isSuccess && !dirty && (
+              <span role="status" className="text-xs text-success">
+                Saved
+              </span>
+            )}
+          </div>
+        </form>
+      </Card>
+    </section>
   )
 }
 

@@ -7,7 +7,12 @@ import type { Task } from '@/features/tasks/api'
 
 export const AUTH = {
   user: { id: 'u1', email: 'ada@example.com', display_name: 'Ada Lovelace' },
-  settings: { timezone: 'UTC', locale: 'en-GB' },
+  settings: {
+    timezone: 'UTC',
+    locale: 'en-GB',
+    quiet_start: null as string | null,
+    quiet_end: null as string | null,
+  },
   csrf_token: 'csrf-1',
 }
 
@@ -285,6 +290,7 @@ export function fakeApi(
     actions: [...(seed.actions ?? [])],
     aiSettings: seed.aiSettings ?? aiSettings(),
     budget: seed.budget ?? budget(),
+    settings: AUTH.settings,
   }
   const replyChunks = seed.reply ?? ['Hello', ' **there**']
   const calls: Call[] = []
@@ -462,7 +468,13 @@ export function fakeApi(
 
     const override = overrides[`${call.method} ${call.path}`]
     if (override) return Promise.resolve(override())
-    if (call.path === '/auth/me') return Promise.resolve(json(AUTH))
+    if (call.path === '/auth/me') {
+      return Promise.resolve(json({ ...AUTH, settings: db.settings }))
+    }
+    if (call.path === '/settings') {
+      db.settings = { ...db.settings, ...(call.body as Partial<typeof AUTH.settings>) }
+      return Promise.resolve(json(db.settings))
+    }
     if (call.path === '/health') return Promise.resolve(json({ status: 'ok', database: 'up' }))
     if (call.path === '/search') return Promise.resolve(search(url.searchParams.get('q') ?? ''))
     if (call.path.startsWith('/ai/actions')) return Promise.resolve(actions(call))

@@ -7,7 +7,7 @@ lease can no longer change the job. Times come from the clock of the application
 import random
 import uuid
 from collections.abc import Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import and_, or_, select, update
@@ -15,6 +15,8 @@ from sqlalchemy.orm import Session
 
 from app.core.time import utcnow
 from app.modules.events.models import MAX_ATTEMPTS, Job, JobStatus
+from app.modules.users.models import UserSettings
+from app.modules.users.quiet_hours import quiet_until
 
 LEASE = timedelta(seconds=60)
 RETRY_BASE = timedelta(seconds=30)
@@ -22,8 +24,21 @@ RETRY_MAX = timedelta(hours=1)
 NEEDS_ATTENTION = (JobStatus.DEAD.value, JobStatus.REVIEW.value)
 
 
+def _quiet_until(db: Session, job: Job, now: datetime) -> datetime | None:
+    settings = db.get(UserSettings, job.user_id)
+    if job.urgent or settings is None:
+        return None
+    start, end = settings.quiet_start, settings.quiet_end
+    if start is None or end is None:
+        return None
+    return quiet_until(now, settings.timezone, start, end)
+
+
 def claim(db: Session) -> Job | None:
     """Take the oldest due job, or one whose worker stopped renewing its lease.
+
+    A job that is not urgent and falls due during its user's quiet hours is moved to their end
+    instead, without using up an attempt.
 
     SKIP LOCKED lets several workers claim at once without waiting for each other. The claim
     must be committed before the work starts.
@@ -42,16 +57,21 @@ def claim(db: Session) -> Job | None:
         .with_for_update(skip_locked=True)
     )
     while (job := db.scalar(available)) is not None:
-        if job.attempts < job.max_attempts:
+        if job.attempts >= job.max_attempts:
+            # A job that kills its worker every time must not be claimed for ever.
+            job.status = JobStatus.DEAD.value
+            job.lease_until = None
+            job.last_error = "The worker stopped during the last attempt."
+        elif (later := _quiet_until(db, job, now)) is not None:
+            job.status = JobStatus.PENDING.value
+            job.lease_until = None
+            job.run_at = later
+        else:
             job.status = JobStatus.RUNNING.value
             job.lease_until = now + LEASE
             job.attempts += 1
             db.flush()
             return job
-        # A job that kills its worker every time must not be claimed for ever.
-        job.status = JobStatus.DEAD.value
-        job.lease_until = None
-        job.last_error = "The worker stopped during the last attempt."
         db.flush()
     return None
 
