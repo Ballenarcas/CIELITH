@@ -82,6 +82,29 @@ services:
       start_period: 15s
     networks: [internal]
 
+  # Runs background jobs. No provider keys or calendar link: it does not use them.
+  worker:
+    build:
+      context: ./apps/backend
+      dockerfile: ../../infra/docker/backend.Dockerfile
+    command: ["python", "-m", "app.worker"]
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: development
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_JSON: ${LOG_JSON:-false}
+      POSTGRES_HOST: database
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-cielith}
+      POSTGRES_USER: ${POSTGRES_USER:-cielith}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - ./apps/backend/app:/srv/app
+    depends_on:
+      database:
+        condition: service_healthy
+    networks: [internal]
+
   frontend:
     build:
       context: ./apps/frontend

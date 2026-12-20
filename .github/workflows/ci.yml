@@ -92,6 +92,11 @@ jobs:
         run: |
           docker compose -f docker-compose.demo.yml up --build -d --wait
           python3 infra/scripts/smoke_demo.py
+      - name: Stop the worker cleanly
+        run: |
+          docker stats --no-stream
+          docker compose -f docker-compose.demo.yml stop worker
+          docker compose -f docker-compose.demo.yml logs worker | grep "Worker stopped"
       - name: Demo logs
         if: failure()
         run: docker compose -f docker-compose.demo.yml logs

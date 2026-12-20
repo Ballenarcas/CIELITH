@@ -45,6 +45,18 @@ services:
       timeout: 5s
       retries: 30
 
+  worker:
+    build:
+      context: ./apps/backend
+      dockerfile: ../../infra/docker/backend.Dockerfile
+    command: ["python", "-m", "app.worker"]
+    environment:
+      POSTGRES_HOST: database
+      POSTGRES_PASSWORD: demo-only-password
+    depends_on:
+      backend: # it applies the migrations
+        condition: service_healthy
+
   frontend:
     build:
       context: ./apps/frontend
