@@ -111,7 +111,7 @@ Routes: `/login`, `/` (dashboard), `/tasks`, `/assistant/:conversationId?` (chat
 
 - No production deployment: both images run development servers, and there is no reverse proxy, HTTPS termination or backup job in this repository (see [DOCKER_DEPLOYMENT.md](../deployment/DOCKER_DEPLOYMENT.md)).
 - The assistant can look up and change your tasks (every change is shown in the chat and can be undone) and reads the memories you pin; it saves and edits memories when you state something lasting (shown in the chat and undoable) but cannot delete them, and cannot change settings, and its only network access is the optional calendar. At most 6 changes per message. There is no retrieval. Its spending figures are estimates, not a guaranteed cap. Details and further limits are in [AI_FOUNDATION.md](AI_FOUNDATION.md).
-- The worker runs one job at a time. Reminders are the only feature that creates jobs. A handler that hangs is not interrupted.
+- The worker runs one job at a time. Only reminders and the simulated events of the demo create jobs. A handler that hangs is not interrupted.
 - Tasks have no recurrence, reminders or time-of-day deadlines.
 - Search is substring matching without ranking. Lists inside pages show one page (up to 100 rows) without a "load more" control.
 - The interface is English only, while dates follow the user's locale, so a Spanish locale shows Spanish month and weekday names next to English labels.

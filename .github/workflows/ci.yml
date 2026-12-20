@@ -91,7 +91,12 @@ jobs:
       - name: Run the demo and use it
         run: |
           docker compose -f docker-compose.demo.yml up --build -d --wait
-          python3 infra/scripts/smoke_demo.py
+          # The same event twice: the bell must show it once.
+          for _ in 1 2; do
+            docker compose -f docker-compose.demo.yml exec -T backend \
+              python -m app.cli simulate-event "Sent twice by CI" --id ci
+          done
+          python3 infra/scripts/smoke_demo.py http://localhost:5180 "Sent twice by CI"
       - name: Stop the worker cleanly
         run: |
           docker stats --no-stream

@@ -11,9 +11,11 @@ from app import cli
 from app.ai.providers.base import ProviderError
 from app.ai.providers.registry import ProviderRegistry
 from app.core.config import Settings
-from app.demo import DEMO_EMAIL, DEMO_PASSWORD, seed_demo
+from app.demo import DEMO_EMAIL, DEMO_EVENT, DEMO_PASSWORD, seed_demo
 from app.modules.users.service import count_users
 from tests.conftest import login
+from tests.test_cli import _use_test_db  # noqa: F401  (autouse here too)
+from tests.test_reminders import notices, work
 
 DEMO_CATALOG = Path(cli.__file__).parent / "ai" / "pricing.demo.json"
 
@@ -60,18 +62,42 @@ def test_demo_chat_lists_adds_and_remembers(client: TestClient, db: Session) -> 
     assert "event: action" not in hello and "simulated" in hello
 
 
+def test_a_simulated_event_reaches_the_bell_once(
+    client: TestClient, db: Session, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["simulate-event"]) == 1  # no account yet
+    assert "seed-demo" in capsys.readouterr().err
+
+    assert cli.main(["seed-demo"]) == 0
+    for _ in range(2):
+        assert cli.main(["simulate-event", "x" * 600, "--id", "same"]) == 0
+    assert "Repeated event" in capsys.readouterr().out
+    assert work(db) == 2
+    welcome, sent = notices(db)
+    assert welcome == f"Simulated event: {DEMO_EVENT}"
+    assert sent.startswith("Simulated event: xxx") and len(sent) == 500
+
+    login(client, DEMO_PASSWORD, DEMO_EMAIL)
+    assert client.get("/api/v1/notifications").json()["unread"] == 2
+
+    for _ in range(2):  # without an id each one is new
+        assert cli.main(["simulate-event"]) == 0
+    assert work(db) == 2
+
+
 def test_seeding_twice_changes_nothing(db: Session) -> None:
     assert seed_demo(db)
     assert not seed_demo(db)
     assert count_users(db) == 1
 
 
-def test_seed_command_refuses_outside_demo_mode(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("command", ["seed-demo", "simulate-event"])
+def test_demo_commands_refuse_outside_demo_mode(
+    command: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("DEMO_MODE", "false")
     monkeypatch.setenv("AI_DEFAULT_PROVIDER", "openai")
-    assert cli.main(["seed-demo"]) == 2
+    assert cli.main([command]) == 2
     assert "DEMO_MODE" in capsys.readouterr().err
 
 

@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.database.session import get_session_opener
+from app.demo import EVENT_KIND, show_event
 from app.modules.events import queue
 from app.modules.events.models import Job
 from app.modules.reminders import service as reminders
@@ -30,7 +31,10 @@ Handler = Callable[[Session, Job], None]
 SessionOpener = Callable[[], AbstractContextManager[Session]]
 
 # Job kind -> handler.
-HANDLERS: dict[str, Handler] = {reminders.JOB_KIND: reminders.deliver}
+HANDLERS: dict[str, Handler] = {
+    reminders.JOB_KIND: reminders.deliver,
+    EVENT_KIND: show_event,  # only the demo creates these
+}
 
 POLL_SECONDS = 1.0
 ERROR_WAIT_SECONDS = 5.0

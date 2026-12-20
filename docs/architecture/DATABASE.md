@@ -146,7 +146,7 @@ Something that happened, stored once however many times its source reports it.
 | `payload` | JSON | untrusted data: never instructions, never logged |
 | `created_at` | timestamptz | |
 
-`record_event` stores the event and the job that handles it in the caller's transaction. The unique constraint decides between simultaneous deliveries; a repeat returns the stored event and creates nothing. Tested with 8 at once on PostgreSQL.
+`record_event` stores the event and the job that handles it in the caller's transaction. The unique constraint decides between simultaneous deliveries; a repeat returns the stored event and creates nothing. Tested with 8 at once on PostgreSQL. The only source so far is the simulator of the demo (`app/demo.py`): real ones wait for [ADR 0005](../adr/0005-risk-tiers-and-approvals.md).
 
 ### `jobs` (revision `0011`)
 Background work, run by the `worker` process ([ADR 0004](../adr/0004-postgres-durable-queue.md)).
@@ -187,7 +187,7 @@ docker compose exec backend python -m app.cli retry-job <id>   # five more attem
 Creating one also creates its job, `urgent` because the user chose the time: quiet hours do not move it. The job locks the reminder, sets `notified_at` and adds the notice in one transaction. It does nothing if the reminder was deleted or already delivered, so a deleted one needs no cleaning up and a restored one, which has two jobs, is delivered once.
 
 ### `notifications` (revision `0013`)
-`id` UUID PK · `user_id` FK to `users` (`CASCADE`) · `kind` varchar(32): `reminder` or `job_failed` · `text` varchar(500) · `created_at` timestamptz, index `(user_id, created_at)` · `read_at` timestamptz, null while unread. Nothing deletes old ones.
+`id` UUID PK · `user_id` FK to `users` (`CASCADE`) · `kind` varchar(32): `reminder`, `job_failed` or, in the demo, `simulated_event` · `text` varchar(500) · `created_at` timestamptz, index `(user_id, created_at)` · `read_at` timestamptz, null while unread. Nothing deletes old ones.
 
 ## Initial-user invariant
 
