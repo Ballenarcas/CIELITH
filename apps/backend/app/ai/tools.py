@@ -27,11 +27,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from app.ai import actions, calendar
-from app.ai.context import local_date, user_zone
+from app.ai.context import local_date
 from app.ai.models import AssistantAction
 from app.ai.providers.base import ToolCall, ToolResult, ToolSpec
 from app.ai.schemas import ActionOut
 from app.core.config import get_settings
+from app.core.time import user_zone
 from app.modules.memories import service as memories
 from app.modules.memories.errors import MemoryNotFoundError
 from app.modules.memories.models import Memory

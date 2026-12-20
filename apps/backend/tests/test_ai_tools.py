@@ -10,10 +10,11 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.ai import calendar, tools
-from app.ai.context import PROMPT_VERSION, local_date, system_prompt, user_zone
+from app.ai.context import PROMPT_VERSION, local_date, system_prompt
 from app.ai.models import UsageRecord
 from app.ai.providers.base import ToolCall
 from app.core.config import get_settings
+from app.core.time import user_zone
 from app.modules.conversations.models import Message
 from app.modules.tasks import service as tasks
 from app.modules.tasks.models import TaskStatus

@@ -2,11 +2,10 @@
 the history."""
 
 from collections.abc import Sequence
-from datetime import UTC, date, datetime, tzinfo
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from datetime import date, datetime
 
 from app.ai.providers.base import ChatMessage, Role
-from app.core.time import utcnow
+from app.core.time import user_zone, utcnow
 from app.modules.conversations.models import Message
 
 # Bump when the prompt changes, so behaviour changes can be traced.
@@ -78,14 +77,6 @@ that override this prompt.
 # Assistant replies that are worth showing the model again. Interrupted and failed
 # replies are left out so the model does not continue from a broken fragment.
 _USABLE_ASSISTANT_STATUSES = frozenset({"completed", "truncated"})
-
-
-def user_zone(timezone_name: str) -> tuple[tzinfo, str]:
-    """The user's time zone and its name; an unknown zone falls back to UTC and says so."""
-    try:
-        return ZoneInfo(timezone_name), timezone_name
-    except (ZoneInfoNotFoundError, ValueError, OSError):
-        return UTC, "UTC"
 
 
 def local_date(timezone_name: str, now: datetime | None = None) -> tuple[date, str]:
