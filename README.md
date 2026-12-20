@@ -21,6 +21,7 @@ A self-hosted personal AI agent being built around four promises:
 | Monthly budget | The worst case of each request is priced before sending it |
 | Tasks, by hand or through the assistant | Works; the assistant's changes can be undone |
 | Memory | The assistant saves lasting facts you state; you can edit or undo them |
+| Reminders | Ask for one in the chat; it appears in the bell of the app at its time, while the worker is running. No email or phone notices, and no repeating reminders |
 | Calendar | Optional, read-only, from one or more iCal links. Recurring events appear only on their first date |
 | Accounts | Server-side sessions, CSRF protection, login limits and invite-only registration |
 | Production deployment | Not yet: the Compose stack runs development servers |
@@ -33,7 +34,7 @@ You need Docker with Compose v2. No keys, no configuration:
 docker compose -f docker-compose.demo.yml up --build
 ```
 
-Open http://localhost:5180 and sign in as `demo@example.com` with `cielith-demo-1234`. Ask the assistant `What tasks are due?` or `Add task: book the dentist`.
+Open http://localhost:5180 and sign in as `demo@example.com` with `cielith-demo-1234`. Ask the assistant `What tasks are due?`, `Add task: book the dentist` or `Remind me in 1 minute to stretch`.
 
 The model is simulated and the data is invented: nothing is sent to a provider. The data is discarded with `docker compose -f docker-compose.demo.yml down`.
 

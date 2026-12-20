@@ -63,7 +63,7 @@ Revision `0007` revises `0005`.
 | `user_id` | UUID | FK to `users`, `ON DELETE CASCADE`, not null, indexed |
 | `conversation_id` | UUID | FK to `conversations`, `ON DELETE CASCADE`, not null: deleting a chat deletes its undo history |
 | `message_id` | UUID, null | FK to `messages`, `ON DELETE SET NULL`; set when the reply is stored |
-| `entity` | varchar(16) | check: `task`, `memory` |
+| `entity` | varchar(16) | check: `task`, `memory` and, since `0013`, `reminder` |
 | `entity_id` | UUID | no FK: the item may be deleted |
 | `operation` | varchar(16) | check: `create`, `update`, `delete` |
 | `before`, `after` | JSON, null | snapshots of the item (null before a create / after a delete). Never returned by the API or logged |
@@ -171,8 +171,8 @@ How a job runs (`modules/events/queue.py`, `app/worker.py`):
 1. **Claim.** `FOR UPDATE SKIP LOCKED` takes the oldest due job, sets a 60-second lease, adds 1 to `attempts` and commits. A second thread renews the lease every 20 seconds.
 2. **Quiet hours.** A due job that is not urgent is not claimed during its user's quiet hours: `run_at` moves to their end and no attempt is used. Changing the settings does not bring that time forward for jobs already moved.
 3. **Complete.** The handler's changes and `status = 'done'` commit in one transaction, and only if `attempts` is still the claimed value. A worker that lost its lease therefore rolls back.
-4. **Fail.** The changes are rolled back and the job waits about 30 s, 1 min, 2 min… (at most 1 hour, with jitter). After the last attempt it is `dead`.
-5. **Crash.** The job stays `running` until its lease expires; then any worker claims it again. If that was its last attempt it becomes `dead`.
+4. **Fail.** The changes are rolled back and the job waits about 30 s, 1 min, 2 min… (at most 1 hour, with jitter). After the last attempt it is `dead` and its user gets a notice.
+5. **Crash.** The job stays `running` until its lease expires; then any worker claims it again. If that was its last attempt it becomes `dead`, also with a notice.
 
 This covers changes in the database. An effect outside it could happen twice, which is what `review` is for; nothing sets that status yet because no handler has outside effects. Tested on PostgreSQL with four workers at once and with a process killed in the middle of a job.
 
@@ -180,6 +180,14 @@ This covers changes in the database. An effect outside it could happen twice, wh
 docker compose exec backend python -m app.cli list-jobs        # dead or in review
 docker compose exec backend python -m app.cli retry-job <id>   # five more attempts
 ```
+
+### `reminders` (revision `0013`)
+`id` UUID PK · `user_id` FK to `users` (`CASCADE`) · `text` varchar(200) · `remind_at` timestamptz, index `(user_id, remind_at)` · `notified_at` timestamptz, null while pending · `created_at`, `updated_at`.
+
+Creating one also creates its job, `urgent` because the user chose the time: quiet hours do not move it. The job locks the reminder, sets `notified_at` and adds the notice in one transaction. It does nothing if the reminder was deleted or already delivered, so a deleted one needs no cleaning up and a restored one, which has two jobs, is delivered once.
+
+### `notifications` (revision `0013`)
+`id` UUID PK · `user_id` FK to `users` (`CASCADE`) · `kind` varchar(32): `reminder` or `job_failed` · `text` varchar(500) · `created_at` timestamptz, index `(user_id, created_at)` · `read_at` timestamptz, null while unread. Nothing deletes old ones.
 
 ## Initial-user invariant
 
