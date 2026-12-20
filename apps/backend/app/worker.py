@@ -1,0 +1,141 @@
+"""The background process that runs jobs: `python -m app.worker`. See ADR 0004.
+
+It makes no model calls: their limits live in the memory of the API process.
+"""
+
+import logging
+import signal
+import threading
+import time
+import traceback
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
+
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.logging import configure_logging
+from app.database.session import get_session_opener
+from app.modules.events import queue
+from app.modules.events.models import Job
+from app.modules.users import models as _user_models  # noqa: F401  (jobs refer to users)
+
+logger = logging.getLogger(__name__)
+
+# A handler only flushes: the worker commits its changes together with the end of the job.
+# It can run more than once, but only one run is ever committed.
+Handler = Callable[[Session, Job], None]
+SessionOpener = Callable[[], AbstractContextManager[Session]]
+
+# Job kind -> handler.
+HANDLERS: dict[str, Handler] = {}
+
+POLL_SECONDS = 1.0
+ERROR_WAIT_SECONDS = 5.0
+
+
+class UnknownJobKindError(Exception):
+    pass
+
+
+@contextmanager
+def _renewing_lease(open_session: SessionOpener, job: Job) -> Iterator[None]:
+    """Keep the job ours while it runs, from a second thread.
+
+    shortcut: a handler that hangs keeps its job for ever; add a time limit before any
+    handler waits for the network.
+    """
+    finished = threading.Event()
+
+    def renew() -> None:
+        while not finished.wait(queue.LEASE.total_seconds() / 3):
+            try:
+                with open_session() as db:
+                    held = queue.renew(db, job)
+                    db.commit()
+            except SQLAlchemyError as error:
+                logger.warning("Job %s: lease not renewed (%s)", job.id, type(error).__name__)
+                continue
+            if not held:
+                return
+
+    thread = threading.Thread(target=renew, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        finished.set()
+        thread.join()
+
+
+def run_next(open_session: SessionOpener, handlers: Mapping[str, Handler]) -> bool:
+    """Run one due job. False if there was none."""
+    with open_session() as db:
+        job = queue.claim(db)
+        db.commit()
+    if job is None:
+        return False
+    with _renewing_lease(open_session, job):
+        try:
+            with open_session() as db:
+                if job.kind not in handlers:
+                    raise UnknownJobKindError
+                handlers[job.kind](db, job)
+                if queue.complete(db, job):
+                    db.commit()
+                else:
+                    db.rollback()
+                    logger.warning("Job %s: taken over by another worker, discarded", job.id)
+        except Exception as error:
+            # Never the message: it can quote the payload, which is untrusted and private.
+            name = type(error).__name__
+            logger.error(
+                "Job %s: attempt %d of %d failed (%s)\n%s",
+                job.id,
+                job.attempts,
+                job.max_attempts,
+                name,
+                "".join(traceback.format_tb(error.__traceback__)),
+            )
+            with open_session() as db:
+                queue.fail(db, job, name)
+                db.commit()
+    return True
+
+
+def run(
+    open_session: SessionOpener, handlers: Mapping[str, Handler], stopping: Callable[[], bool]
+) -> None:
+    """Run jobs as they fall due, until told to stop. The current job is finished first."""
+    while not stopping():
+        try:
+            worked = run_next(open_session, handlers)
+        except SQLAlchemyError as error:
+            # An interrupted job comes back when its lease expires.
+            logger.warning(
+                "Queue not available, is the database up and migrated? (%s)", type(error).__name__
+            )
+            time.sleep(ERROR_WAIT_SECONDS)
+            continue
+        if not worked:
+            time.sleep(POLL_SECONDS)
+
+
+def main() -> None:
+    settings = get_settings()
+    configure_logging(settings.log_level, settings.log_json)
+    stopping = False
+
+    def stop(*_: object) -> None:
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, stop)
+    logger.info("Worker started")
+    run(get_session_opener(), HANDLERS, lambda: stopping)
+    logger.info("Worker stopped")
+
+
+if __name__ == "__main__":
+    main()
