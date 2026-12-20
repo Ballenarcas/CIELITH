@@ -4,6 +4,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-20
+
+The first proactive part: things can happen without a message from you, and the app tells you.
+
+To upgrade, back up the database, pull and run `docker compose up --build -d`, then `docker compose exec backend alembic upgrade head`. Migrations `0011` to `0013` only add tables and columns. There are no new variables in `.env`.
+
 ### Added
 
 - Storage for events and background jobs. An event received twice is stored once.

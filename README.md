@@ -9,7 +9,7 @@ A self-hosted personal AI agent being built around four promises:
 - **Auditable.** Every decision is kept in an append-only log.
 - **Predictable cost.** Every model call is priced before it is made.
 
-**Status: early development.** Today it is a working assistant with a budget, not yet a proactive agent. The assistant changes your data immediately, with undo; risk tiers, approvals and the audit log arrive in v0.3.0.
+**Status: early development.** Today it is a working assistant with a budget that can remind you of things, not yet a proactive agent. The assistant changes your data immediately, with undo; risk tiers, approvals and the audit log arrive in v0.3.0.
 
 ![The assistant lists the open tasks and adds one, with an Undo button, using the simulated model of the demo](docs/images/chat.png)
 
@@ -22,6 +22,7 @@ A self-hosted personal AI agent being built around four promises:
 | Tasks, by hand or through the assistant | Works; the assistant's changes can be undone |
 | Memory | The assistant saves lasting facts you state; you can edit or undo them |
 | Reminders | Ask for one in the chat; it appears in the bell of the app at its time, while the worker is running. No email or phone notices, and no repeating reminders |
+| Background jobs | Survive a crash, are retried and wait for the end of your quiet hours, except reminders |
 | Calendar | Optional, read-only, from one or more iCal links. Recurring events appear only on their first date |
 | Accounts | Server-side sessions, CSRF protection, login limits and invite-only registration |
 | Production deployment | Not yet: the Compose stack runs development servers |
@@ -53,14 +54,14 @@ docker compose exec backend alembic upgrade head
 docker compose exec backend python -m app.cli create-user --email you@example.com --name "Your Name"
 ```
 
-Open http://localhost:5173. To use the assistant, set `OPENAI_API_KEY` in `.env` and run `docker compose up -d` again. More in [Development setup](docs/development/DEVELOPMENT_SETUP.md).
+Open http://localhost:5173. To use the assistant, set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in `.env`, run `docker compose up -d` again and pick a model in the chat. More in [Development setup](docs/development/DEVELOPMENT_SETUP.md).
 
 ## Roadmap
 
 | Release | Delivers |
 |---|---|
-| v0.1.0 | Clean repository, ADRs, stricter CI, generic calendar, demo without keys, switching model from the chat |
-| v0.2.0 | Durable events, jobs, timers and quiet hours |
+| v0.1.0 (released) | Clean repository, ADRs, stricter CI, generic calendar, demo without keys, switching model from the chat |
+| v0.2.0 (released) | Durable events and jobs, reminders with a bell in the app, and quiet hours |
 | v0.3.0 | Risk tiers, approvals, audit log and the prompt-injection suite |
 | v0.4.0 | Email: triage, drafts and approved sending |
 | v0.5.0 | Model routing, prompt caching and providers over raw HTTP |
