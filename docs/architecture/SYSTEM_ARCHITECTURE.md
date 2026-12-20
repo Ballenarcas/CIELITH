@@ -18,9 +18,10 @@ Only the backend and the worker, which share one image and code base, talk to th
 | `main.py` | App factory: logging, error handlers, routers, `/api/v1` prefix |
 | `api/v1/` | HTTP layer only: routing, status codes, and the transaction commit |
 | `api/deps.py` | Auth dependencies: `CurrentUser`, `require_auth`, CSRF and Origin checks |
-| `modules/` | Business logic, framework-independent (`health`, `users`, `auth`, `tasks`, `search`, `conversations`, `memories`, `events`). Each module owns its `models`, `schemas` (Pydantic), `service` and `errors` |
+| `modules/` | Business logic, framework-independent (`health`, `users`, `auth`, `tasks`, `search`, `conversations`, `memories`, `events`, `notifications`, `reminders`). Each module owns its `models`, `schemas` (Pydantic), `service` and `errors` |
 | `worker.py` | The background process: runs the jobs in `HANDLERS`. No model calls |
-| `cli.py` | Operator commands (`create-user`, `verify-provider`, `list-jobs`, `retry-job`) |
+| `cli.py` | Operator commands (`create-user`, `verify-provider`, `list-jobs`, `retry-job`; `seed-demo` and `simulate-event` for the demo) |
+| `demo.py` | Synthetic data and simulated events of the demo |
 | `core/` | Settings (pydantic-settings), logging (plain or JSON), error envelope, `utcnow` |
 | `database/` | SQLAlchemy engine, declarative `Base`, `get_db` session dependency |
 | `ai/` | AI layer: provider adapters (Anthropic, OpenAI), pricing catalog, budget, chat orchestration, assistant tools (lookups and writes, with the undoable action log in `ai/actions.py`); `ai/calendar.py` fetches and parses the optional iCal feed (`CALENDAR_ICS_URL`, `CALENDAR_ICS_USER_EMAIL`). See [AI_FOUNDATION.md](AI_FOUNDATION.md) |
@@ -37,7 +38,7 @@ Services only `flush()`; the caller commits once, when the whole operation has s
 
 ### Module dependencies
 
-`users` depends on no other module. `auth`, `tasks`, `conversations` and `memories` depend only on `users`; `search` uses `tasks`. `app/ai` sits above the modules (it uses `conversations`, `memories`, `tasks` and `users`), and no module imports `app/ai`. Nothing depends back. Shared helpers live in `core/` or `database/`, never in a feature module.
+`users` depends on no other module. `auth`, `tasks`, `conversations`, `memories` and `notifications` depend only on `users`; `search` uses `tasks`; `events` uses `notifications`, and `reminders` uses both. `app/ai` sits above the modules (it uses `conversations`, `memories`, `reminders`, `tasks` and `users`), and no module imports `app/ai`. Nothing depends back. Shared helpers live in `core/` or `database/`, never in a feature module.
 
 ### API routes
 
@@ -110,7 +111,7 @@ Routes: `/login`, `/` (dashboard), `/tasks`, `/assistant/:conversationId?` (chat
 ## Known limitations
 
 - No production deployment: both images run development servers, and there is no reverse proxy, HTTPS termination or backup job in this repository (see [DOCKER_DEPLOYMENT.md](../deployment/DOCKER_DEPLOYMENT.md)).
-- The assistant can look up and change your tasks (every change is shown in the chat and can be undone) and reads the memories you pin; it saves and edits memories when you state something lasting (shown in the chat and undoable) but cannot delete them, and cannot change settings, and its only network access is the optional calendar. At most 6 changes per message. There is no retrieval. Its spending figures are estimates, not a guaranteed cap. Details and further limits are in [AI_FOUNDATION.md](AI_FOUNDATION.md).
+- The assistant can look up and change your tasks and reminders (every change is shown in the chat and can be undone) and reads the memories you pin; it saves and edits memories when you state something lasting (shown in the chat and undoable) but cannot delete them, and cannot change settings, and its only network access is the optional calendar. At most 6 changes per message. There is no retrieval. Its spending figures are estimates, not a guaranteed cap. Details and further limits are in [AI_FOUNDATION.md](AI_FOUNDATION.md).
 - The worker runs one job at a time. Only reminders and the simulated events of the demo create jobs. A handler that hangs is not interrupted.
 - Tasks have no recurrence, reminders or time-of-day deadlines.
 - Search is substring matching without ranking. Lists inside pages show one page (up to 100 rows) without a "load more" control.
