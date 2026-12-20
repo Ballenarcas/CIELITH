@@ -3,7 +3,7 @@
 `docker-compose.yml` is a **development** stack. It is not yet production-ready.
 
 ## Demo
-`docker-compose.demo.yml` is a separate stack for evaluation: simulated model, synthetic data, port 5180 only, database in memory. It ignores `.env`. The backend refuses `DEMO_MODE` with `ENVIRONMENT=production` because the demo password is public. `python infra/scripts/smoke_demo.py` checks a running demo.
+`docker-compose.demo.yml` is a separate stack for evaluation: simulated model, synthetic data, port 5180 only, database in memory. It ignores `.env`. The backend refuses `DEMO_MODE` with `ENVIRONMENT=production` because the demo password is public. `app.cli simulate-event` sends it an invented event, which the worker turns into a notice; it also refuses to run without `DEMO_MODE`. `python infra/scripts/smoke_demo.py` checks a running demo.
 
 ## Services
 | Service | Image | Notes |

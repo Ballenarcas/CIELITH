@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A `worker` service that runs background jobs. A job interrupted by a crash is done by the next worker, its changes are never applied twice, and one that keeps failing is given up after 5 attempts. `app.cli list-jobs` and `retry-job` handle those.
 - Reminders from the chat: `Remind me in 20 minutes to call mum`. They can be listed, deleted and undone, and they arrive at their time even during quiet hours.
 - A bell with the notices: due reminders and background jobs that were given up.
+- Simulated events in the demo: one is waiting in the bell, and `app.cli simulate-event` sends more.
 - Quiet hours, in Settings: background jobs that are not urgent wait for their end. The time zone can be changed there too; it was always Europe/Madrid.
 - Claude Fable 5.2, Opus 5.5, Sonnet 5.5 and Haiku 5.5 can be selected.
 

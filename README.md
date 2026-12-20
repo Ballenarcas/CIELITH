@@ -36,6 +36,12 @@ docker compose -f docker-compose.demo.yml up --build
 
 Open http://localhost:5180 and sign in as `demo@example.com` with `cielith-demo-1234`. Ask the assistant `What tasks are due?`, `Add task: book the dentist` or `Remind me in 1 minute to stretch`.
 
+The bell already shows an event. Send another one, as an outside source would:
+
+```bash
+docker compose -f docker-compose.demo.yml exec backend python -m app.cli simulate-event "The plumber is on the way"
+```
+
 The model is simulated and the data is invented: nothing is sent to a provider. The data is discarded with `docker compose -f docker-compose.demo.yml down`.
 
 ## Use it with your own data

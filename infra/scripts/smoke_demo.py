@@ -1,11 +1,14 @@
-"""Check a running demo from the outside: sign in, chat, and see a task written by a tool.
+"""Check a running demo from the outside: sign in, chat, see a task written by a tool and the
+simulated events in the bell.
 
-Usage: python infra/scripts/smoke_demo.py [base-url]
+Usage: python infra/scripts/smoke_demo.py [base-url [event-text ...]]
+Each extra text is a simulated event that must be in the bell exactly once.
 """
 
 import http.cookiejar
 import json
 import sys
+import time
 import urllib.request
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:5180"
@@ -38,4 +41,17 @@ for event in ("event: action", "event: message_completed"):
 titles = [task["title"] for task in json.loads(call("GET", "/tasks"))["items"]]
 if "smoke test" not in titles:
     sys.exit(f"the task was not stored: {titles}")
-print("Demo OK: signed in, chatted, and the tool wrote a task.")
+
+# The worker turns the events into notices on its own, so give it some time.
+expected = ["The parcel from the bookshop arrives tomorrow.", *sys.argv[2:]]
+for _ in range(30):
+    notices = [
+        n["text"] for n in json.loads(call("GET", "/notifications?limit=100"))["items"]
+    ]
+    counts = [notices.count(f"Simulated event: {text}") for text in expected]
+    if all(counts):
+        break
+    time.sleep(1)
+if counts != [1] * len(expected):
+    sys.exit(f"each event must be in the bell once, got {counts}: {notices}")
+print("Demo OK: signed in, chatted, a tool wrote a task, and the events reached the bell.")
