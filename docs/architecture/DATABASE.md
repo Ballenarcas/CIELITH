@@ -149,7 +149,7 @@ Something that happened, stored once however many times its source reports it.
 `record_event` stores the event and the job that handles it in the caller's transaction. The unique constraint decides between simultaneous deliveries; a repeat returns the stored event and creates nothing. Tested with 8 at once on PostgreSQL.
 
 ### `jobs` (revision `0011`)
-Background work. Nothing runs it yet: the worker is the next delivery ([ADR 0004](../adr/0004-postgres-durable-queue.md)).
+Background work, run by the `worker` process ([ADR 0004](../adr/0004-postgres-durable-queue.md)).
 
 | Column | Type | Notes |
 |---|---|---|
@@ -161,9 +161,23 @@ Background work. Nothing runs it yet: the worker is the next delivery ([ADR 0004
 | `status` | varchar(16) | `pending`, `running`, `done`, `dead` (every attempt failed), `review` (unknown outcome, never retried automatically) |
 | `run_at` | timestamptz | not before this time; index `(status, run_at)` |
 | `lease_until` | timestamptz, null | `ck_jobs_lease`: set exactly while `status = 'running'` |
-| `attempts`, `max_attempts` | integer | defaults 0 and 5 |
-| `last_error` | text, null | |
+| `attempts`, `max_attempts` | integer | defaults 0 and 5. `attempts` grows with every claim and is never reset |
+| `last_error` | text, null | the name of the error only: its message can quote the payload |
 | `created_at`, `updated_at` | timestamptz | |
+
+How a job runs (`modules/events/queue.py`, `app/worker.py`):
+
+1. **Claim.** `FOR UPDATE SKIP LOCKED` takes the oldest due job, sets a 60-second lease, adds 1 to `attempts` and commits. A second thread renews the lease every 20 seconds.
+2. **Complete.** The handler's changes and `status = 'done'` commit in one transaction, and only if `attempts` is still the claimed value. A worker that lost its lease therefore rolls back.
+3. **Fail.** The changes are rolled back and the job waits about 30 s, 1 min, 2 min… (at most 1 hour, with jitter). After the last attempt it is `dead`.
+4. **Crash.** The job stays `running` until its lease expires; then any worker claims it again. If that was its last attempt it becomes `dead`.
+
+This covers changes in the database. An effect outside it could happen twice, which is what `review` is for; nothing sets that status yet because no handler has outside effects. Tested on PostgreSQL with four workers at once and with a process killed in the middle of a job.
+
+```bash
+docker compose exec backend python -m app.cli list-jobs        # dead or in review
+docker compose exec backend python -m app.cli retry-job <id>   # five more attempts
+```
 
 ## Initial-user invariant
 

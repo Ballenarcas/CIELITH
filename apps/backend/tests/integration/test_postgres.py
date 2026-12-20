@@ -5,19 +5,30 @@ point them at a disposable database. CI runs them in a service container.
 """
 
 import os
+import subprocess
+import sys
 import threading
+import time
 import uuid
 from collections.abc import Iterator
+from datetime import timedelta
 
 import pytest
 from alembic.config import Config
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from alembic import command
-from app.database.session import get_engine
+from app.database.session import get_engine, get_session_opener
+from app.modules.events import queue
+from app.modules.events.models import Job
+from app.modules.events.service import enqueue
+from app.modules.tasks.models import Task
+from app.modules.users.models import User
 from app.modules.users.service import UserExistsError, count_users, create_initial_user
+from app.worker import run_next
 from tests.conftest import PASSWORD
+from tests.test_worker import write_task
 
 pytestmark = [
     pytest.mark.postgres,
@@ -360,7 +371,6 @@ def test_concurrent_writers_to_one_conversation_get_increasing_timestamps(
 
 def test_simultaneous_deliveries_store_one_event_and_one_job(pg: None) -> None:
     from app.modules.events.service import record_event
-    from app.modules.users.models import User
 
     n = 8
     with Session(get_engine()) as db:
@@ -396,3 +406,91 @@ def test_simultaneous_deliveries_store_one_event_and_one_job(pg: None) -> None:
         db.delete(db.get_one(User, user_id))
         db.commit()
         assert db.scalar(text("SELECT count(*) FROM jobs")) == 0
+
+
+def add_jobs(count: int) -> None:
+    with Session(get_engine()) as db:
+        user = create_initial_user(
+            db, email="jobs@example.com", password=PASSWORD, display_name="J"
+        )
+        for number in range(count):
+            enqueue(db, user, kind="k", payload={"title": f"Task {number}"})
+        db.commit()
+
+
+def jobs_and_titles() -> tuple[list[tuple[str, int]], list[str]]:
+    with Session(get_engine()) as db:
+        jobs = [(job.status, job.attempts) for job in db.scalars(select(Job))]
+        return jobs, sorted(db.scalars(select(Task.title)))
+
+
+def test_simultaneous_workers_do_each_job_once(pg: None) -> None:
+    add_jobs(40)
+    barrier = threading.Barrier(4)
+    done = [0] * 4
+
+    def work(worker: int) -> None:
+        barrier.wait()
+        while run_next(get_session_opener(), {"k": write_task}):
+            done[worker] += 1
+
+    threads = [threading.Thread(target=work, args=(i,)) for i in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+
+    jobs, titles = jobs_and_titles()
+    assert jobs == [("done", 1)] * 40
+    assert titles == sorted(f"Task {number}" for number in range(40))
+    assert sum(done) == 40 and sum(count > 0 for count in done) > 1
+
+
+def test_the_job_of_a_killed_process_is_done_once_by_another(pg: None) -> None:
+    add_jobs(1)
+    process = subprocess.Popen(  # noqa: S603
+        [sys.executable, "-m", "tests.integration.doomed_worker"], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert process.stdout is not None and process.stdout.readline().strip() == "written"
+    finally:
+        process.kill()
+        process.communicate()
+    assert jobs_and_titles() == ([("running", 1)], [])  # its uncommitted task is gone
+
+    opener = get_session_opener()
+    assert run_next(opener, {"k": write_task}) is False  # its lease has not expired yet
+    deadline = time.monotonic() + 20
+    while not run_next(opener, {"k": write_task}):
+        assert time.monotonic() < deadline, "nobody recovered the job"
+        time.sleep(0.2)
+    assert jobs_and_titles() == ([("done", 2)], ["Task 0"])
+
+
+def test_a_worker_that_lost_its_lease_discards_its_work(pg: None) -> None:
+    add_jobs(1)
+    opener = get_session_opener()
+
+    def stall(db: Session, job: Job) -> None:
+        write_task(db, job)
+        with opener() as other:
+            other.execute(text("UPDATE jobs SET lease_until = now() - interval '1 second'"))
+            other.commit()
+        assert run_next(opener, {"k": write_task}) is True  # another worker does it meanwhile
+
+    assert run_next(opener, {"k": stall}) is True
+    assert jobs_and_titles() == ([("done", 2)], ["Task 0"])
+
+
+def test_a_long_job_keeps_its_lease(pg: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(queue, "LEASE", timedelta(seconds=1))
+    add_jobs(1)
+    opener = get_session_opener()
+
+    def slow(db: Session, job: Job) -> None:
+        write_task(db, job)
+        time.sleep(2.5)
+        assert run_next(opener, {"k": write_task}) is False
+
+    assert run_next(opener, {"k": slow}) is True
+    assert jobs_and_titles() == ([("done", 1)], ["Task 0"])

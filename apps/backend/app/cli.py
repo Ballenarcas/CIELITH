@@ -5,6 +5,7 @@ import asyncio
 import getpass
 import os
 import sys
+import uuid
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -17,6 +18,7 @@ from app.api.deps import get_catalog
 from app.core.config import get_settings
 from app.database.session import get_engine
 from app.demo import DEMO_EMAIL, seed_demo
+from app.modules.events import queue
 from app.modules.users.service import UserExistsError, create_initial_user
 
 PASSWORD_ENV = "CIELITH_BOOTSTRAP_PASSWORD"  # noqa: S105 - env var name, not a secret
@@ -120,6 +122,31 @@ def _seed_demo(args: argparse.Namespace) -> int:
     return 0
 
 
+def _list_jobs(args: argparse.Namespace) -> int:
+    with Session(get_engine()) as db:
+        jobs = queue.list_needing_attention(db)
+        for job in jobs:
+            # repr: the kind can come from outside and must not reach the terminal raw.
+            print(
+                f"{job.id}  {job.status}  {job.kind!r}  attempts={job.attempts}  "
+                f"{job.updated_at:%Y-%m-%d %H:%M}  {job.last_error or ''}"
+            )
+    if not jobs:
+        print("No failed jobs.")
+    return 0
+
+
+def _retry_job(args: argparse.Namespace) -> int:
+    with Session(get_engine()) as db:
+        found = queue.retry(db, args.id)
+        db.commit()
+    if not found:
+        print("Error: no failed job has that id.", file=sys.stderr)
+        return 1
+    print("The job will run again now.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -134,6 +161,11 @@ def main(argv: list[str] | None = None) -> int:
     create.set_defaults(func=_create_user)
     demo = sub.add_parser("seed-demo", help="Create the demo account and data (DEMO_MODE only).")
     demo.set_defaults(func=_seed_demo)
+    jobs = sub.add_parser("list-jobs", help="List the background jobs that failed for good.")
+    jobs.set_defaults(func=_list_jobs)
+    retry = sub.add_parser("retry-job", help="Run a failed background job again.")
+    retry.add_argument("id", type=uuid.UUID, help="Job id, from list-jobs.")
+    retry.set_defaults(func=_retry_job)
     verify = sub.add_parser(
         "verify-provider",
         help="Check catalog models against their provider (simulation unless --execute).",
