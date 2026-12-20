@@ -95,6 +95,14 @@ def get_settings_for(db: Session, user_id: uuid.UUID) -> UserSettings:
     return settings
 
 
+def update_settings(db: Session, user: User, changes: dict[str, Any]) -> UserSettings:
+    settings = get_settings_for(db, user.id)
+    for field, value in changes.items():
+        setattr(settings, field, value)
+    db.flush()
+    return settings
+
+
 def scope_to_owner(
     stmt: Select[*tuple[Any, ...]], owner_column: Any, user: User
 ) -> Select[*tuple[Any, ...]]:

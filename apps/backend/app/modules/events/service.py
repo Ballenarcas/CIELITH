@@ -19,14 +19,19 @@ def enqueue(
     payload: dict[str, Any] | None = None,
     run_at: datetime | None = None,
     event: Event | None = None,
+    urgent: bool = False,
 ) -> Job:
-    """Add a job, due now unless `run_at` says otherwise. It exists once the caller commits."""
+    """Add a job, due now unless `run_at` says otherwise. It exists once the caller commits.
+
+    Unless `urgent`, it also waits for the end of the user's quiet hours.
+    """
     job = Job(
         user_id=user.id,
         event_id=event.id if event else None,
         kind=kind,
         payload=payload or {},
         run_at=run_at or utcnow(),
+        urgent=urgent,
     )
     db.add(job)
     db.flush()
@@ -41,8 +46,11 @@ def record_event(
     external_id: str,
     kind: str,
     payload: dict[str, Any],
+    urgent: bool = False,
 ) -> tuple[Event, bool]:
     """Store an event and the job that handles it, together.
+
+    `urgent` is for our code to decide, never for the untrusted payload.
 
     Returns the event and whether it is new. A repeated one changes nothing: the first
     version stays and no second job is created.
@@ -64,5 +72,5 @@ def record_event(
         if stored is None:  # refused for another reason than being a repeat
             raise
         return stored, False
-    enqueue(db, user, kind=kind, event=event)
+    enqueue(db, user, kind=kind, event=event, urgent=urgent)
     return event, True

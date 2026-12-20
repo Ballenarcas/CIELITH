@@ -11,7 +11,8 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from datetime import time as clock_time
 
 import pytest
 from alembic.config import Config
@@ -25,7 +26,12 @@ from app.modules.events.models import Job
 from app.modules.events.service import enqueue
 from app.modules.tasks.models import Task
 from app.modules.users.models import User
-from app.modules.users.service import UserExistsError, count_users, create_initial_user
+from app.modules.users.service import (
+    UserExistsError,
+    count_users,
+    create_initial_user,
+    update_settings,
+)
 from app.worker import run_next
 from tests.conftest import PASSWORD
 from tests.test_worker import write_task
@@ -493,4 +499,26 @@ def test_a_long_job_keeps_its_lease(pg: None, monkeypatch: pytest.MonkeyPatch) -
         assert run_next(opener, {"k": write_task}) is False
 
     assert run_next(opener, {"k": slow}) is True
+    assert jobs_and_titles() == ([("done", 1)], ["Task 0"])
+
+
+def test_a_job_waits_for_the_end_of_the_quiet_hours(
+    pg: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_jobs(1)
+    quiet = {"quiet_start": clock_time(22), "quiet_end": clock_time(8)}
+    with Session(get_engine()) as db:
+        update_settings(db, db.scalars(select(User)).one(), quiet)  # Europe/Madrid
+        db.commit()
+
+    now = datetime(2027, 3, 27, 22, 0, tzinfo=UTC)  # the night the clocks go forward
+    monkeypatch.setattr(queue, "utcnow", lambda: now)
+    opener = get_session_opener()
+    assert run_next(opener, {"k": write_task}) is False
+    with Session(get_engine()) as db:
+        assert db.scalars(select(Job.run_at)).one() == datetime(2027, 3, 28, 6, 0, tzinfo=UTC)
+    assert jobs_and_titles() == ([("pending", 0)], [])
+
+    now = datetime(2027, 3, 28, 6, 0, tzinfo=UTC)
+    assert run_next(opener, {"k": write_task}) is True
     assert jobs_and_titles() == ([("done", 1)], ["Task 0"])

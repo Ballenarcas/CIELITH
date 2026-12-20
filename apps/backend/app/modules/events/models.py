@@ -5,6 +5,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -14,6 +15,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -80,6 +82,8 @@ class Job(Base):
     status: Mapped[str] = mapped_column(
         String(16), default=JobStatus.PENDING.value, server_default=JobStatus.PENDING.value
     )
+    # Urgent jobs also run during the user's quiet hours; the others wait for their end.
+    urgent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")

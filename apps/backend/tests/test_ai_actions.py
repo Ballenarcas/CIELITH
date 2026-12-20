@@ -633,11 +633,11 @@ def test_deleting_the_conversation_deletes_its_actions_and_snapshots(
 VERSIONS = Path(__file__).resolve().parent.parent / "alembic" / "versions"
 
 
-def test_there_is_a_single_head_and_it_is_0011() -> None:
+def test_there_is_a_single_head_and_it_is_0012() -> None:
     script = ScriptDirectory.from_config(Config("alembic.ini"))
-    assert script.get_heads() == ["0011"]
-    revision = script.get_revision("0011")
-    assert revision is not None and revision.down_revision == "0010"
+    assert script.get_heads() == ["0012"]
+    revision = script.get_revision("0012")
+    assert revision is not None and revision.down_revision == "0011"
 
 
 def test_the_migration_creates_what_the_model_declares_and_downgrades_cleanly() -> None:

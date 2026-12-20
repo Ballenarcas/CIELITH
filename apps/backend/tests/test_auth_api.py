@@ -29,7 +29,12 @@ def test_login_success_sets_cookie_and_hides_secrets(client: TestClient, user: U
     assert res.status_code == 200
     body = res.json()
     assert body["user"]["email"] == EMAIL
-    assert body["settings"] == {"timezone": "Europe/Madrid", "locale": "es-ES"}
+    assert body["settings"] == {
+        "timezone": "Europe/Madrid",
+        "locale": "es-ES",
+        "quiet_start": None,
+        "quiet_end": None,
+    }
     assert body["csrf_token"]
     assert "password" not in res.text
     assert "argon2" not in res.text

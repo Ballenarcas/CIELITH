@@ -2,9 +2,19 @@ import { z } from 'zod'
 
 import { apiFetch, ApiError, setCsrfToken } from '@/api/client'
 
+const userSettingsSchema = z.object({
+  timezone: z.string(),
+  locale: z.string(),
+  /** Local times as HH:MM; both null when quiet hours are off. */
+  quiet_start: z.string().nullable(),
+  quiet_end: z.string().nullable(),
+})
+
+export type UserSettings = z.infer<typeof userSettingsSchema>
+
 const authStateSchema = z.object({
   user: z.object({ id: z.string(), email: z.string(), display_name: z.string() }),
-  settings: z.object({ timezone: z.string(), locale: z.string() }),
+  settings: userSettingsSchema,
   csrf_token: z.string(),
 })
 
@@ -42,6 +52,14 @@ function accept(data: unknown): AuthState {
   const state = authStateSchema.parse(data)
   setCsrfToken(state.csrf_token)
   return state
+}
+
+export async function updateUserSettings(
+  changes: Partial<Omit<UserSettings, 'locale'>>,
+): Promise<UserSettings> {
+  return userSettingsSchema.parse(
+    await apiFetch<unknown>('/settings', { method: 'PATCH', body: JSON.stringify(changes) }),
+  )
 }
 
 /** Resolves to null when there is no valid session. */

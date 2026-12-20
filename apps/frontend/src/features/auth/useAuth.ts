@@ -9,6 +9,7 @@ import {
   login,
   logout,
   registerAccount,
+  updateUserSettings,
   type AuthState,
 } from './api'
 
@@ -72,6 +73,15 @@ export function useLogin() {
 
 export function useRegister() {
   return useStartSession(registerAccount)
+}
+
+export function useUpdateUserSettings() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: updateUserSettings,
+    onSuccess: (settings) =>
+      client.setQueryData<AuthState | null>(ME_KEY, (state) => state && { ...state, settings }),
+  })
 }
 
 export function useLogout() {
