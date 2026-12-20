@@ -133,7 +133,7 @@ function QuietHoursSection({ settings }: { settings: UserSettings }) {
       <SectionHeader
         id="quiet-heading"
         title="Time zone and quiet hours"
-        description="During quiet hours, notices wait until the end. Urgent ones still arrive."
+        description="During quiet hours, background notices wait until the end. Your reminders still arrive at the time you chose."
       />
       <Card className="p-5">
         <form onSubmit={submit} className="flex flex-col gap-5">
