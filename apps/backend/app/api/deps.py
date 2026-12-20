@@ -65,11 +65,13 @@ class AuthContext:
     session: UserSession
 
 
-def resolve_auth(request: Request, db: Session, settings: Settings) -> AuthContext | None:
+def resolve_auth(
+    request: Request, db: Session, settings: Settings, *, touch: bool = True
+) -> AuthContext | None:
     token = request.cookies.get(settings.session_cookie_name)
     if not token:
         return None
-    resolved = resolve_session(db, token, settings)
+    resolved = resolve_session(db, token, settings, touch=touch)
     return AuthContext(*resolved) if resolved else None
 
 
@@ -99,3 +101,11 @@ def current_user(auth: AuthDep) -> User:
 
 
 CurrentUser = Annotated[User, Depends(current_user)]
+
+
+def polling_user(request: Request, db: DbDep, settings: SettingsDep) -> User:
+    """Like `current_user`, for a GET that the page repeats by itself: it is not activity."""
+    auth = resolve_auth(request, db, settings, touch=False)
+    if auth is None:
+        raise NotAuthenticatedError("Authentication required.")
+    return auth.user

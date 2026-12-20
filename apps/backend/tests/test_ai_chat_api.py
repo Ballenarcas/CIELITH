@@ -233,11 +233,14 @@ def test_provider_receives_bounded_alternating_context(
     assert [t.name for t in request.tools] == [
         "list_memories",
         "list_tasks",
+        "list_reminders",
         "create_task",
         "update_task",
         "delete_task",
         "create_memory",
         "update_memory",
+        "create_reminder",
+        "delete_reminder",
     ]
     assert request.model == "gpt-6-luna" and request.max_output_tokens == 4096
     assert request.timeout_seconds == 120.0

@@ -19,6 +19,7 @@ from app.core.logging import configure_logging
 from app.database.session import get_session_opener
 from app.modules.events import queue
 from app.modules.events.models import Job
+from app.modules.reminders import service as reminders
 from app.modules.users import models as _user_models  # noqa: F401  (jobs refer to users)
 
 logger = logging.getLogger(__name__)
@@ -29,7 +30,7 @@ Handler = Callable[[Session, Job], None]
 SessionOpener = Callable[[], AbstractContextManager[Session]]
 
 # Job kind -> handler.
-HANDLERS: dict[str, Handler] = {}
+HANDLERS: dict[str, Handler] = {reminders.JOB_KIND: reminders.deliver}
 
 POLL_SECONDS = 1.0
 ERROR_WAIT_SECONDS = 5.0

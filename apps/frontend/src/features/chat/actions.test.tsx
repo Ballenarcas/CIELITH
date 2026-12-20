@@ -57,9 +57,9 @@ describe('assistant action cards', () => {
     })
     const orphan = chatAction({
       conversation_id: c.id,
-      entity: 'memory',
+      entity: 'reminder',
       operation: 'delete',
-      label: 'Old',
+      label: 'Old, 2026-12-21 18:00',
     })
     const api = fakeApi({ conversations: [c], messages: [reply], actions: [updated, orphan] })
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -76,9 +76,9 @@ describe('assistant action cards', () => {
 
     const card = await screen.findByText('Updated task “Pay rent” (due date, status)')
     expect(screen.getByTestId(reply.id)).toContainElement(card)
-    expect(screen.getByText('Deleted memory “Old”')).toBeInTheDocument()
+    expect(screen.getByText('Deleted reminder “Old, 2026-12-21 18:00”')).toBeInTheDocument()
     expect(screen.getByTestId(reply.id)).not.toContainElement(
-      screen.getByText('Deleted memory “Old”'),
+      screen.getByText('Deleted reminder “Old, 2026-12-21 18:00”'),
     )
 
     await userEvent.click(

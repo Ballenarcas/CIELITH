@@ -53,6 +53,9 @@ def test_demo_chat_lists_adds_and_remembers(client: TestClient, db: Session) -> 
     memories = client.get("/api/v1/memories").json()["items"]
     assert "I prefer tea" in [m["content"] for m in memories]
 
+    reminded = ask(client, csrf, "Remind me in 2 minutes to stretch")
+    assert "event: action" in reminded and "I will remind you" in reminded.replace("\n", "")
+
     hello = ask(client, csrf, "Hello")
     assert "event: action" not in hello and "simulated" in hello
 

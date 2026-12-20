@@ -3,10 +3,10 @@
 The model asks, CIELITH runs. Every tool goes through the existing services as the user of
 the turn, so ownership comes from `scope_to_owner` and never from anything the model sends.
 The lookups only read. The write tools (create, update and delete for tasks; create and
-update, never delete, for memories) change data at once; each change is recorded in
-`assistant_actions` with before and after snapshots so the user can undo it (see
-`app/ai/actions.py`). A tool round is the caller of the services: each write runs in its own
-savepoint and the round commits once.
+update, never delete, for memories; create and delete for reminders) change data at once;
+each change is recorded in `assistant_actions` with before and after snapshots so the user
+can undo it (see `app/ai/actions.py`). A tool round is the caller of the services: each write
+runs in its own savepoint and the round commits once.
 Nothing else can be written: no settings, calendar, files or shell.
 
 Arguments come from the model and are never trusted: they are parsed and validated here, and
@@ -20,10 +20,19 @@ import uuid
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, tzinfo
-from typing import Any, NamedTuple
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from typing import Annotated, Any, NamedTuple, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    NaiveDatetime,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy.orm import Session
 
 from app.ai import actions, calendar
@@ -32,11 +41,14 @@ from app.ai.models import AssistantAction
 from app.ai.providers.base import ToolCall, ToolResult, ToolSpec
 from app.ai.schemas import ActionOut
 from app.core.config import get_settings
-from app.core.time import user_zone
+from app.core.time import user_zone, utcnow
 from app.modules.memories import service as memories
 from app.modules.memories.errors import MemoryNotFoundError
 from app.modules.memories.models import Memory
 from app.modules.memories.schemas import Content
+from app.modules.reminders import service as reminders
+from app.modules.reminders.errors import ReminderNotFoundError
+from app.modules.reminders.models import TEXT_MAX_LENGTH, Reminder
 from app.modules.tasks import service as tasks
 from app.modules.tasks.errors import TaskNotFoundError
 from app.modules.tasks.models import Task, TaskPriority, TaskStatus
@@ -200,6 +212,34 @@ class UpdateMemoryArgs(CreateMemoryArgs):
     id: uuid.UUID
 
 
+class ListRemindersArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    limit: int = Field(default=DEFAULT_LIMIT, ge=1, le=MAX_LIMIT)
+
+
+class CreateReminderArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=TEXT_MAX_LENGTH)
+    ]
+    at: NaiveDatetime | None = None
+    in_minutes: int | None = Field(default=None, ge=1, le=366 * 24 * 60)
+
+    @field_validator("at", mode="before")
+    @classmethod
+    def _day_and_time(cls, value: object) -> object:
+        # Pydantic would take a bare day as midnight, and a number as a timestamp.
+        if value is not None and not (isinstance(value, str) and "T" in value):
+            raise ValueError("Use YYYY-MM-DDTHH:MM.")
+        return value
+
+    @model_validator(mode="after")
+    def _one_time(self) -> Self:
+        if (self.at is None) == (self.in_minutes is None):
+            raise ValueError("Send either at or in_minutes.")
+        return self
+
+
 class IdArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: uuid.UUID
@@ -289,9 +329,51 @@ def _update_memory(db: Session, user: User, args: UpdateMemoryArgs) -> _Change:
     )
 
 
+def _reminder_row(db: Session, user: User, reminder: Reminder) -> dict[str, Any]:
+    at = reminders.local_time(db, user, reminder)
+    return {"id": str(reminder.id), "text": reminder.text, "at": f"{at:%Y-%m-%dT%H:%M}"}
+
+
+def _list_reminders(db: Session, user: User, args: ListRemindersArgs) -> str:
+    items, total = reminders.list_pending(db, user, limit=args.limit)
+    return _fit("reminders", [_reminder_row(db, user, r) for r in items], total)
+
+
+def _create_reminder(db: Session, user: User, args: CreateReminderArgs) -> _Change:
+    zone, _ = user_zone(get_settings_for(db, user.id).timezone)
+    now = utcnow()
+    if args.at is not None:
+        remind_at = args.at.replace(tzinfo=zone).astimezone(UTC)
+    else:
+        remind_at = now + timedelta(minutes=args.in_minutes or 0)
+    if remind_at <= now:
+        # The prompt has the day but not the time, so this is where the model learns it.
+        raise _ToolError(f"That time has passed: it is {now.astimezone(zone):%Y-%m-%dT%H:%M} now.")
+    reminder = reminders.create_reminder(db, user, text=args.text, remind_at=remind_at)
+    return _Change(
+        "reminder",
+        reminder.id,
+        "create",
+        None,
+        reminders.snapshot_reminder(db, user, reminder),
+        {"reminder": _reminder_row(db, user, reminder)},
+    )
+
+
+def _delete_reminder(db: Session, user: User, args: IdArgs) -> _Change:
+    reminder = reminders.get_reminder(db, user, args.id)
+    if reminder.notified_at is not None:
+        raise _ToolError("That reminder was already delivered.")
+    before = reminders.snapshot_reminder(db, user, reminder)
+    deleted = _reminder_row(db, user, reminder)
+    reminders.delete_reminder(db, user, args.id)
+    return _Change("reminder", args.id, "delete", before, None, {"deleted": deleted})
+
+
 _NOT_FOUND_TEXT: dict[type[Exception], str] = {
     TaskNotFoundError: "No task with that id.",
     MemoryNotFoundError: "No memory with that id.",
+    ReminderNotFoundError: "No reminder with that id.",
 }
 
 
@@ -369,6 +451,18 @@ _TOOLS: dict[str, _Tool] = {
             ),
             ListTasksArgs,
             _list_tasks,
+        ),
+        _Tool(
+            ToolSpec(
+                name="list_reminders",
+                description=(
+                    "List the user's pending reminders, soonest first. Read-only. Times are in "
+                    "the user's time zone; use the id with delete_reminder."
+                ),
+                parameters=_schema({"limit": _LIMIT}),
+            ),
+            ListRemindersArgs,
+            _list_reminders,
         ),
     )
 }
@@ -492,6 +586,44 @@ _WRITE_TOOLS: tuple[_Tool, ...] = (
         _update_memory,
         write=True,
     ),
+    _Tool(
+        ToolSpec(
+            name="create_reminder",
+            description=_CHANGES_DATA
+            + "Remind the user of something once, with a notice in the app. Send at for a day "
+            "and time, or in_minutes for a delay from now; never both. If the user gave no "
+            "time, ask. To move a reminder, delete it and create another.",
+            parameters=_required(
+                _schema(
+                    {
+                        "text": {
+                            "type": "string",
+                            "description": f"What to say, at most {TEXT_MAX_LENGTH} characters.",
+                        },
+                        "at": {
+                            "type": "string",
+                            "description": "YYYY-MM-DDTHH:MM in the user's time zone.",
+                        },
+                        "in_minutes": {"type": "integer", "minimum": 1},
+                    }
+                ),
+                "text",
+            ),
+        ),
+        CreateReminderArgs,
+        _create_reminder,
+        write=True,
+    ),
+    _Tool(
+        ToolSpec(
+            name="delete_reminder",
+            description=_CHANGES_DATA + "Delete a pending reminder.",
+            parameters=_id_schema(),
+        ),
+        IdArgs,
+        _delete_reminder,
+        write=True,
+    ),
 )
 _TOOLS.update({tool.spec.name: tool for tool in _WRITE_TOOLS})
 
@@ -589,6 +721,7 @@ def _run_write(
     except (
         TaskNotFoundError,
         MemoryNotFoundError,
+        ReminderNotFoundError,
     ) as exc:
         return _error(_NOT_FOUND_TEXT[type(exc)])
     if recorded is not None:

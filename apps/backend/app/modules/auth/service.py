@@ -159,9 +159,18 @@ def register(
 
 
 def resolve_session(
-    db: Session, token: str, settings: Settings, now: datetime | None = None
+    db: Session,
+    token: str,
+    settings: Settings,
+    now: datetime | None = None,
+    *,
+    touch: bool = True,
 ) -> tuple[User, UserSession] | None:
-    """Return the user and session for a valid cookie token, else None."""
+    """Return the user and session for a valid cookie token, else None.
+
+    `touch=False` is for requests the page repeats by itself: they are not activity, so they
+    do not keep an idle session alive.
+    """
     now = now or utcnow()
     row = db.execute(
         select(UserSession, User)
@@ -179,7 +188,7 @@ def resolve_session(
     last_seen = _aware(session.last_seen_at)
     if last_seen + idle <= now:
         return None
-    if now - last_seen >= _TOUCH_INTERVAL:
+    if touch and now - last_seen >= _TOUCH_INTERVAL:
         session.last_seen_at = now
         # The one commit inside a service: it runs before any business logic, and the
         # touch must persist on read-only requests that never commit.

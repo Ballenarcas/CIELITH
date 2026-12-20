@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.time import utcnow
 from app.modules.events.models import MAX_ATTEMPTS, Job, JobStatus
+from app.modules.notifications.service import notify
 from app.modules.users.models import UserSettings
 from app.modules.users.quiet_hours import quiet_until
 
@@ -32,6 +33,11 @@ def _quiet_until(db: Session, job: Job, now: datetime) -> datetime | None:
     if start is None or end is None:
         return None
     return quiet_until(now, settings.timezone, start, end)
+
+
+def _notify_given_up(db: Session, job: Job) -> None:
+    text = f"The background task “{job.kind}” was stopped. Failed attempts: {job.attempts}."
+    notify(db, job.user_id, kind="job_failed", text=text)
 
 
 def claim(db: Session) -> Job | None:
@@ -62,6 +68,7 @@ def claim(db: Session) -> Job | None:
             job.status = JobStatus.DEAD.value
             job.lease_until = None
             job.last_error = "The worker stopped during the last attempt."
+            _notify_given_up(db, job)
         elif (later := _quiet_until(db, job, now)) is not None:
             job.status = JobStatus.PENDING.value
             job.lease_until = None
@@ -111,11 +118,14 @@ def retry_delay(attempts: int) -> timedelta:
 
 
 def fail(db: Session, job: Job, error: str) -> bool:
-    """Schedule another attempt, or give the job up after the last one."""
+    """Schedule another attempt, or give the job up after the last one and tell its user."""
     if job.attempts >= job.max_attempts:
-        return _update_claimed(
+        given_up = _update_claimed(
             db, job, status=JobStatus.DEAD.value, lease_until=None, last_error=error
         )
+        if given_up:
+            _notify_given_up(db, job)
+        return given_up
     return _update_claimed(
         db,
         job,

@@ -107,7 +107,7 @@ class UsageRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
-ACTION_ENTITIES = ("task", "memory")
+ACTION_ENTITIES = ("task", "memory", "reminder")
 ACTION_OPERATIONS = ("create", "update", "delete")
 
 

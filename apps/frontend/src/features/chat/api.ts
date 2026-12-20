@@ -70,7 +70,7 @@ const actionSchema = z.object({
   id: z.string(),
   conversation_id: z.string(),
   message_id: z.string().nullable(),
-  entity: z.enum(['task', 'memory']),
+  entity: z.enum(['task', 'memory', 'reminder']),
   entity_id: z.string(),
   operation: z.enum(['create', 'update', 'delete']),
   label: z.string(),
