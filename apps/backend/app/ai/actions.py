@@ -21,28 +21,34 @@ from app.modules.conversations import service as conversations
 from app.modules.memories import service as memories
 from app.modules.memories.errors import MemoryNotFoundError
 from app.modules.memories.models import Memory
+from app.modules.reminders import service as reminders
+from app.modules.reminders.errors import ReminderNotFoundError
+from app.modules.reminders.models import Reminder
 from app.modules.tasks import service as tasks
 from app.modules.tasks.errors import TaskNotFoundError
 from app.modules.tasks.models import Task
 from app.modules.users.models import User
 from app.modules.users.service import scope_to_owner
 
-_NOT_FOUND = (TaskNotFoundError, MemoryNotFoundError)
+_NOT_FOUND = (TaskNotFoundError, MemoryNotFoundError, ReminderNotFoundError)
 _LABEL_CHARS = 80
 # Fields that follow from others (or from the clock): not worth listing as "changed".
 _DERIVED = frozenset({"updated_at", "completed_at"})
 
-_MODEL: dict[str, Any] = {"task": Task, "memory": Memory}
+_MODEL: dict[str, Any] = {"task": Task, "memory": Memory, "reminder": Reminder}
 _GET: dict[str, Callable[..., Any]] = {
     "task": tasks.get_task,
     "memory": memories.get_memory,
+    "reminder": reminders.get_reminder,
 }
 _DELETE: dict[str, Callable[..., None]] = {
     "task": tasks.delete_task,
     "memory": memories.delete_memory,
+    "reminder": reminders.delete_reminder,
 }
 _RESTORE: dict[str, Callable[..., Any]] = {
     "task": tasks.restore_task,
+    "reminder": reminders.restore_reminder,
 }
 _REVERT: dict[str, Callable[..., Any]] = {
     "task": tasks.revert_task,
@@ -81,8 +87,10 @@ def record(
 
 
 def _label(entity: str, shown: dict[str, Any]) -> str:
-    if entity != "memory":  # task titles: shown whole
+    if entity == "task":  # titles are short: shown whole
         return str(shown.get("title") or "")
+    if entity == "reminder":  # with its local time, so a wrong one is seen at once
+        return f"{shown['text']}, {datetime.fromisoformat(shown['remind_at']):%Y-%m-%d %H:%M}"
     text = str(shown.get("content") or "")  # a memory has no title: its text, cut
     return text if len(text) <= _LABEL_CHARS else text[:_LABEL_CHARS].rstrip() + "…"
 

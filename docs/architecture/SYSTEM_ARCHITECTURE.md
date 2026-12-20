@@ -62,6 +62,8 @@ All under `/api/v1`; state-changing requests pass the Origin check, and authenti
 | POST | `/conversations/{id}/messages/stream` | cookie + CSRF | Send a message and stream the reply (server-sent events) |
 | GET, PATCH | `/ai/settings` | cookie (+ CSRF on PATCH) | Provider, model, budget and limits; provider status without credentials; per-model availability and verification (see [AI_FOUNDATION.md](AI_FOUNDATION.md)) |
 | PATCH | `/settings` | cookie + CSRF | Time zone and quiet hours; `/auth/me` returns the current ones |
+| GET | `/notifications` | cookie | The notices of the bell, unread first (`Page` plus `unread`). The page asks every 30 seconds while it is visible |
+| POST | `/notifications/read` | cookie + CSRF | Mark notices as read: `{"ids": [...]}` |
 | GET | `/ai/usage` | cookie | Estimated spending this month |
 | GET | `/ai/actions?conversation_id=` | cookie | What the assistant changed in one owned conversation, oldest first (`Page`) |
 | POST | `/ai/actions/{id}/undo` | cookie + CSRF | Undo one action; 404 `action_not_found`, 409 `action_already_undone` / `action_conflict` |
@@ -85,10 +87,11 @@ Errors use `{"error": {"code", "message"}}`. Only `model_not_verified` (422: the
 | `0010` | Drops `projects`, `notes` and `tasks.project_id`, with their data |
 | `0011` | `events`, `jobs` |
 | `0012` | Quiet hours in `user_settings`; `jobs.urgent` |
+| `0013` | `reminders`, `notifications`; `reminder` allowed in `assistant_actions.entity` |
 
 ## Frontend (`apps/frontend/src`)
 
-Routes: `/login`, `/` (dashboard), `/tasks`, `/assistant/:conversationId?` (chat), `/memory` and `/settings` (AI settings, time zone and quiet hours); anything else renders a not-found page. All but `/login` sit behind `RequireAuth` and the app shell, which also hosts the command palette (Ctrl/Cmd+K). The feature pages are loaded on demand (`React.lazy`, with a `Suspense` fallback inside the shell); sign-in, shell and overview are in the main bundle. Form controls share one style through `components/ui` (`Input`, `Textarea`, `Select`).
+Routes: `/login`, `/` (dashboard), `/tasks`, `/assistant/:conversationId?` (chat), `/memory` and `/settings` (AI settings, time zone and quiet hours); anything else renders a not-found page. All but `/login` sit behind `RequireAuth` and the app shell, which also hosts the command palette (Ctrl/Cmd+K) and the notification bell. The feature pages are loaded on demand (`React.lazy`, with a `Suspense` fallback inside the shell); sign-in, shell and overview are in the main bundle. Form controls share one style through `components/ui` (`Input`, `Textarea`, `Select`).
 
 
 `api/` centralized fetch client (`ApiError`, error-envelope parsing) · `features/<name>/` API functions, hooks and components per feature (`auth`, `health`, `tasks`; see [TASKS_SEARCH.md](TASKS_SEARCH.md)) · `components/ui|layout` reusable pieces · `pages/` route components · `routes.tsx` route table (pages render inside a route error boundary, `RouteErrorPage`, so a crash keeps the shell) · `lib/env.ts` Zod-validated env.
@@ -108,7 +111,7 @@ Routes: `/login`, `/` (dashboard), `/tasks`, `/assistant/:conversationId?` (chat
 
 - No production deployment: both images run development servers, and there is no reverse proxy, HTTPS termination or backup job in this repository (see [DOCKER_DEPLOYMENT.md](../deployment/DOCKER_DEPLOYMENT.md)).
 - The assistant can look up and change your tasks (every change is shown in the chat and can be undone) and reads the memories you pin; it saves and edits memories when you state something lasting (shown in the chat and undoable) but cannot delete them, and cannot change settings, and its only network access is the optional calendar. At most 6 changes per message. There is no retrieval. Its spending figures are estimates, not a guaranteed cap. Details and further limits are in [AI_FOUNDATION.md](AI_FOUNDATION.md).
-- The worker runs one job at a time and no feature creates jobs yet. A handler that hangs is not interrupted.
+- The worker runs one job at a time. Reminders are the only feature that creates jobs. A handler that hangs is not interrupted.
 - Tasks have no recurrence, reminders or time-of-day deadlines.
 - Search is substring matching without ranking. Lists inside pages show one page (up to 100 rows) without a "load more" control.
 - The interface is English only, while dates follow the user's locale, so a Spanish locale shows Spanish month and weekday names next to English labels.

@@ -156,7 +156,7 @@ class ActionOut(BaseModel):
     id: uuid.UUID
     conversation_id: uuid.UUID
     message_id: uuid.UUID | None
-    entity: Literal["task", "memory"]
+    entity: Literal["task", "memory", "reminder"]
     entity_id: uuid.UUID
     operation: Literal["create", "update", "delete"]
     # The title or name (a memory's text, cut to 80): after for create/update, before for delete.

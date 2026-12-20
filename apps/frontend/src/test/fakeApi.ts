@@ -3,6 +3,7 @@ import { vi } from 'vitest'
 import type { AiModel, AiSettings, Budget } from '@/features/ai/api'
 import type { Action, Conversation, Message } from '@/features/chat/api'
 import type { Memory } from '@/features/memory/api'
+import type { Notification } from '@/features/notifications/api'
 import type { Task } from '@/features/tasks/api'
 
 export const AUTH = {
@@ -38,6 +39,17 @@ export function memory(overrides: Partial<Memory> = {}): Memory {
     content: 'Prefers metric units',
     pinned: true,
     ...STAMP,
+    ...overrides,
+  }
+}
+
+export function notification(overrides: Partial<Notification> = {}): Notification {
+  return {
+    id: crypto.randomUUID(),
+    kind: 'reminder',
+    text: 'Stretch',
+    created_at: STAMP.created_at,
+    read_at: null,
     ...overrides,
   }
 }
@@ -235,6 +247,7 @@ export function sse(events: [string, unknown][]): Response {
 interface Seed {
   tasks?: Task[]
   memories?: Memory[]
+  notifications?: Notification[]
   conversations?: Conversation[]
   messages?: Message[]
   actions?: Action[]
@@ -285,6 +298,7 @@ export function fakeApi(
   const db = {
     tasks: [...(seed.tasks ?? [])],
     memories: [...(seed.memories ?? [])],
+    notifications: [...(seed.notifications ?? [])],
     conversations: [...(seed.conversations ?? [])],
     messages: [...(seed.messages ?? [])],
     actions: [...(seed.actions ?? [])],
@@ -474,6 +488,18 @@ export function fakeApi(
     if (call.path === '/settings') {
       db.settings = { ...db.settings, ...(call.body as Partial<typeof AUTH.settings>) }
       return Promise.resolve(json(db.settings))
+    }
+    if (call.path === '/notifications/read') {
+      const { ids } = call.body as { ids: string[] }
+      db.notifications = db.notifications.map((n) =>
+        ids.includes(n.id) ? { ...n, read_at: STAMP.updated_at } : n,
+      )
+      return Promise.resolve(new Response(null, { status: 204 }))
+    }
+    if (call.path === '/notifications') {
+      const items = db.notifications
+      const unread = items.filter((n) => n.read_at === null).length
+      return Promise.resolve(json({ items, total: items.length, unread, limit: 20, offset: 0 }))
     }
     if (call.path === '/health') return Promise.resolve(json({ status: 'ok', database: 'up' }))
     if (call.path === '/search') return Promise.resolve(search(url.searchParams.get('q') ?? ''))

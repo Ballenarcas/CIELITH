@@ -11,6 +11,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from datetime import time as clock_time
 
@@ -20,10 +21,18 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from alembic import command
+from app.core.time import utcnow
 from app.database.session import get_engine, get_session_opener
 from app.modules.events import queue
 from app.modules.events.models import Job
 from app.modules.events.service import enqueue
+from app.modules.notifications.service import list_notifications, mark_read
+from app.modules.reminders.service import (
+    create_reminder,
+    delete_reminder,
+    restore_reminder,
+    snapshot_reminder,
+)
 from app.modules.tasks.models import Task
 from app.modules.users.models import User
 from app.modules.users.service import (
@@ -32,7 +41,7 @@ from app.modules.users.service import (
     create_initial_user,
     update_settings,
 )
-from app.worker import run_next
+from app.worker import HANDLERS, run_next
 from tests.conftest import PASSWORD
 from tests.test_worker import write_task
 
@@ -522,3 +531,27 @@ def test_a_job_waits_for_the_end_of_the_quiet_hours(
     now = datetime(2027, 3, 28, 6, 0, tzinfo=UTC)
     assert run_next(opener, {"k": write_task}) is True
     assert jobs_and_titles() == ([("done", 1)], ["Task 0"])
+
+
+def test_two_workers_with_the_same_reminder_create_one_notice(pg: None) -> None:
+    due = utcnow()
+    with Session(get_engine()) as db:
+        owner = create_initial_user(db, email="r@example.com", password=PASSWORD, display_name="R")
+        kept = create_reminder(db, owner, text="Call mum", remind_at=due)
+        # Deleted and restored: two jobs for one reminder.
+        snapshot = snapshot_reminder(db, owner, kept)
+        delete_reminder(db, owner, kept.id)
+        restore_reminder(db, owner, snapshot)
+        db.commit()
+
+    opener = get_session_opener()
+    with ThreadPoolExecutor(2) as pool:
+        done = list(pool.map(lambda _: run_next(opener, HANDLERS), range(2)))
+    assert done == [True, True]
+    with Session(get_engine()) as db:
+        owner = db.scalars(select(User)).one()
+        items, total, unread = list_notifications(db, owner, limit=20, offset=0)
+        assert ([n.text for n in items], total, unread) == (["Call mum"], 1, 1)
+        mark_read(db, owner, [items[0].id])
+        assert list_notifications(db, owner, limit=20, offset=0)[2] == 0
+        assert set(db.scalars(select(Job.status))) == {"done"}
