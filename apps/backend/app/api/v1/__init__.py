@@ -7,7 +7,9 @@ from app.api.v1 import (
     conversations,
     health,
     memories,
+    notifications,
     search,
+    settings,
     tasks,
 )
 
@@ -20,3 +22,5 @@ api_router.include_router(memories.router)
 api_router.include_router(search.router)
 api_router.include_router(conversations.router)
 api_router.include_router(ai.router)
+api_router.include_router(settings.router)
+api_router.include_router(notifications.router)

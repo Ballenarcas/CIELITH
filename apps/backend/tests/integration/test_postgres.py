@@ -5,19 +5,45 @@ point them at a disposable database. CI runs them in a service container.
 """
 
 import os
+import subprocess
+import sys
 import threading
+import time
 import uuid
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from datetime import time as clock_time
 
 import pytest
 from alembic.config import Config
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from alembic import command
-from app.database.session import get_engine
-from app.modules.users.service import UserExistsError, count_users, create_initial_user
+from app.core.time import utcnow
+from app.database.session import get_engine, get_session_opener
+from app.modules.events import queue
+from app.modules.events.models import Job
+from app.modules.events.service import enqueue
+from app.modules.notifications.service import list_notifications, mark_read
+from app.modules.reminders.service import (
+    create_reminder,
+    delete_reminder,
+    restore_reminder,
+    snapshot_reminder,
+)
+from app.modules.tasks.models import Task
+from app.modules.users.models import User
+from app.modules.users.service import (
+    UserExistsError,
+    count_users,
+    create_initial_user,
+    update_settings,
+)
+from app.worker import HANDLERS, run_next
 from tests.conftest import PASSWORD
+from tests.test_worker import write_task
 
 pytestmark = [
     pytest.mark.postgres,
@@ -194,7 +220,8 @@ def test_ai_tables_constraints_and_usage_survives_conversation_delete(pg: None) 
     from app.modules.conversations.models import Message
 
     catalog = get_catalog(get_settings())
-    price = catalog.providers["anthropic"].models[0]
+    price = catalog.find("anthropic", "claude-opus-5-5")
+    assert price is not None
     with Session(get_engine()) as db:
         user = create_initial_user(db, email="ai@example.com", password=PASSWORD, display_name="A")
         conversation = conversations.create_conversation(db, user)
@@ -355,3 +382,176 @@ def test_concurrent_writers_to_one_conversation_get_increasing_timestamps(
             .order_by(Message.created_at)
         ).all()
     assert stored == [frozen, frozen + timedelta(microseconds=1)]  # distinct and increasing
+
+
+def test_simultaneous_deliveries_store_one_event_and_one_job(pg: None) -> None:
+    from app.modules.events.service import record_event
+
+    n = 8
+    with Session(get_engine()) as db:
+        user_id = create_initial_user(
+            db, email="events@example.com", password=PASSWORD, display_name="E"
+        ).id
+        db.commit()
+
+    barrier = threading.Barrier(n)
+    outcomes: list[tuple[uuid.UUID, bool]] = []
+
+    def deliver(i: int) -> None:
+        with Session(get_engine()) as db:
+            user = db.get_one(User, user_id)
+            barrier.wait()
+            event, created = record_event(
+                db, user, source="simulator", external_id="evt-1", kind="k", payload={"from": i}
+            )
+            db.commit()
+            outcomes.append((event.id, created))
+
+    threads = [threading.Thread(target=deliver, args=(i,)) for i in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+
+    assert len(outcomes) == n and len({event_id for event_id, _ in outcomes}) == 1
+    assert sum(created for _, created in outcomes) == 1
+    with Session(get_engine()) as db:
+        assert db.scalar(text("SELECT count(*) FROM events")) == 1
+        assert db.scalar(text("SELECT count(*) FROM jobs")) == 1
+        db.delete(db.get_one(User, user_id))
+        db.commit()
+        assert db.scalar(text("SELECT count(*) FROM jobs")) == 0
+
+
+def add_jobs(count: int) -> None:
+    with Session(get_engine()) as db:
+        user = create_initial_user(
+            db, email="jobs@example.com", password=PASSWORD, display_name="J"
+        )
+        for number in range(count):
+            enqueue(db, user, kind="k", payload={"title": f"Task {number}"})
+        db.commit()
+
+
+def jobs_and_titles() -> tuple[list[tuple[str, int]], list[str]]:
+    with Session(get_engine()) as db:
+        jobs = [(job.status, job.attempts) for job in db.scalars(select(Job))]
+        return jobs, sorted(db.scalars(select(Task.title)))
+
+
+def test_simultaneous_workers_do_each_job_once(pg: None) -> None:
+    add_jobs(40)
+    barrier = threading.Barrier(4)
+    done = [0] * 4
+
+    def work(worker: int) -> None:
+        barrier.wait()
+        while run_next(get_session_opener(), {"k": write_task}):
+            done[worker] += 1
+
+    threads = [threading.Thread(target=work, args=(i,)) for i in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+
+    jobs, titles = jobs_and_titles()
+    assert jobs == [("done", 1)] * 40
+    assert titles == sorted(f"Task {number}" for number in range(40))
+    assert sum(done) == 40 and sum(count > 0 for count in done) > 1
+
+
+def test_the_job_of_a_killed_process_is_done_once_by_another(pg: None) -> None:
+    add_jobs(1)
+    process = subprocess.Popen(  # noqa: S603
+        [sys.executable, "-m", "tests.integration.doomed_worker"], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert process.stdout is not None and process.stdout.readline().strip() == "written"
+    finally:
+        process.kill()
+        process.communicate()
+    assert jobs_and_titles() == ([("running", 1)], [])  # its uncommitted task is gone
+
+    opener = get_session_opener()
+    assert run_next(opener, {"k": write_task}) is False  # its lease has not expired yet
+    deadline = time.monotonic() + 20
+    while not run_next(opener, {"k": write_task}):
+        assert time.monotonic() < deadline, "nobody recovered the job"
+        time.sleep(0.2)
+    assert jobs_and_titles() == ([("done", 2)], ["Task 0"])
+
+
+def test_a_worker_that_lost_its_lease_discards_its_work(pg: None) -> None:
+    add_jobs(1)
+    opener = get_session_opener()
+
+    def stall(db: Session, job: Job) -> None:
+        write_task(db, job)
+        with opener() as other:
+            other.execute(text("UPDATE jobs SET lease_until = now() - interval '1 second'"))
+            other.commit()
+        assert run_next(opener, {"k": write_task}) is True  # another worker does it meanwhile
+
+    assert run_next(opener, {"k": stall}) is True
+    assert jobs_and_titles() == ([("done", 2)], ["Task 0"])
+
+
+def test_a_long_job_keeps_its_lease(pg: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(queue, "LEASE", timedelta(seconds=1))
+    add_jobs(1)
+    opener = get_session_opener()
+
+    def slow(db: Session, job: Job) -> None:
+        write_task(db, job)
+        time.sleep(2.5)
+        assert run_next(opener, {"k": write_task}) is False
+
+    assert run_next(opener, {"k": slow}) is True
+    assert jobs_and_titles() == ([("done", 1)], ["Task 0"])
+
+
+def test_a_job_waits_for_the_end_of_the_quiet_hours(
+    pg: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_jobs(1)
+    quiet = {"quiet_start": clock_time(22), "quiet_end": clock_time(8)}
+    with Session(get_engine()) as db:
+        update_settings(db, db.scalars(select(User)).one(), quiet)  # Europe/Madrid
+        db.commit()
+
+    now = datetime(2027, 3, 27, 22, 0, tzinfo=UTC)  # the night the clocks go forward
+    monkeypatch.setattr(queue, "utcnow", lambda: now)
+    opener = get_session_opener()
+    assert run_next(opener, {"k": write_task}) is False
+    with Session(get_engine()) as db:
+        assert db.scalars(select(Job.run_at)).one() == datetime(2027, 3, 28, 6, 0, tzinfo=UTC)
+    assert jobs_and_titles() == ([("pending", 0)], [])
+
+    now = datetime(2027, 3, 28, 6, 0, tzinfo=UTC)
+    assert run_next(opener, {"k": write_task}) is True
+    assert jobs_and_titles() == ([("done", 1)], ["Task 0"])
+
+
+def test_two_workers_with_the_same_reminder_create_one_notice(pg: None) -> None:
+    due = utcnow()
+    with Session(get_engine()) as db:
+        owner = create_initial_user(db, email="r@example.com", password=PASSWORD, display_name="R")
+        kept = create_reminder(db, owner, text="Call mum", remind_at=due)
+        # Deleted and restored: two jobs for one reminder.
+        snapshot = snapshot_reminder(db, owner, kept)
+        delete_reminder(db, owner, kept.id)
+        restore_reminder(db, owner, snapshot)
+        db.commit()
+
+    opener = get_session_opener()
+    with ThreadPoolExecutor(2) as pool:
+        done = list(pool.map(lambda _: run_next(opener, HANDLERS), range(2)))
+    assert done == [True, True]
+    with Session(get_engine()) as db:
+        owner = db.scalars(select(User)).one()
+        items, total, unread = list_notifications(db, owner, limit=20, offset=0)
+        assert ([n.text for n in items], total, unread) == (["Call mum"], 1, 1)
+        mark_read(db, owner, [items[0].id])
+        assert list_notifications(db, owner, limit=20, offset=0)[2] == 0
+        assert set(db.scalars(select(Job.status))) == {"done"}

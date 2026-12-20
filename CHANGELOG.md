@@ -4,6 +4,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-20
+
+The first proactive part: things can happen without a message from you, and the app tells you.
+
+To upgrade, back up the database, pull and run `docker compose up --build -d`, then `docker compose exec backend alembic upgrade head`. Migrations `0011` to `0013` only add tables and columns. There are no new variables in `.env`.
+
+### Added
+
+- Storage for events and background jobs. An event received twice is stored once.
+- A `worker` service that runs background jobs. A job interrupted by a crash is done by the next worker, its changes are never applied twice, and one that keeps failing is given up after 5 attempts. `app.cli list-jobs` and `retry-job` handle those.
+- Reminders from the chat: `Remind me in 20 minutes to call mum`. They can be listed, deleted and undone, and they arrive at their time even during quiet hours.
+- A bell with the notices: due reminders and background jobs that were given up.
+- Simulated events in the demo: one is waiting in the bell, and `app.cli simulate-event` sends more.
+- Quiet hours, in Settings: background jobs that are not urgent wait for their end. The time zone can be changed there too; it was always Europe/Madrid.
+- Claude Fable 5.2, Opus 5.5, Sonnet 5.5 and Haiku 5.5 can be selected.
+
+### Changed
+
+- OpenAI models updated: GPT-6.3 Astra replaces GPT-6 Astra, and GPT-6.2 Sol replaces GPT-6.1 Sol. Whoever had a replaced model selected must choose another one.
+
+### Fixed
+
+- Claude could not be used: its models were never verified and its adapter rejected every request with tools, which is every chat message.
+
 ## [0.1.0] - 2026-12-16
 
 First tagged release.

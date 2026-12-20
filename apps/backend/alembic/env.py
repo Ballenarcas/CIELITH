@@ -9,7 +9,10 @@ from app.core.config import get_settings
 from app.database.session import Base
 from app.modules.auth import models as _auth_models  # noqa: F401  (registers tables)
 from app.modules.conversations import models as _conversation_models  # noqa: F401
+from app.modules.events import models as _event_models  # noqa: F401
 from app.modules.memories import models as _memory_models  # noqa: F401
+from app.modules.notifications import models as _notification_models  # noqa: F401
+from app.modules.reminders import models as _reminder_models  # noqa: F401
 from app.modules.tasks import models as _task_models  # noqa: F401
 from app.modules.users import models as _user_models  # noqa: F401
 

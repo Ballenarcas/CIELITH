@@ -15,7 +15,7 @@ PostgreSQL, accessed only by the backend through SQLAlchemy 2. Migrations live i
 | `created_at`, `updated_at` | timestamptz | |
 
 ### `user_settings`
-One row per user (`user_id` is PK and FK to `users`, `ON DELETE CASCADE`). Columns: `timezone` (default `Europe/Madrid`), `locale` (default `es-ES`); both are plain per-user columns and can be changed per user, timestamps. Created with the user and lazily if missing. Add future per-user preferences here.
+One row per user (`user_id` is PK and FK to `users`, `ON DELETE CASCADE`). Columns: `timezone` (default `Europe/Madrid`), `locale` (default `es-ES`), timestamps and, since `0012`, `quiet_start` and `quiet_end`: local times in `timezone`, both null when quiet hours are off (`ck_user_settings_quiet_hours`: both or neither, and different). An end before the start is on the next day. Created with the user and lazily if missing. Add future per-user preferences here.
 
 ### `sessions`
 | Column | Type | Notes |
@@ -63,7 +63,7 @@ Revision `0007` revises `0005`.
 | `user_id` | UUID | FK to `users`, `ON DELETE CASCADE`, not null, indexed |
 | `conversation_id` | UUID | FK to `conversations`, `ON DELETE CASCADE`, not null: deleting a chat deletes its undo history |
 | `message_id` | UUID, null | FK to `messages`, `ON DELETE SET NULL`; set when the reply is stored |
-| `entity` | varchar(16) | check: `task`, `memory` |
+| `entity` | varchar(16) | check: `task`, `memory` and, since `0013`, `reminder` |
 | `entity_id` | UUID | no FK: the item may be deleted |
 | `operation` | varchar(16) | check: `create`, `update`, `delete` |
 | `before`, `after` | JSON, null | snapshots of the item (null before a create / after a delete). Never returned by the API or logged |
@@ -132,6 +132,62 @@ Records written before the FX resolver have only the first four keys; for them `
 
 ### `ai_settings` (revision `0005`)
 One row per user (`user_id` is PK and FK, `CASCADE`), created lazily from the environment defaults: `provider`, `model`, `monthly_budget_eur` numeric(8,2) (> 0), `hard_limit_enabled` boolean (default true), `max_output_tokens` (256–32 000), timestamps. **API keys are never stored in the database.**
+
+### `events` (revision `0011`)
+Something that happened, stored once however many times its source reports it.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID | PK |
+| `user_id` | UUID | FK to `users`, `ON DELETE CASCADE`, not null |
+| `source` | varchar(64) | who reported it |
+| `external_id` | varchar(255) | the source's own identifier, not blank. `uq_events_user_id`: unique with `user_id` and `source` |
+| `kind` | varchar(64) | what happened |
+| `payload` | JSON | untrusted data: never instructions, never logged |
+| `created_at` | timestamptz | |
+
+`record_event` stores the event and the job that handles it in the caller's transaction. The unique constraint decides between simultaneous deliveries; a repeat returns the stored event and creates nothing. Tested with 8 at once on PostgreSQL. The only source so far is the simulator of the demo (`app/demo.py`): real ones wait for [ADR 0005](../adr/0005-risk-tiers-and-approvals.md).
+
+### `jobs` (revision `0011`)
+Background work, run by the `worker` process ([ADR 0004](../adr/0004-postgres-durable-queue.md)).
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID | PK |
+| `user_id` | UUID | FK to `users`, `ON DELETE CASCADE`, not null, indexed |
+| `event_id` | UUID, null | FK to `events`, `ON DELETE CASCADE`, indexed; null for work no event caused |
+| `kind` | varchar(64) | which handler runs it |
+| `payload` | JSON | the handler's input |
+| `status` | varchar(16) | `pending`, `running`, `done`, `dead` (every attempt failed), `review` (unknown outcome, never retried automatically) |
+| `run_at` | timestamptz | not before this time; index `(status, run_at)` |
+| `urgent` | boolean | since `0012`, default false: an urgent job also runs during quiet hours |
+| `lease_until` | timestamptz, null | `ck_jobs_lease`: set exactly while `status = 'running'` |
+| `attempts`, `max_attempts` | integer | defaults 0 and 5. `attempts` grows with every claim and is never reset |
+| `last_error` | text, null | the name of the error only: its message can quote the payload |
+| `created_at`, `updated_at` | timestamptz | |
+
+How a job runs (`modules/events/queue.py`, `app/worker.py`):
+
+1. **Claim.** `FOR UPDATE SKIP LOCKED` takes the oldest due job, sets a 60-second lease, adds 1 to `attempts` and commits. A second thread renews the lease every 20 seconds.
+2. **Quiet hours.** A due job that is not urgent is not claimed during its user's quiet hours: `run_at` moves to their end and no attempt is used. Changing the settings does not bring that time forward for jobs already moved.
+3. **Complete.** The handler's changes and `status = 'done'` commit in one transaction, and only if `attempts` is still the claimed value. A worker that lost its lease therefore rolls back.
+4. **Fail.** The changes are rolled back and the job waits about 30 s, 1 min, 2 min… (at most 1 hour, with jitter). After the last attempt it is `dead` and its user gets a notice.
+5. **Crash.** The job stays `running` until its lease expires; then any worker claims it again. If that was its last attempt it becomes `dead`, also with a notice.
+
+This covers changes in the database. An effect outside it could happen twice, which is what `review` is for; nothing sets that status yet because no handler has outside effects. Tested on PostgreSQL with four workers at once and with a process killed in the middle of a job.
+
+```bash
+docker compose exec backend python -m app.cli list-jobs        # dead or in review
+docker compose exec backend python -m app.cli retry-job <id>   # five more attempts
+```
+
+### `reminders` (revision `0013`)
+`id` UUID PK · `user_id` FK to `users` (`CASCADE`) · `text` varchar(200) · `remind_at` timestamptz, index `(user_id, remind_at)` · `notified_at` timestamptz, null while pending · `created_at`, `updated_at`.
+
+Creating one also creates its job, `urgent` because the user chose the time: quiet hours do not move it. The job locks the reminder, sets `notified_at` and adds the notice in one transaction. It does nothing if the reminder was deleted or already delivered, so a deleted one needs no cleaning up and a restored one, which has two jobs, is delivered once.
+
+### `notifications` (revision `0013`)
+`id` UUID PK · `user_id` FK to `users` (`CASCADE`) · `kind` varchar(32): `reminder`, `job_failed` or, in the demo, `simulated_event` · `text` varchar(500) · `created_at` timestamptz, index `(user_id, created_at)` · `read_at` timestamptz, null while unread. Nothing deletes old ones.
 
 ## Initial-user invariant
 

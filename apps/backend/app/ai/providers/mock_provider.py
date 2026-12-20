@@ -25,9 +25,11 @@ _HELP = (
     "nothing is billed. Try:\n\n"
     "- `What tasks are due?`\n"
     "- `Add task: book the dentist`\n"
+    "- `Remind me in 1 minute to stretch`\n"
     "- `Remember that I prefer short answers`"
 )
 _ADD_TASK = re.compile(r"\b(?:add|create)\s+(?:a\s+)?task\b[:\s]+(.+)", re.IGNORECASE)
+_REMIND = re.compile(r"\bremind\s+me\s+in\s+(\d+)\s+minutes?\s+to\s+(.+)", re.IGNORECASE)
 _REMEMBER = re.compile(r"\bremember\s+(?:that\s+)?(.+)", re.IGNORECASE)
 _TASKS = re.compile(r"\b(?:tasks?|due|today|week)\b", re.IGNORECASE)
 
@@ -68,9 +70,13 @@ def _tool_call(request: GenerationRequest) -> ToolCall | None:
     if request.tool_rounds or not request.allow_tool_calls:
         return None
     text = request.messages[-1].content.strip()
-    name, arguments = "", {}
+    name = ""
+    arguments: dict[str, Any] = {}
     if match := _ADD_TASK.search(text):
         name, arguments = "create_task", {"title": match[1].strip()[:200]}
+    elif match := _REMIND.search(text):
+        name = "create_reminder"
+        arguments = {"text": match[2].strip()[:200], "in_minutes": int(match[1])}
     elif match := _REMEMBER.search(text):
         name, arguments = "create_memory", {"content": match[1].strip()[:2000]}
     elif _TASKS.search(text):
@@ -91,4 +97,7 @@ def _describe(result: ToolResult) -> str:
         return f"You have {data['total']} open tasks:\n\n" + "\n".join(rows)
     if "task" in data:
         return f"I added the task **{data['task']['title']}**. You can undo it below."
+    if "reminder" in data:
+        at = data["reminder"]["at"].replace("T", " ")
+        return f"I will remind you at **{at}**: {data['reminder']['text']}. You can undo it below."
     return "Saved to memory. You can undo it below."

@@ -5,6 +5,8 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app import cli
+from app.modules.events.service import enqueue
+from app.modules.users.models import User
 from app.modules.users.service import count_users
 from tests.conftest import PASSWORD
 
@@ -46,3 +48,22 @@ def test_create_user_from_stdin_rejects_weak_password(
     monkeypatch.setattr("sys.stdin", io.StringIO(PASSWORD + "\n"))
     assert cli.main(args) == 0
     assert count_users(db) == 1
+
+
+def test_failed_jobs_are_listed_and_retried(
+    db: Session, user: User, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["list-jobs"]) == 0
+    assert "No failed jobs" in capsys.readouterr().out
+
+    job = enqueue(db, user, kind="odd\x1b[2J")
+    job.status, job.last_error = "dead", "ValueError"
+    db.commit()
+    assert cli.main(["list-jobs"]) == 0
+    out = capsys.readouterr().out
+    assert str(job.id) in out and "ValueError" in out and "\x1b" not in out
+
+    assert cli.main(["retry-job", str(job.id)]) == 0
+    db.refresh(job)
+    assert job.status == "pending"
+    assert cli.main(["retry-job", str(job.id)]) == 1

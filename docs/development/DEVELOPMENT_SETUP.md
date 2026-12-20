@@ -90,7 +90,7 @@ docker compose exec backend alembic current
 
 ## Logs, stop, restart
 ```bash
-docker compose logs -f backend      # or frontend / database
+docker compose logs -f backend      # or worker / frontend / database
 docker compose stop                 # stop, keep containers
 docker compose start                # start again
 docker compose restart backend

@@ -1,6 +1,7 @@
 import { Menu, Search } from 'lucide-react'
 
 import { Avatar } from '@/components/ui/Avatar'
+import { NotificationBell } from '@/features/notifications/NotificationBell'
 
 interface TopbarProps {
   pageTitle: string
@@ -51,6 +52,7 @@ export function Topbar({
               Ctrl K
             </kbd>
           </button>
+          <NotificationBell />
           <span title={`Signed in as ${displayName}`} className="inline-flex shrink-0 items-center">
             <Avatar name={displayName} size="sm" />
             <span className="sr-only">Signed in as {displayName}</span>
