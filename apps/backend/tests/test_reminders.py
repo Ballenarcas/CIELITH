@@ -41,7 +41,12 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Any:
     """Set the time that the tools and the worker see."""
 
     def set_to(now: datetime) -> None:
-        for module in ("ai.tools", "modules.events.queue", "modules.reminders.service"):
+        for module in (
+            "ai.tools",
+            "modules.events.queue",
+            "modules.events.service",
+            "modules.reminders.service",
+        ):
             monkeypatch.setattr(f"app.{module}.utcnow", lambda: now)
 
     set_to(NOW)
