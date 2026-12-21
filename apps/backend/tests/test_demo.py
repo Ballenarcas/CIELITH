@@ -51,6 +51,12 @@ def test_demo_chat_lists_adds_and_remembers(client: TestClient, db: Session) -> 
     titles = [t["title"] for t in client.get("/api/v1/tasks").json()["items"]]
     assert "book the dentist" in titles
 
+    asked = ask(client, csrf, "Delete task: Book the dentist")
+    assert "event: approval" in asked and "event: action" not in asked
+    titles = [t["title"] for t in client.get("/api/v1/tasks").json()["items"]]
+    assert "book the dentist" in titles
+    assert "event: approval" not in ask(client, csrf, "Delete task: no such task")
+
     assert "event: action" in ask(client, csrf, "Remember that I prefer tea")
     memories = client.get("/api/v1/memories").json()["items"]
     assert "I prefer tea" in [m["content"] for m in memories]

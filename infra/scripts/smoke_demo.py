@@ -1,5 +1,5 @@
-"""Check a running demo from the outside: sign in, chat, see a task written by a tool and the
-simulated events in the bell.
+"""Check a running demo from the outside: sign in, chat, see a task written by a tool, a deletion
+that waits for approval and the simulated events in the bell.
 
 Usage: python infra/scripts/smoke_demo.py [base-url [event-text ...]]
 Each extra text is a simulated event that must be in the bell exactly once.
@@ -30,17 +30,18 @@ def call(method: str, path: str, body: object = None) -> str:
 login = {"email": "demo@example.com", "password": "cielith-demo-1234"}
 headers["X-CSRF-Token"] = json.loads(call("POST", "/auth/login", login))["csrf_token"]
 conversation = json.loads(call("POST", "/conversations", {}))["id"]
-stream = call(
-    "POST",
-    f"/conversations/{conversation}/messages/stream",
-    {"content": "Add task: smoke test"},
-)
-for event in ("event: action", "event: message_completed"):
-    if event not in stream:
-        sys.exit(f"missing '{event}' in the reply:\n{stream}")
+for content, wanted in (
+    ("Add task: smoke test", "event: action"),
+    ("Delete task: smoke test", "event: approval"),
+):
+    path = f"/conversations/{conversation}/messages/stream"
+    stream = call("POST", path, {"content": content})
+    for event in (wanted, "event: message_completed"):
+        if event not in stream:
+            sys.exit(f"missing '{event}' in the reply:\n{stream}")
 titles = [task["title"] for task in json.loads(call("GET", "/tasks"))["items"]]
 if "smoke test" not in titles:
-    sys.exit(f"the task was not stored: {titles}")
+    sys.exit(f"the task was not stored, or deleted without approval: {titles}")
 
 # The worker turns the events into notices on its own, so give it some time.
 expected = ["The parcel from the bookshop arrives tomorrow.", *sys.argv[2:]]

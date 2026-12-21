@@ -25,6 +25,7 @@ import { Composer } from '@/features/chat/Composer'
 import { MessageBubble } from '@/features/chat/MessageBubble'
 import { SaveToMemoryButton } from '@/features/memory/SaveToMemoryButton'
 import {
+  useApprovals,
   useChatStream,
   useConversations,
   useCreateConversation,
@@ -77,9 +78,11 @@ export function AssistantPage() {
   const scrollerRef = useRef<HTMLDivElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const messageCount = messages.data?.length ?? 0
+  // A card that waits for the owner lands after its reply; its buttons must be in view too.
+  const askedCount = useApprovals(conversationId).data?.filter((a) => a.message_id).length ?? 0
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: 'end' })
-  }, [messageCount, chat.text, chat.pending, conversationId])
+  }, [messageCount, askedCount, chat.text, chat.pending, conversationId])
 
   // IntersectionObserver fallback for the jump-to-bottom button when CSS scroll-state queries are unavailable.
   useEffect(() => {
@@ -288,7 +291,7 @@ export function AssistantPage() {
               <p className="max-w-sm text-sm leading-relaxed text-muted">
                 Think something through, draft a text or ask a question. The assistant can read and
                 change your tasks when you ask, and knows your pinned memories. Every change it
-                makes appears here with Undo.
+                makes appears here with Undo, and it asks you before deleting anything.
               </p>
             </div>
           ) : (

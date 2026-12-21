@@ -9,7 +9,7 @@ A self-hosted personal AI agent being built around four promises:
 - **Auditable.** Every decision is kept in an append-only log.
 - **Predictable cost.** Every model call is priced before it is made.
 
-**Status: early development.** Today it is a working assistant with a budget that can remind you of things, not yet a proactive agent. The assistant makes the changes you ask for, with undo. In development for v0.3.0: deletions, and any change after it reads your calendar, wait for your approval, and an audit log keeps every decision. The buttons to approve in the chat are not there yet.
+**Status: early development.** Today it is a working assistant with a budget that can remind you of things, not yet a proactive agent. The assistant makes the changes you ask for, with undo. In development for v0.3.0: deletions, and any change after it reads your calendar, wait for your approval, and an audit log keeps every decision.
 
 ![The assistant lists the open tasks and adds one, with an Undo button, using the simulated model of the demo](docs/images/chat.png)
 
@@ -19,7 +19,7 @@ A self-hosted personal AI agent being built around four promises:
 |---|---|
 | Chat with streamed replies and saved conversations | Works with Anthropic and OpenAI; needs your own API key |
 | Monthly budget | The worst case of each request is priced before sending it |
-| Tasks, by hand or through the assistant | Works; the assistant's changes can be undone |
+| Tasks, by hand or through the assistant | Works; the assistant's changes can be undone, and it needs your approval to delete |
 | Memory | The assistant saves lasting facts you state; you can edit or undo them |
 | Reminders | Ask for one in the chat; it appears in the bell of the app at its time, while the worker is running. No email or phone notices, and no repeating reminders |
 | Background jobs | Survive a crash, are retried and wait for the end of your quiet hours, except reminders |
@@ -35,7 +35,7 @@ You need Docker with Compose v2. No keys, no configuration:
 docker compose -f docker-compose.demo.yml up --build
 ```
 
-Open http://localhost:5180 and sign in as `demo@example.com` with `cielith-demo-1234`. Ask the assistant `What tasks are due?`, `Add task: book the dentist` or `Remind me in 1 minute to stretch`.
+Open http://localhost:5180 and sign in as `demo@example.com` with `cielith-demo-1234`. Ask the assistant `What tasks are due?`, `Add task: book the dentist`, `Delete task: book the dentist` (it waits for your approval) or `Remind me in 1 minute to stretch`.
 
 The bell already shows an event. Send another one, as an outside source would:
 
