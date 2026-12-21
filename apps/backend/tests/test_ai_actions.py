@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.ai import actions, tools
-from app.ai.models import AssistantAction
+from app.ai.models import Approval, AssistantAction
 from app.database.session import Base
 from app.modules.conversations import service as conversations
 from app.modules.conversations.models import Conversation
@@ -49,6 +49,18 @@ def act(db: Session, user: User, convo: Conversation, name: str, arguments: Any)
     result: dict[str, Any] = json.loads(tools.run_tool(db, user, call(name, arguments), convo.id))
     db.commit()
     return result
+
+
+def act_approved(
+    db: Session, user: User, convo: Conversation, name: str, arguments: Any
+) -> dict[str, Any]:
+    """Run a write tool that has to wait, and approve it; returns the action it made."""
+    assert act(db, user, convo, name, arguments)["needs_approval"] is True
+    approval = db.scalars(select(Approval).where(Approval.status == "pending")).one()
+    _, action, error = tools.approve(db, user, approval.id, approval.args_hash)
+    assert action is not None and error is None
+    db.commit()
+    return {"action_id": str(action.id), "label": actions.to_out(action).label}
 
 
 def undo(client: TestClient, csrf: str, action_id: str) -> Any:
@@ -134,8 +146,8 @@ def test_each_write_tool_goes_through_the_service_records_an_action_and_returns_
     assert row.before is not None and row.before["completed_at"] is None
     assert row.after is not None and row.after["completed_at"] is not None  # via the service
 
-    gone = act(db, user, convo, "delete_task", {"id": task_id})
-    assert gone["deleted"] == {"id": task_id, "title": "Write"}
+    gone = act_approved(db, user, convo, "delete_task", {"id": task_id})
+    assert gone["label"] == "Write"
     row = action_row(db, gone)
     assert row.after is None and row.before is not None and row.before["title"] == "Write"
 
@@ -469,7 +481,7 @@ def test_undo_delete_restores_the_task_with_its_id_and_refuses_if_the_id_exists(
 ) -> None:
     task_id = tasks.create_task(db, user, title="Keep", description="d").id
     db.commit()
-    deleted = act(db, user, convo, "delete_task", {"id": str(task_id)})
+    deleted = act_approved(db, user, convo, "delete_task", {"id": str(task_id)})
     assert db.get(Task, task_id) is None
 
     res = undo(client, csrf, deleted["action_id"])
@@ -478,7 +490,7 @@ def test_undo_delete_restores_the_task_with_its_id_and_refuses_if_the_id_exists(
     assert (back.user_id, back.title, back.description) == (user.id, "Keep", "d")
 
     # Deleted again and re-created under the same id: the undo must not clash with it.
-    second = act(db, user, convo, "delete_task", {"id": str(task_id)})
+    second = act_approved(db, user, convo, "delete_task", {"id": str(task_id)})
     db.add(Task(id=task_id, user_id=user.id, title="x"))
     db.commit()
     res = undo(client, csrf, second["action_id"])
@@ -490,7 +502,7 @@ def test_a_snapshot_from_before_projects_were_retired_can_still_be_undone(
 ) -> None:
     task_id = tasks.create_task(db, user, title="Old snapshot").id
     db.commit()
-    deleted = act(db, user, convo, "delete_task", {"id": str(task_id)})
+    deleted = act_approved(db, user, convo, "delete_task", {"id": str(task_id)})
     row = action_row(db, deleted)
     row.before = {**(row.before or {}), "project_id": str(uuid.uuid4())}
     db.commit()
@@ -572,7 +584,7 @@ def test_undoing_a_task_delete_keeps_the_original_completed_at_and_created_at(
     task.created_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
     task.completed_at = datetime(2026, 2, 3, 4, 5, 6, tzinfo=UTC)
     db.commit()
-    deleted = act(db, user, convo, "delete_task", {"id": str(task.id)})
+    deleted = act_approved(db, user, convo, "delete_task", {"id": str(task.id)})
     assert undo(client, csrf, deleted["action_id"]).status_code == 200
 
     db.expire_all()
@@ -633,11 +645,11 @@ def test_deleting_the_conversation_deletes_its_actions_and_snapshots(
 VERSIONS = Path(__file__).resolve().parent.parent / "alembic" / "versions"
 
 
-def test_there_is_a_single_head_and_it_is_0014() -> None:
+def test_there_is_a_single_head_and_it_is_0015() -> None:
     script = ScriptDirectory.from_config(Config("alembic.ini"))
-    assert script.get_heads() == ["0014"]
-    revision = script.get_revision("0014")
-    assert revision is not None and revision.down_revision == "0013"
+    assert script.get_heads() == ["0015"]
+    revision = script.get_revision("0015")
+    assert revision is not None and revision.down_revision == "0014"
 
 
 def test_the_migration_creates_what_the_model_declares_and_downgrades_cleanly() -> None:

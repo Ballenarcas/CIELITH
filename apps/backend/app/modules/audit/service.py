@@ -51,6 +51,16 @@ def _hash(entry: AuditEntry) -> str:
     )
 
 
+def lock(db: Session) -> None:
+    """One writer at a time until commit, so two entries never chain to the same one.
+
+    A caller that locks other rows before it records takes this first: always in the same
+    order, they cannot deadlock.
+    """
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _LOCK_KEY})
+
+
 def record(
     db: Session,
     user_id: uuid.UUID,
@@ -69,9 +79,7 @@ def record(
 
     `args` is hashed and never stored.
     """
-    if db.get_bind().dialect.name == "postgresql":
-        # One writer at a time until commit: two entries never chain to the same one.
-        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _LOCK_KEY})
+    lock(db)
     last = db.scalar(select(AuditEntry.hash).order_by(AuditEntry.seq.desc()).limit(1))
     entry = AuditEntry(
         user_id=user_id,
