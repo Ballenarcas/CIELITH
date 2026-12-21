@@ -25,10 +25,12 @@ _HELP = (
     "nothing is billed. Try:\n\n"
     "- `What tasks are due?`\n"
     "- `Add task: book the dentist`\n"
+    "- `Delete task: book the dentist`\n"
     "- `Remind me in 1 minute to stretch`\n"
     "- `Remember that I prefer short answers`"
 )
 _ADD_TASK = re.compile(r"\b(?:add|create)\s+(?:a\s+)?task\b[:\s]+(.+)", re.IGNORECASE)
+_DELETE_TASK = re.compile(r"\bdelete\s+(?:the\s+)?task\b[:\s]+(.+)", re.IGNORECASE)
 _REMIND = re.compile(r"\bremind\s+me\s+in\s+(\d+)\s+minutes?\s+to\s+(.+)", re.IGNORECASE)
 _REMEMBER = re.compile(r"\bremember\s+(?:that\s+)?(.+)", re.IGNORECASE)
 _TASKS = re.compile(r"\b(?:tasks?|due|today|week)\b", re.IGNORECASE)
@@ -67,12 +69,20 @@ def _tokens(text: str) -> int:
 
 
 def _tool_call(request: GenerationRequest) -> ToolCall | None:
-    if request.tool_rounds or not request.allow_tool_calls:
+    if not request.allow_tool_calls:
         return None
     text = request.messages[-1].content.strip()
     name = ""
     arguments: dict[str, Any] = {}
-    if match := _ADD_TASK.search(text):
+    if request.tool_rounds:
+        # Deleting takes a second round: the first one lists the tasks to find the id.
+        match = _DELETE_TASK.search(text)
+        found = json.loads(request.tool_rounds[-1].results[0].output).get("tasks", [])
+        ids = [t["id"] for t in found if match and t["title"].lower() == match[1].strip().lower()]
+        if not ids:
+            return None
+        name, arguments = "delete_task", {"id": ids[0]}
+    elif match := _ADD_TASK.search(text):
         name, arguments = "create_task", {"title": match[1].strip()[:200]}
     elif match := _REMIND.search(text):
         name = "create_reminder"
@@ -90,6 +100,8 @@ def _describe(result: ToolResult) -> str:
     data: dict[str, Any] = json.loads(result.output)
     if "error" in data:
         return f"That did not work: {data['error']}"
+    if "needs_approval" in data:
+        return "Nothing has changed yet. Approve or reject it below."
     if "tasks" in data:
         if not data["tasks"]:
             return "You have no open tasks."
