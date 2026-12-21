@@ -80,18 +80,22 @@ const actionSchema = z.object({
 })
 export type Action = z.infer<typeof actionSchema>
 
-const actionPage = pageOf(actionSchema)
-const ACTION_PAGE_SIZE = 100 // the server's page cap
+const PAGE_SIZE = 100 // the server's page cap
 
-/** Every change the assistant made in a conversation, oldest first. */
-export async function fetchActions(conversationId: string): Promise<Action[]> {
-  const items: Action[] = []
+/** Every row of a list that belongs to a conversation, oldest first. */
+async function fetchAll<T extends z.ZodType>(
+  path: string,
+  schema: T,
+  conversationId: string,
+): Promise<z.infer<T>[]> {
+  const pageSchema = pageOf(schema)
+  const items: z.infer<T>[] = []
   for (;;) {
-    const page = actionPage.parse(
+    const page = pageSchema.parse(
       await apiFetch<unknown>(
-        withQuery('/ai/actions', {
+        withQuery(path, {
           conversation_id: conversationId,
-          limit: ACTION_PAGE_SIZE,
+          limit: PAGE_SIZE,
           offset: items.length,
         }),
       ),
@@ -101,9 +105,55 @@ export async function fetchActions(conversationId: string): Promise<Action[]> {
   }
 }
 
+/** Every change the assistant made in a conversation, oldest first. */
+export function fetchActions(conversationId: string): Promise<Action[]> {
+  return fetchAll('/ai/actions', actionSchema, conversationId)
+}
+
 export async function undoAction(id: string): Promise<Action> {
   return actionSchema.parse(
     await apiFetch<unknown>(`/ai/actions/${encodeURIComponent(id)}/undo`, { method: 'POST' }),
+  )
+}
+
+// --- approvals ---------------------------------------------------------------------
+
+const approvalSchema = z.object({
+  id: z.string(),
+  conversation_id: z.string(),
+  message_id: z.string().nullable(),
+  action_id: z.string().nullable(),
+  tool: z.string(),
+  tier: z.enum(['L0', 'L1', 'L2']),
+  provenance: z.enum(['owner', 'calendar']),
+  label: z.string().nullable(),
+  args: z.record(z.string(), z.unknown()),
+  args_hash: z.string(),
+  status: z.enum(['pending', 'approved', 'denied', 'expired', 'failed']),
+  created_at: isoDateTime,
+  expires_at: isoDateTime,
+  decided_at: isoDateTime.nullable(),
+})
+export type Approval = z.infer<typeof approvalSchema>
+
+const decisionSchema = z.object({
+  approval: approvalSchema,
+  action: actionSchema.nullable(),
+  error: z.string().nullable(),
+})
+
+/** Everything the assistant asked to do in a conversation, decided or not, oldest first. */
+export function fetchApprovals(conversationId: string): Promise<Approval[]> {
+  return fetchAll('/ai/approvals', approvalSchema, conversationId)
+}
+
+/** Approving sends back the hash of what was shown, so nothing else can run. */
+export async function decideApproval(approval: Approval, decision: 'approve' | 'deny') {
+  return decisionSchema.parse(
+    await apiFetch<unknown>(`/ai/approvals/${encodeURIComponent(approval.id)}/${decision}`, {
+      method: 'POST',
+      ...(decision === 'approve' && { body: JSON.stringify({ args_hash: approval.args_hash }) }),
+    }),
   )
 }
 
@@ -134,6 +184,7 @@ export type StreamEvent =
   | { type: 'message_completed'; data: z.infer<typeof completedSchema> }
   | { type: 'error'; data: z.infer<typeof errorSchema> }
   | { type: 'action'; data: Action }
+  | { type: 'approval'; data: Approval }
 
 function parseEvent(block: string): StreamEvent | null {
   let type = ''
@@ -155,6 +206,8 @@ function parseEvent(block: string): StreamEvent | null {
       return { type, data: errorSchema.parse(payload) }
     case 'action':
       return { type, data: actionSchema.parse(payload) }
+    case 'approval':
+      return { type, data: approvalSchema.parse(payload) }
     default:
       return null // e.g. `usage`: the summary arrives with the final event
   }

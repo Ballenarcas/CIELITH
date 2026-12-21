@@ -8,14 +8,17 @@ import { TASKS_KEY } from '@/features/tasks/useTasks'
 
 import {
   createConversation,
+  decideApproval,
   deleteConversation,
   fetchActions,
+  fetchApprovals,
   fetchConversations,
   fetchMessages,
   renameConversation,
   streamReply,
   undoAction,
   type Action,
+  type Approval,
   type Conversation,
   type Message,
 } from './api'
@@ -29,6 +32,7 @@ export function useConversations() {
 }
 
 const actionsKey = (id: string) => ['ai', 'actions', id] as const
+const approvalsKey = (id: string) => ['ai', 'approvals', id] as const
 
 /** Assistant writes change items, so every list that shows them is refreshed. */
 function refreshLists(client: QueryClient) {
@@ -60,6 +64,30 @@ export function useUndoAction() {
       if (error instanceof ApiError && error.status === 409) {
         void client.invalidateQueries({ queryKey: ['ai', 'actions'] })
       }
+    },
+  })
+}
+
+export function useApprovals(conversationId: string | undefined) {
+  return useQuery({
+    queryKey: approvalsKey(conversationId ?? ''),
+    queryFn: () => fetchApprovals(conversationId ?? ''),
+    enabled: conversationId !== undefined,
+  })
+}
+
+export function useDecideApproval() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ approval, decision }: { approval: Approval; decision: 'approve' | 'deny' }) =>
+      decideApproval(approval, decision),
+    // Also after an error: it may be decided elsewhere, expired, or done with the answer lost.
+    onSettled: (_result, _error, { approval }) => {
+      refreshLists(client)
+      return Promise.all([
+        client.invalidateQueries({ queryKey: actionsKey(approval.conversation_id) }),
+        client.invalidateQueries({ queryKey: approvalsKey(approval.conversation_id) }),
+      ])
     },
   })
 }
@@ -194,6 +222,10 @@ export function useChatStream(): ChatStream {
                 current.some((a) => a.id === event.data.id) ? current : [...current, event.data],
               )
               refreshLists(client)
+            } else if (event.type === 'approval') {
+              client.setQueryData<Approval[]>(approvalsKey(id), (current = []) =>
+                current.some((a) => a.id === event.data.id) ? current : [...current, event.data],
+              )
             } else if (event.type === 'message_completed') {
               settled = true
               append(event.data.message)
@@ -247,8 +279,9 @@ export function useChatStream(): ChatStream {
             void client.invalidateQueries({ queryKey: messagesKey(id) })
             void client.invalidateQueries({ queryKey: LIST_KEY })
             void client.invalidateQueries({ queryKey: AI_USAGE_KEY })
-            // Stored actions now carry the id of the reply they belong to.
+            // Stored actions and approvals now carry the id of the reply they belong to.
             void client.invalidateQueries({ queryKey: actionsKey(id) })
+            void client.invalidateQueries({ queryKey: approvalsKey(id) })
           }
           if (settled) refresh()
           else setTimeout(refresh, 400)
