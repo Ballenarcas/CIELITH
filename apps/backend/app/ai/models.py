@@ -13,6 +13,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    Text,
     Uuid,
     true,
 )
@@ -143,3 +144,47 @@ class AssistantAction(Base):
     after: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
+APPROVAL_STATUSES = ("pending", "approved", "denied", "expired", "failed")
+
+
+class Approval(Base):
+    """A change the assistant asked for that runs only if the owner approves it.
+
+    `args` is exactly what will run, bound by `args_hash`. Like the snapshots of an action,
+    it goes away with its conversation; the audit log keeps the hash.
+    """
+
+    __tablename__ = "approvals"
+    __table_args__ = (
+        CheckConstraint(f"status IN ({_in(APPROVAL_STATUSES)})", name="status"),
+        Index("ix_approvals_user_id", "user_id"),
+        Index("ix_approvals_conversation_id_created_at", "conversation_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"))
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("conversations.id", ondelete="CASCADE")
+    )
+    # The assistant message of the turn; set when that message is stored.
+    message_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("messages.id", ondelete="SET NULL"), default=None
+    )
+    # What approving it did, which can be undone like any other action.
+    action_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("assistant_actions.id", ondelete="SET NULL"), default=None
+    )
+    tool: Mapped[str] = mapped_column(String(64))
+    tier: Mapped[str] = mapped_column(String(2))
+    # "owner", or the external content the turn had read: "calendar".
+    provenance: Mapped[str] = mapped_column(String(16))
+    # The name of the item it changes or deletes, as it was when asked; null when it is new.
+    label: Mapped[str | None] = mapped_column(Text, default=None)
+    args: Mapped[dict[str, Any]] = mapped_column(JSON)
+    args_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)

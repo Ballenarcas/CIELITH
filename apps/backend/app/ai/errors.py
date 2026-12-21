@@ -78,3 +78,39 @@ class ActionConflictError(AppError):
 
     def __init__(self) -> None:
         super().__init__("It changed after the assistant's edit, so undoing would lose newer work.")
+
+
+class ApprovalNotFoundError(AppError):
+    # Also raised for another user's approval, so its existence is not disclosed.
+    status_code = 404
+    code = "approval_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("Approval not found.")
+
+
+class ApprovalRefusedError(AppError):
+    """The approval cannot be used. Nothing was changed, but the log entry must be committed."""
+
+    status_code = 409
+
+
+class ApprovalAlreadyDecidedError(ApprovalRefusedError):
+    code = "approval_already_decided"
+
+    def __init__(self) -> None:
+        super().__init__("This request was already decided.")
+
+
+class ApprovalExpiredError(ApprovalRefusedError):
+    code = "approval_expired"
+
+    def __init__(self) -> None:
+        super().__init__("This request has expired. Ask the assistant again.")
+
+
+class ApprovalMismatchError(ApprovalRefusedError):
+    code = "approval_mismatch"
+
+    def __init__(self) -> None:
+        super().__init__("This request is not the one you saw. Nothing was changed.")

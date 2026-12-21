@@ -14,7 +14,7 @@ from app.modules.audit.models import AuditEntry
 from app.modules.conversations import service as conversations
 from app.modules.conversations.models import Conversation
 from app.modules.users.models import User
-from tests.test_ai_actions import act, undo
+from tests.test_ai_actions import act, act_approved, undo
 from tests.test_cli import _use_test_db  # noqa: F401  (autouse here too)
 
 
@@ -34,7 +34,7 @@ def test_each_write_and_undo_is_logged_with_its_tier_and_a_hash_of_its_arguments
 ) -> None:
     arguments = {"title": "Call the bank", "description": "About the card"}
     created = act(db, user, convo, "create_task", arguments)
-    deleted = act(db, user, convo, "delete_task", {"id": created["task"]["id"]})
+    deleted = act_approved(db, user, convo, "delete_task", {"id": created["task"]["id"]})
     act(db, user, convo, "create_reminder", {"text": "Stretch", "in_minutes": 5})
     assert undo(client, csrf, deleted["action_id"]).status_code == 200
     assert undo(client, csrf, deleted["action_id"]).status_code == 409  # refused: not logged
@@ -42,6 +42,8 @@ def test_each_write_and_undo_is_logged_with_its_tier_and_a_hash_of_its_arguments
     rows = entries(db)
     assert [(e.actor, e.action, e.tier, e.outcome) for e in rows] == [
         ("assistant", "create_task", "L1", "executed"),
+        ("assistant", "delete_task", "L2", "proposed"),
+        ("owner", "delete_task", "L2", "approved"),
         ("assistant", "delete_task", "L2", "executed"),
         ("assistant", "create_reminder", "L1", "executed"),
         ("owner", "undo", None, "executed"),
@@ -49,14 +51,15 @@ def test_each_write_and_undo_is_logged_with_its_tier_and_a_hash_of_its_arguments
     first = rows[0]
     assert first.user_id == user.id and first.provenance == "owner"
     assert (first.entity, str(first.entity_id)) == ("task", created["task"]["id"])
-    # The arguments as validated, defaults included: the entry proves what ran, not the text.
-    sent = {**arguments, "status": "todo", "priority": "medium", "due_date": None}
-    assert first.args_hash == audit.digest(sent)
+    assert first.args_hash == audit.digest(arguments)
+    # One hash and one approval tie the three entries of a deletion together.
+    assert len({(e.args_hash, e.approval_id) for e in rows[1:4]}) == 1
+    assert rows[1].approval_id is not None and first.approval_id is None
     stored = json.dumps(
         [[getattr(e, c.key) for c in AuditEntry.__table__.c] for e in rows], default=str
     )
     assert "Call the bank" not in stored and "Stretch" not in stored
-    assert audit.verify(db) == (4, None, rows[-1].hash)
+    assert audit.verify(db) == (6, None, rows[-1].hash)
 
 
 def test_a_failed_call_or_a_lookup_leaves_no_entry(

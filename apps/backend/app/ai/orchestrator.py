@@ -44,7 +44,7 @@ from app.ai.errors import (
     UnknownModelError,
     not_configured,
 )
-from app.ai.models import AiSettings, AssistantAction
+from app.ai.models import AiSettings, Approval, AssistantAction
 from app.ai.pricing import Catalog, ModelPrice, estimate_tokens
 from app.ai.providers.base import (
     ChatProvider,
@@ -293,6 +293,8 @@ class TurnState:
     carried: str = ""
     separate: bool = False  # the next text follows a tool round
     action_ids: list[uuid.UUID] = field(default_factory=list)  # writes this turn committed
+    approval_ids: list[uuid.UUID] = field(default_factory=list)  # and those left waiting
+    provenance: str = "owner"  # or the external content the turn has read, until it ends
 
     @property
     def text(self) -> str:
@@ -347,11 +349,18 @@ async def _run_tools(
 ) -> list[Event]:
     """Node: run one round of the tools the model asked for.
 
-    Returns the `action` events for the writes the round committed.
+    Returns the `action` events for the writes the round committed and the `approval` events
+    for those it left waiting for the owner.
     """
     outcome = await run_in_threadpool(
-        run_tools, open_session, turn.user_id, request.tool_calls, turn.conversation_id
+        run_tools,
+        open_session,
+        turn.user_id,
+        request.tool_calls,
+        turn.conversation_id,
+        state.provenance,
     )
+    state.provenance = outcome.provenance
     results = outcome.results
     state.rounds.append(ToolRound(items=request.continuation, results=results))
     state.separate = True
@@ -361,7 +370,11 @@ async def _run_tools(
         + "".join(r.output for r in results)
     )
     state.action_ids.extend(a.id for a in outcome.actions)
-    return [("action", a.model_dump(mode="json")) for a in outcome.actions]
+    state.approval_ids.extend(a.id for a in outcome.approvals)
+    return [
+        *(("action", a.model_dump(mode="json")) for a in outcome.actions),
+        *(("approval", a.model_dump(mode="json")) for a in outcome.approvals),
+    ]
 
 
 def _finalize(
@@ -372,6 +385,7 @@ def _finalize(
     calls: list[_Call],
     status: str,
     action_ids: Sequence[uuid.UUID] = (),
+    approval_ids: Sequence[uuid.UUID] = (),
     on_stored: Callable[[], None] = lambda: None,
 ) -> dict[str, Any]:
     """Store the assistant message and one usage record per provider call.
@@ -388,6 +402,17 @@ def _finalize(
             if text and conversation is not None
             else None
         )
+        if message is not None and approval_ids:
+            db.execute(
+                update(Approval)
+                .where(Approval.id.in_(approval_ids), Approval.user_id == turn.user_id)
+                .values(message_id=message.id)
+            )
+            # Those approved before the reply ended already made their change.
+            approved = select(Approval.action_id).where(
+                Approval.id.in_(approval_ids), Approval.action_id.is_not(None)
+            )
+            action_ids = [*action_ids, *(a for a in db.scalars(approved) if a is not None)]
         if message is not None and action_ids:
             # The cards belong under this reply; same transaction as the message.
             db.execute(
@@ -444,8 +469,9 @@ def _finalize(
 async def run_turn(turn: PreparedTurn, open_session: SessionOpener) -> AsyncGenerator[Event, None]:
     """Stream one reply as `(event, payload)` pairs.
 
-    Events: `message_started`, `content_delta`* and `action`* (one per write a tool round
-    committed, before the next text), then `usage` (one per recorded provider call) and
+    Events: `message_started`, `content_delta`*, `action`* (one per write a tool round
+    committed, before the next text) and `approval`* (one per write left waiting for the
+    owner), then `usage` (one per recorded provider call) and
     exactly one of `message_completed` or `error`. If the consumer goes away
     mid-stream, the partial reply is stored as `interrupted` and nothing further is emitted.
 
@@ -473,6 +499,7 @@ async def run_turn(turn: PreparedTurn, open_session: SessionOpener) -> AsyncGene
             calls=state.calls,
             status=status,
             action_ids=state.action_ids,
+            approval_ids=state.approval_ids,
             on_stored=mark_stored,
         )
 

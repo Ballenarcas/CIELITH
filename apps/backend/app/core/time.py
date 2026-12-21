@@ -6,6 +6,11 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def as_utc(value: datetime) -> datetime:
+    """SQLite hands back naive values that are stored as UTC."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
 def user_zone(timezone_name: str) -> tuple[tzinfo, str]:
     """The user's time zone and its name; an unknown zone falls back to UTC and says so."""
     try:

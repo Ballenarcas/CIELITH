@@ -68,6 +68,9 @@ All under `/api/v1`; state-changing requests pass the Origin check, and authenti
 | GET | `/ai/usage` | cookie | Estimated spending this month |
 | GET | `/ai/actions?conversation_id=` | cookie | What the assistant changed in one owned conversation, oldest first (`Page`) |
 | POST | `/ai/actions/{id}/undo` | cookie + CSRF | Undo one action; 404 `action_not_found`, 409 `action_already_undone` / `action_conflict` |
+| GET | `/ai/approvals?conversation_id=` | cookie | What the assistant asked to do in one owned conversation, decided or not, oldest first (`Page`) |
+| POST | `/ai/approvals/{id}/approve` | cookie + CSRF | Run the change: `{"args_hash"}` of the arguments shown. 404 `approval_not_found`, 409 `approval_already_decided` / `approval_expired` / `approval_mismatch` |
+| POST | `/ai/approvals/{id}/deny` | cookie + CSRF | Refuse it; same errors, except the last |
 
 Details: [AUTHENTICATION.md](AUTHENTICATION.md), [TASKS_SEARCH.md](TASKS_SEARCH.md).
 
@@ -90,6 +93,7 @@ Errors use `{"error": {"code", "message"}}`. Only `model_not_verified` (422: the
 | `0012` | Quiet hours in `user_settings`; `jobs.urgent` |
 | `0013` | `reminders`, `notifications`; `reminder` allowed in `assistant_actions.entity` |
 | `0014` | `audit_log`, with its append-only trigger on PostgreSQL |
+| `0015` | `approvals` |
 
 ## Frontend (`apps/frontend/src`)
 
@@ -112,7 +116,7 @@ Routes: `/login`, `/` (dashboard), `/tasks`, `/assistant/:conversationId?` (chat
 ## Known limitations
 
 - No production deployment: both images run development servers, and there is no reverse proxy, HTTPS termination or backup job in this repository (see [DOCKER_DEPLOYMENT.md](../deployment/DOCKER_DEPLOYMENT.md)).
-- The assistant can look up and change your tasks and reminders (every change is shown in the chat and can be undone) and reads the memories you pin; it saves and edits memories when you state something lasting (shown in the chat and undoable) but cannot delete them, and cannot change settings, and its only network access is the optional calendar. At most 6 changes per message. There is no retrieval. Its spending figures are estimates, not a guaranteed cap. Details and further limits are in [AI_FOUNDATION.md](AI_FOUNDATION.md).
+- The assistant can look up and change your tasks and reminders (every change is shown in the chat and can be undone; deleting, or changing anything after reading the calendar, needs your approval, for now through the API only) and reads the memories you pin; it saves and edits memories when you state something lasting (shown in the chat and undoable) but cannot delete them, and cannot change settings, and its only network access is the optional calendar. At most 6 changes per message. There is no retrieval. Its spending figures are estimates, not a guaranteed cap. Details and further limits are in [AI_FOUNDATION.md](AI_FOUNDATION.md).
 - The worker runs one job at a time. Only reminders and the simulated events of the demo create jobs. A handler that hangs is not interrupted.
 - Tasks have no recurrence, reminders or time-of-day deadlines.
 - Search is substring matching without ranking. Lists inside pages show one page (up to 100 rows) without a "load more" control.
