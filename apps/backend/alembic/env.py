@@ -7,6 +7,7 @@ from alembic import context
 from app.ai import models as _ai_models  # noqa: F401
 from app.core.config import get_settings
 from app.database.session import Base
+from app.modules.audit import models as _audit_models  # noqa: F401
 from app.modules.auth import models as _auth_models  # noqa: F401  (registers tables)
 from app.modules.conversations import models as _conversation_models  # noqa: F401
 from app.modules.events import models as _event_models  # noqa: F401

@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from alembic import command
 from app.core.time import utcnow
 from app.database.session import get_engine, get_session_opener
+from app.modules.audit import service as audit
 from app.modules.events import queue
 from app.modules.events.models import Job
 from app.modules.events.service import enqueue
@@ -555,3 +556,32 @@ def test_two_workers_with_the_same_reminder_create_one_notice(pg: None) -> None:
         mark_read(db, owner, [items[0].id])
         assert list_notifications(db, owner, limit=20, offset=0)[2] == 0
         assert set(db.scalars(select(Job.status))) == {"done"}
+
+
+def test_the_audit_log_rejects_changes_and_chains_simultaneous_writers(pg: None) -> None:
+    with Session(get_engine()) as db:
+        owner = create_initial_user(db, email="a@example.com", password=PASSWORD, display_name="A")
+        db.commit()
+        owner_id = owner.id
+
+    def write(number: int) -> None:
+        with Session(get_engine()) as db:
+            audit.record(db, owner_id, actor="owner", action=f"w{number}", outcome="executed")
+            time.sleep(0.05)  # hold the transaction open, so the writers overlap
+            db.commit()
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(write, range(16)))
+    with Session(get_engine()) as db:
+        count, broken, _ = audit.verify(db)
+        assert (count, broken) == (16, None)
+
+    for statement in (
+        "UPDATE audit_log SET outcome = 'denied'",
+        "DELETE FROM audit_log",
+        "TRUNCATE audit_log",
+    ):
+        with Session(get_engine()) as db, pytest.raises(Exception, match="append-only"):
+            db.execute(text(statement))
+    with Session(get_engine()) as db:
+        assert audit.verify(db)[0] == 16

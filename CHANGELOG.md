@@ -4,6 +4,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- An append-only audit log of the assistant's changes and of every undo, chained by hashes. `app.cli verify-audit` checks it. It keeps no message content.
+
 ## [0.2.0] - 2026-12-20
 
 The first proactive part: things can happen without a message from you, and the app tells you.

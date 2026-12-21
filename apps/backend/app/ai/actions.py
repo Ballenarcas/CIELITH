@@ -17,6 +17,7 @@ from app.ai.errors import ActionAlreadyUndoneError, ActionConflictError, ActionN
 from app.ai.models import AssistantAction
 from app.ai.schemas import ActionOut
 from app.core.time import utcnow
+from app.modules.audit import service as audit
 from app.modules.conversations import service as conversations
 from app.modules.memories import service as memories
 from app.modules.memories.errors import MemoryNotFoundError
@@ -198,4 +199,14 @@ def undo_action(db: Session, user: User, action_id: uuid.UUID) -> AssistantActio
     _UNDO[action.operation](db, user, action)
     action.undone_at = utcnow()
     db.flush()
+    audit.record(
+        db,
+        user.id,
+        actor="owner",
+        action="undo",
+        outcome="executed",
+        entity=action.entity,
+        entity_id=action.entity_id,
+        args={"action_id": str(action.id)},
+    )
     return action
