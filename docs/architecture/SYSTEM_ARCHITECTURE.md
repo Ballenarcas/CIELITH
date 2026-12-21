@@ -18,9 +18,9 @@ Only the backend and the worker, which share one image and code base, talk to th
 | `main.py` | App factory: logging, error handlers, routers, `/api/v1` prefix |
 | `api/v1/` | HTTP layer only: routing, status codes, and the transaction commit |
 | `api/deps.py` | Auth dependencies: `CurrentUser`, `require_auth`, CSRF and Origin checks |
-| `modules/` | Business logic, framework-independent (`health`, `users`, `auth`, `tasks`, `search`, `conversations`, `memories`, `events`, `notifications`, `reminders`). Each module owns its `models`, `schemas` (Pydantic), `service` and `errors` |
+| `modules/` | Business logic, framework-independent (`health`, `users`, `auth`, `tasks`, `search`, `conversations`, `memories`, `events`, `notifications`, `reminders`, `audit`). Each module owns its `models`, `schemas` (Pydantic), `service` and `errors` |
 | `worker.py` | The background process: runs the jobs in `HANDLERS`. No model calls |
-| `cli.py` | Operator commands (`create-user`, `verify-provider`, `list-jobs`, `retry-job`; `seed-demo` and `simulate-event` for the demo) |
+| `cli.py` | Operator commands (`create-user`, `verify-provider`, `list-jobs`, `retry-job`, `verify-audit`; `seed-demo` and `simulate-event` for the demo) |
 | `demo.py` | Synthetic data and simulated events of the demo |
 | `core/` | Settings (pydantic-settings), logging (plain or JSON), error envelope, `utcnow` |
 | `database/` | SQLAlchemy engine, declarative `Base`, `get_db` session dependency |
@@ -38,7 +38,7 @@ Services only `flush()`; the caller commits once, when the whole operation has s
 
 ### Module dependencies
 
-`users` depends on no other module. `auth`, `tasks`, `conversations`, `memories` and `notifications` depend only on `users`; `search` uses `tasks`; `events` uses `notifications`, and `reminders` uses both. `app/ai` sits above the modules (it uses `conversations`, `memories`, `reminders`, `tasks` and `users`), and no module imports `app/ai`. Nothing depends back. Shared helpers live in `core/` or `database/`, never in a feature module.
+`users` and `audit` depend on no other module. `auth`, `tasks`, `conversations`, `memories` and `notifications` depend only on `users`; `search` uses `tasks`; `events` uses `notifications`, and `reminders` uses both. `app/ai` sits above the modules (it uses `conversations`, `memories`, `reminders`, `tasks` and `users`), and no module imports `app/ai`. Nothing depends back. Shared helpers live in `core/` or `database/`, never in a feature module.
 
 ### API routes
 
@@ -89,6 +89,7 @@ Errors use `{"error": {"code", "message"}}`. Only `model_not_verified` (422: the
 | `0011` | `events`, `jobs` |
 | `0012` | Quiet hours in `user_settings`; `jobs.urgent` |
 | `0013` | `reminders`, `notifications`; `reminder` allowed in `assistant_actions.entity` |
+| `0014` | `audit_log`, with its append-only trigger on PostgreSQL |
 
 ## Frontend (`apps/frontend/src`)
 

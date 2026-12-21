@@ -42,6 +42,7 @@ from app.ai.providers.base import ToolCall, ToolResult, ToolSpec
 from app.ai.schemas import ActionOut
 from app.core.config import get_settings
 from app.core.time import user_zone, utcnow
+from app.modules.audit import service as audit
 from app.modules.memories import service as memories
 from app.modules.memories.errors import MemoryNotFoundError
 from app.modules.memories.models import Memory
@@ -394,9 +395,15 @@ _LIMIT = {
 class _Tool:
     spec: ToolSpec
     args: type[BaseModel]
-    # A lookup returns its JSON result; a write tool (`write=True`) returns a `_Change`.
+    # A lookup (L0) returns its JSON result; a write tool returns a `_Change`.
     run: Callable[[Session, User, Any], Any]
-    write: bool = False
+    # The risk tier of ADR 0005: L0 reads, L1 changes, L2 deletes. Decided here, never by
+    # the model.
+    tier: str = "L0"
+
+    @property
+    def write(self) -> bool:
+        return self.tier != "L0"
 
 
 _TOOLS: dict[str, _Tool] = {
@@ -516,7 +523,7 @@ _WRITE_TOOLS: tuple[_Tool, ...] = (
         ),
         CreateTaskArgs,
         _create_task,
-        write=True,
+        tier="L1",
     ),
     _Tool(
         ToolSpec(
@@ -540,7 +547,7 @@ _WRITE_TOOLS: tuple[_Tool, ...] = (
         ),
         UpdateTaskArgs,
         _update_task,
-        write=True,
+        tier="L1",
     ),
     _Tool(
         ToolSpec(
@@ -550,7 +557,7 @@ _WRITE_TOOLS: tuple[_Tool, ...] = (
         ),
         IdArgs,
         _delete_task,
-        write=True,
+        tier="L2",
     ),
     _Tool(
         ToolSpec(
@@ -564,7 +571,7 @@ _WRITE_TOOLS: tuple[_Tool, ...] = (
         ),
         CreateMemoryArgs,
         _create_memory,
-        write=True,
+        tier="L1",
     ),
     _Tool(
         ToolSpec(
@@ -584,7 +591,7 @@ _WRITE_TOOLS: tuple[_Tool, ...] = (
         ),
         UpdateMemoryArgs,
         _update_memory,
-        write=True,
+        tier="L1",
     ),
     _Tool(
         ToolSpec(
@@ -612,7 +619,7 @@ _WRITE_TOOLS: tuple[_Tool, ...] = (
         ),
         CreateReminderArgs,
         _create_reminder,
-        write=True,
+        tier="L1",
     ),
     _Tool(
         ToolSpec(
@@ -622,7 +629,7 @@ _WRITE_TOOLS: tuple[_Tool, ...] = (
         ),
         IdArgs,
         _delete_reminder,
-        write=True,
+        tier="L2",
     ),
 )
 _TOOLS.update({tool.spec.name: tool for tool in _WRITE_TOOLS})
@@ -715,6 +722,17 @@ def _run_write(
                 operation=change.operation,
                 before=change.before,
                 after=change.after,
+            )
+            audit.record(
+                db,
+                user.id,
+                actor="assistant",
+                action=tool.spec.name,
+                tier=tool.tier,
+                outcome="executed",
+                entity=change.entity,
+                entity_id=change.entity_id,
+                args=args.model_dump(mode="json"),
             )
     except _ToolError as exc:
         return _error(str(exc))

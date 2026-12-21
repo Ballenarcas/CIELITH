@@ -19,6 +19,7 @@ from app.api.deps import get_catalog
 from app.core.config import get_settings
 from app.database.session import get_engine
 from app.demo import DEMO_EMAIL, DEMO_EVENT, seed_demo, simulate_event
+from app.modules.audit import service as audit
 from app.modules.events import queue
 from app.modules.users.service import UserExistsError, create_initial_user
 
@@ -138,6 +139,18 @@ def _simulate_event(args: argparse.Namespace) -> int:
     return 0
 
 
+def _verify_audit(args: argparse.Namespace) -> int:
+    with Session(get_engine()) as db:
+        count, broken, latest = audit.verify(db)
+    if broken is not None:
+        print(f"Error: the audit log is broken at entry {broken}.", file=sys.stderr)
+        print(f"The {count} entries before it are intact; the last of them is {latest}.")
+        return 1
+    # Kept somewhere else, the latest hash also shows if entries were removed from the end.
+    print(f"Audit log intact: {count} entries. Latest hash: {latest}")
+    return 0
+
+
 def _list_jobs(args: argparse.Namespace) -> int:
     with Session(get_engine()) as db:
         jobs = queue.list_needing_attention(db)
@@ -183,6 +196,8 @@ def main(argv: list[str] | None = None) -> int:
     event.add_argument("text", nargs="?", default=DEMO_EVENT, help="What happened.")
     event.add_argument("--id", help="The source's id; sending the same one twice does nothing.")
     event.set_defaults(func=_simulate_event)
+    verify_audit = sub.add_parser("verify-audit", help="Check that the audit log is intact.")
+    verify_audit.set_defaults(func=_verify_audit)
     jobs = sub.add_parser("list-jobs", help="List the background jobs that failed for good.")
     jobs.set_defaults(func=_list_jobs)
     retry = sub.add_parser("retry-job", help="Run a failed background job again.")
