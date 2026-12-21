@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - An append-only audit log of the assistant's changes and of every undo, chained by hashes. `app.cli verify-audit` checks it. It keeps no message content.
+- Risk tiers. The assistant can no longer delete anything by itself, and once it reads the calendar in a turn, every change it makes in that turn waits too. The request keeps the exact arguments, works once and expires after 15 minutes. For now it is approved through the API only: the cards in the chat come next.
 
 ## [0.2.0] - 2026-12-20
 
