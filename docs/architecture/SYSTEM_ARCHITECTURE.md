@@ -99,6 +99,7 @@ Errors use `{"error": {"code", "message"}}`. Only `model_not_verified` (422: the
 | `0014` | `audit_log`, with its append-only trigger on PostgreSQL |
 | `0015` | `approvals` |
 | `0016` | `mailboxes` and `emails` |
+| `0017` | Background model, its daily limit and the reservation of the chat in `ai_settings`; `usage_records.background` |
 
 ## Frontend (`apps/frontend/src`)
 

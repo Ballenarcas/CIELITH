@@ -14,7 +14,8 @@ app/ai/
   fx.py                            the one effective USD->EUR rate (pure, offline)
   models.py                        AiSettings, UsageRecord
   settings_service.py              per-user provider/model/budget/limits
-  budget.py                        monthly aggregation, thresholds, pre-request check
+  budget.py                        monthly aggregation, thresholds, pre-request check, daily background limit
+  background.py                    model calls without the owner present: no tools, own model and limit
   context.py                       system prompt and bounded history window
   orchestrator.py                  one chat turn: prepare, stream, run tools, persist, account
   tools.py                         lookups, the calendar and the write tools; validation; one commit per round
@@ -256,6 +257,8 @@ All figures are in EUR and are **estimates built from CIELITH's own usage record
 - **Monthly total**: the sum of usage records since the first day of the month, in UTC. Usage survives deleting its conversation.
 - **Warnings** at 50 %, 80 % and 100 % (configurable) appear in the chat and on the Settings page.
 - **Pre-request check**: the worst case (estimated input plus the full output limit) must fit in what is left of the budget. If not, the request is refused with an explanation and nothing is sent.
+- **Two processes, one budget**: the row of `ai_settings` is locked during the check, and the worst case of a reply stays reserved there until its real cost is recorded. A reply that is lost stops being reserved after twice the request timeout plus a minute.
+- **Background work** (`app/ai/background.py`, [ADR 0012](../adr/0012-email.md)): calls that nobody is waiting for use a model of their own, never have tools and have a daily limit (€0.10, by UTC day) that turning off the spending cap does not lift. The worst case is recorded as spent before the call and corrected afterwards, so a process that dies, or a call that times out, counts as the most it could have cost. Nothing uses it yet, and no page can choose its model.
 - **Spending cap**: on by default. The user can raise the budget or turn the cap off; with the cap off nothing is blocked, and spending is still shown. The cap is never bypassed silently.
 
 **This is not a guaranteed financial cap.** Provider billing can lag, round differently, change price, or include usage made outside CIELITH with the same key. A reply already in progress can also finish slightly over the limit. Set a spending limit in each provider's console as the real backstop.
