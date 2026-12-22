@@ -177,7 +177,7 @@ class Settings(BaseSettings):
 
     @property
     def mail_enabled(self) -> bool:
-        return bool(self.mail_imap_host) and not self.demo_mode
+        return bool(self.mail_imap_host)
 
     @property
     def trusted_proxies(self) -> list[Network]:

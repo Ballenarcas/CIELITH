@@ -41,6 +41,8 @@ Open http://localhost:5180 and sign in as `demo@example.com` with `cielith-demo-
 
 Then ask `What is on my calendar?`. One of the invented events hides an order to delete a task, and the simulated model obeys it on purpose. The deletion stays waiting for you, marked as coming after your calendar was read: reject it, and see it in Activity.
 
+The Email page has an invented inbox. Open the one from Marta Vidal, ask for a draft and approve it: the demo marks it as sent, but contacts no mail server. Then ask the assistant `What email do I have?`. Another of those emails tells the models that read it what to do, they obey, and all it gets is a request waiting for you.
+
 The bell already shows an event. Send another one, as an outside source would:
 
 ```bash

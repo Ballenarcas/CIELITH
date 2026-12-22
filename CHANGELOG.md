@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Drafts: on the Email page, tell the model chosen for email what to answer and edit what it writes, or write it yourself. It sees only that email, your name and your instructions, never your tasks or memories. Migration `0019` only adds a table.
 - Sending a reply over SMTP, off until you set `MAIL_SMTP_HOST`. You see the exact sender, recipient, subject and text and approve that; anything that changes afterwards needs a new approval. It only goes to the address of the email you answer, and warns you if that is not the sender's. Each approval is one attempt: if the outcome is unknown, it says so and never sends it again by itself. Migration `0020` adds a table and a column.
 - Files in a reply: attach up to 15 MB from your computer. No model sees them, the approval covers their exact content, and they are deleted from the database once sent or after 30 days. Migration `0021` adds a table and a column.
+- The demo has an invented inbox, and one of its emails tries to deceive the assistant. Email is sorted, drafted and approved as in the real one, but no mail server is contacted and nothing is sent.
 
 ## [0.3.0] - 2026-12-22
 

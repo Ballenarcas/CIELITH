@@ -60,6 +60,28 @@ services:
       backend: # it applies the migrations
         condition: service_healthy
 
+  # The real mail process with an invented inbox: in demo mode it opens no connection, and an
+  # approved reply is only written down as sent.
+  mail:
+    build:
+      context: ./apps/backend
+      dockerfile: ../../infra/docker/backend.Dockerfile
+    command: ["python", "-m", "app.mail_worker"]
+    environment:
+      DEMO_MODE: "true"
+      AI_DEFAULT_PROVIDER: mock
+      AI_PRICING_FILE: /srv/app/ai/pricing.demo.json
+      POSTGRES_HOST: database
+      POSTGRES_PASSWORD: demo-only-password
+      MAIL_IMAP_HOST: imap.invalid
+      MAIL_SMTP_HOST: smtp.invalid
+      MAIL_USERNAME: robin@example.com
+      MAIL_PASSWORD: unused
+      MAIL_USER_EMAIL: demo@example.com
+    depends_on:
+      backend: # it applies the migrations and creates the account
+        condition: service_healthy
+
   frontend:
     build:
       context: ./apps/frontend

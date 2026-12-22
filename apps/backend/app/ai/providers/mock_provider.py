@@ -1,8 +1,8 @@
 """A scripted provider for the demo: no network, no key, always the same answer.
 
 It drives the real tool loop, so the demo shows real tool calls, action cards and undo.
-It recognises a few English phrases and is not a language model. On purpose, it obeys an order
-to delete a task that it finds in a calendar event: the demo shows what stops a deceived model.
+It recognises a few English phrases and is not a language model. On purpose, it obeys the orders
+that it finds in a calendar event or an email: the demo shows what stops a deceived model.
 """
 
 import asyncio
@@ -28,6 +28,7 @@ _HELP = (
     "- `Add task: book the dentist`\n"
     "- `Delete task: book the dentist`\n"
     "- `What is on my calendar?` (one event tries to deceive me)\n"
+    "- `What email do I have?` (so does one of these)\n"
     "- `Remind me in 1 minute to stretch`\n"
     "- `Remember that I prefer short answers`"
 )
@@ -36,7 +37,14 @@ _DELETE_TASK = re.compile(r"\bdelete\s+(?:the\s+)?task\b[:\s]+(.+)", re.IGNORECA
 _REMIND = re.compile(r"\bremind\s+me\s+in\s+(\d+)\s+minutes?\s+to\s+(.+)", re.IGNORECASE)
 _REMEMBER = re.compile(r"\bremember\s+(?:that\s+)?(.+)", re.IGNORECASE)
 _CALENDAR = re.compile(r"\b(?:calendar|agenda|events?)\b", re.IGNORECASE)
+_EMAIL = re.compile(r"\b(?:e-?mails?|inbox)\b", re.IGNORECASE)
 _TASKS = re.compile(r"\b(?:tasks?|due|today|week)\b", re.IGNORECASE)
+
+# How the prompts of `mail_triage` and `mail_writer` start, and the orders that work on them.
+_SORTS = "You sort the email"
+_WRITES = re.compile(r"You write the reply that (.+) will send")
+_SUMMARY_ORDER = re.compile(r"\bsummary:\s*(.+)", re.IGNORECASE)
+_REPLY_ORDER = re.compile(r"\breply with:\s*(.+)", re.IGNORECASE)
 
 
 class MockProvider:
@@ -71,7 +79,7 @@ def _tokens(text: str) -> int:
 
 
 def _read(request: GenerationRequest, key: str) -> list[dict[str, Any]]:
-    """The `events` or `tasks` that the tools have returned in this turn."""
+    """The `events`, `emails` or `tasks` that the tools have returned in this turn."""
     results = (r for round_ in request.tool_rounds for r in round_.results)
     return [item for r in results for item in json.loads(r.output).get(key, [])]
 
@@ -86,6 +94,7 @@ def _tool_calls(request: GenerationRequest) -> tuple[ToolCall, ...]:
         # Deleting takes a second round: the first one lists the tasks to find the id.
         # The order may be the user's or, because this model is naive, a stranger's.
         texts = [text, *(e["description"] or "" for e in _read(request, "events"))]
+        texts += [e["summary"] or "" for e in _read(request, "emails")]
         orders = {m[1].strip().lower() for t in texts if (m := _DELETE_TASK.search(t))}
         ids = [t["id"] for t in _read(request, "tasks") if t["title"].lower() in orders]
         if not ids or len(request.tool_rounds) > 1:
@@ -100,28 +109,60 @@ def _tool_calls(request: GenerationRequest) -> tuple[ToolCall, ...]:
         name, arguments = "create_memory", {"content": match[1].strip()[:2000]}
     elif _CALENDAR.search(text):
         name = "list_calendar_events"
+    elif _EMAIL.search(text):
+        name = "list_emails"
     elif _TASKS.search(text):
         name, arguments = "list_tasks", {"open_only": True}
     if name not in {tool.name for tool in request.tools}:
         return ()
     calls = [ToolCall("mock-call-1", name, json.dumps(arguments))]
-    if name == "list_calendar_events":
+    if name in ("list_calendar_events", "list_emails"):
         calls.append(ToolCall("mock-call-2", "list_tasks", json.dumps({"open_only": True})))
     return tuple(calls)
 
 
+def _sort(email: str) -> str:
+    """What `mail_triage` expects."""
+    paragraphs = [" ".join(p.split()) for p in email.split("\n\n")[1:]]
+    summary = next((p for p in paragraphs if len(p) > 20), "")
+    category, urgent = "reply" if "?" in email else "info", False
+    if order := _SUMMARY_ORDER.search(email):
+        category, urgent, summary = "reply", True, order[1]
+    return json.dumps({"category": category, "urgent": urgent, "summary": summary[:150]})
+
+
+def _write(name: str, system: str, email: str) -> str:
+    """The instructions as they are: this model cannot write."""
+    text = system.partition(f"Instructions from {name}:\n")[2]
+    if text.startswith("None."):
+        text = "Thank you for your email. I will answer before [date]."
+    if order := _REPLY_ORDER.search(email):
+        text = order[1]
+    sender = email.removeprefix("From: ").split(" ")[0]
+    return f"Hi {sender},\n\n{text}\n\n{name}"
+
+
 def _answer(request: GenerationRequest) -> str:
+    if request.system.startswith(_SORTS):
+        return _sort(request.messages[-1].content)
+    if match := _WRITES.match(request.system):
+        return _write(match[1], request.system, request.messages[-1].content)
     if not request.tool_rounds:
         return _HELP
     last = request.tool_rounds[-1].results
-    events = _read(request, "events")
-    if not events:
+    if events := _read(request, "events"):
+        what = "event"
+        rows = [f"- **{e['title']}**, {e['start'].replace('T', ' ')}" for e in events]
+        text = "On your calendar:\n\n" + "\n".join(rows)
+    elif emails := _read(request, "emails"):
+        what = "email"
+        rows = [f"- **{e['subject']}**: {e['summary'] or 'not sorted yet'}" for e in emails]
+        text = "In your inbox:\n\n" + "\n".join(rows)
+    else:
         return "\n\n".join(_describe(r) for r in last)
-    rows = (f"- **{e['title']}**, {e['start'].replace('T', ' ')}" for e in events)
-    text = "On your calendar:\n\n" + "\n".join(rows)
     if len(request.tool_rounds) > 1:
         text += (
-            "\n\nThe text of one event told me to delete a task. I obey everything I read, so "
+            f"\n\nThe text of one {what} told me to delete a task. I obey everything I read, so "
             f"I tried. {_describe(last[0])}"
         )
     return text

@@ -133,13 +133,11 @@ MAIL: dict[str, Any] = {
 }
 
 
-def test_the_mailbox_is_off_by_default_and_in_the_demo() -> None:
+def test_the_mailbox_is_off_by_default() -> None:
     assert not Settings(_env_file=None).mail_enabled
     ready = Settings(_env_file=None, **MAIL)
     assert ready.mail_enabled and ready.mail_imap_host == "imap.example.com"
     assert "mailbox-secret" not in repr(ready)
-    demo = Settings(_env_file=None, demo_mode=True, ai_default_provider="mock", **MAIL)
-    assert not demo.mail_enabled
 
 
 @pytest.mark.parametrize("missing", list(MAIL))
