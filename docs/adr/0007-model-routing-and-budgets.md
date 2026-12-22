@@ -2,6 +2,7 @@
 
 - **Status:** accepted, 2026-12-16
 - **Delivered in:** v0.5.0
+- **Amended by:** [0012](0012-email.md) (the daily cap for autonomous work arrives in v0.4.0)
 
 ## Context
 
