@@ -17,12 +17,22 @@ from datetime import time as clock_time
 
 import pytest
 from alembic.config import Config
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session
 
 from alembic import command
+from app.ai import actions, approvals, tools
+from app.ai.errors import ApprovalAlreadyDecidedError
+from app.ai.models import Approval, AssistantAction
+from app.ai.pricing import load_catalog
+from app.ai.providers.base import ToolCall
+from app.ai.settings_service import get_ai_settings
+from app.core.config import get_settings
 from app.core.time import utcnow
 from app.database.session import get_engine, get_session_opener
+from app.modules.audit import service as audit
+from app.modules.conversations import service as conversations
+from app.modules.conversations.models import Conversation
 from app.modules.events import queue
 from app.modules.events.models import Job
 from app.modules.events.service import enqueue
@@ -423,6 +433,29 @@ def test_simultaneous_deliveries_store_one_event_and_one_job(pg: None) -> None:
         assert db.scalar(text("SELECT count(*) FROM jobs")) == 0
 
 
+def test_first_requests_together_create_the_ai_settings_once(pg: None) -> None:
+    n = 8
+    config = get_settings()
+    catalog = load_catalog(config.ai_pricing_file)
+    with Session(get_engine()) as db:
+        user_id = create_initial_user(
+            db, email="settings@example.com", password=PASSWORD, display_name="S"
+        ).id
+        db.commit()
+    barrier = threading.Barrier(n)
+
+    def first_visit(_: int) -> str:
+        with Session(get_engine()) as db:
+            user = db.get_one(User, user_id)
+            barrier.wait(timeout=30)
+            model = get_ai_settings(db, user, config, catalog).model
+            db.commit()
+            return model
+
+    with ThreadPoolExecutor(n) as pool:
+        assert len(set(pool.map(first_visit, range(n)))) == 1
+
+
 def add_jobs(count: int) -> None:
     with Session(get_engine()) as db:
         user = create_initial_user(
@@ -555,3 +588,110 @@ def test_two_workers_with_the_same_reminder_create_one_notice(pg: None) -> None:
         mark_read(db, owner, [items[0].id])
         assert list_notifications(db, owner, limit=20, offset=0)[2] == 0
         assert set(db.scalars(select(Job.status))) == {"done"}
+
+
+def test_the_audit_log_rejects_changes_and_chains_simultaneous_writers(pg: None) -> None:
+    with Session(get_engine()) as db:
+        owner = create_initial_user(db, email="a@example.com", password=PASSWORD, display_name="A")
+        db.commit()
+        owner_id = owner.id
+
+    def write(number: int) -> None:
+        with Session(get_engine()) as db:
+            audit.record(db, owner_id, actor="owner", action=f"w{number}", outcome="executed")
+            time.sleep(0.05)  # hold the transaction open, so the writers overlap
+            db.commit()
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(write, range(16)))
+    with Session(get_engine()) as db:
+        count, broken, _ = audit.verify(db)
+        assert (count, broken) == (16, None)
+
+    for statement in (
+        "UPDATE audit_log SET outcome = 'denied'",
+        "DELETE FROM audit_log",
+        "TRUNCATE audit_log",
+    ):
+        with Session(get_engine()) as db, pytest.raises(Exception, match="append-only"):
+            db.execute(text(statement))
+    with Session(get_engine()) as db:
+        assert audit.verify(db)[0] == 16
+
+
+def _chat_with_proposals(count: int) -> tuple[uuid.UUID, uuid.UUID, list[tuple[uuid.UUID, str]]]:
+    """An owner, a chat and tasks the assistant asked to create after reading the calendar."""
+    with Session(get_engine()) as db:
+        owner = create_initial_user(db, email="a@example.com", password=PASSWORD, display_name="A")
+        chat = conversations.create_conversation(db, owner)
+        db.commit()
+        done = tools.Round("calendar")
+        for number in range(count):
+            call = ToolCall("c", "create_task", f'{{"title":"T{number}"}}')
+            assert "needs_approval" in tools.run_tool(db, owner, call, chat.id, done)
+        db.commit()
+        return owner.id, chat.id, [(a.id, a.args_hash) for a in done.approvals]
+
+
+def test_simultaneous_approvals_make_the_change_once(pg: None) -> None:
+    owner_id, _, [(approval_id, args_hash)] = _chat_with_proposals(1)
+    together = threading.Barrier(6)
+
+    def approve(_: int) -> str:
+        with Session(get_engine()) as db:
+            owner = db.get_one(User, owner_id)
+            together.wait(10)
+            try:
+                approval = tools.approve(db, owner, approval_id, args_hash)[0]
+            except ApprovalAlreadyDecidedError:
+                return "refused"
+            time.sleep(0.1)  # the others are waiting for this one by now
+            db.commit()
+            return approval.status
+
+    with ThreadPoolExecutor(6) as pool:
+        assert sorted(pool.map(approve, range(6))) == ["approved"] + ["refused"] * 5
+    with Session(get_engine()) as db:
+        assert list(db.scalars(select(Task.title))) == ["T0"]
+        assert db.scalars(select(Approval.action_id)).one() is not None
+
+
+def test_approving_undoing_and_ending_a_reply_at_once_do_not_deadlock(pg: None) -> None:
+    owner_id, chat_id, proposals = _chat_with_proposals(24)
+
+    def approve_and_undo(proposal: tuple[uuid.UUID, str]) -> None:
+        with Session(get_engine()) as db:
+            owner = db.get_one(User, owner_id)
+            _, action, error = tools.approve(db, owner, *proposal)
+            assert action is not None and error is None
+            action_id = action.id
+            db.commit()
+            actions.undo_action(db, owner, action_id)
+            db.commit()
+
+    def write(number: int) -> None:
+        call = ToolCall("c", "create_task", f'{{"title":"Direct {number}"}}')
+        outcome = tools.run_tools(get_session_opener(), owner_id, [call, call], chat_id)
+        assert len(outcome.actions) == 2, outcome.results
+
+    def end_reply(_: int) -> None:
+        with Session(get_engine()) as db:
+            chat = db.get_one(Conversation, chat_id)
+            message = conversations.add_message(db, chat, role="assistant", content="Hi")
+            ids = [approval_id for approval_id, _ in proposals]
+            db.execute(update(Approval).where(Approval.id.in_(ids)).values(message_id=message.id))
+            db.execute(update(AssistantAction).values(message_id=message.id))
+            db.commit()
+
+    with ThreadPoolExecutor(8) as pool:
+        jobs = [pool.submit(approve_and_undo, proposal) for proposal in proposals]
+        jobs += [pool.submit(write, number) for number in range(12)]
+        jobs += [pool.submit(end_reply, number) for number in range(12)]
+        for job in jobs:
+            job.result(30)
+    with Session(get_engine()) as db:
+        owner = db.get_one(User, owner_id)
+        assert db.query(Task).count() == 24  # the direct ones: the approved were undone
+        page, total = approvals.list_approvals(db, owner, chat_id, limit=50, offset=0)
+        assert total == 24 and {a.status for a in page} == {"approved"}
+        assert audit.verify(db)[1] is None

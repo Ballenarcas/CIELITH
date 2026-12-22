@@ -1,7 +1,8 @@
 import { vi } from 'vitest'
 
 import type { AiModel, AiSettings, Budget } from '@/features/ai/api'
-import type { Action, Conversation, Message } from '@/features/chat/api'
+import type { Activity } from '@/features/activity/api'
+import type { Action, Approval, Conversation, Message } from '@/features/chat/api'
 import type { Memory } from '@/features/memory/api'
 import type { Notification } from '@/features/notifications/api'
 import type { Task } from '@/features/tasks/api'
@@ -88,6 +89,38 @@ export function chatAction(overrides: Partial<Action> & { conversation_id: strin
     fields: [],
     created_at: STAMP.created_at,
     undone_at: null,
+    ...overrides,
+  }
+}
+
+export function chatApproval(overrides: Partial<Approval> & { conversation_id: string }): Approval {
+  return {
+    id: crypto.randomUUID(),
+    message_id: null,
+    action_id: null,
+    tool: 'delete_task',
+    tier: 'L2',
+    provenance: 'owner',
+    label: 'Buy milk',
+    args: { id: crypto.randomUUID() },
+    args_hash: 'a'.repeat(64),
+    status: 'pending',
+    created_at: new Date().toISOString(),
+    expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
+    decided_at: null,
+    ...overrides,
+  }
+}
+
+export function activity(overrides: Partial<Activity> & { seq: number }): Activity {
+  return {
+    actor: 'assistant',
+    action: 'create_task',
+    outcome: 'executed',
+    provenance: 'owner',
+    entity: 'task',
+    label: 'Buy milk',
+    created_at: STAMP.created_at,
     ...overrides,
   }
 }
@@ -251,6 +284,12 @@ interface Seed {
   conversations?: Conversation[]
   messages?: Message[]
   actions?: Action[]
+  /** Newest first, like the server. */
+  activity?: Activity[]
+  logIntact?: boolean
+  approvals?: Approval[]
+  /** Changes the next reply asks for, streamed before its text. */
+  replyApprovals?: Partial<Approval>[]
   /** Changes the fake assistant makes on every reply (streamed as `action` events). */
   replyActions?: Pick<Action, 'entity' | 'operation' | 'label' | 'fields'>[]
   aiSettings?: AiSettings
@@ -302,6 +341,7 @@ export function fakeApi(
     conversations: [...(seed.conversations ?? [])],
     messages: [...(seed.messages ?? [])],
     actions: [...(seed.actions ?? [])],
+    approvals: [...(seed.approvals ?? [])],
     aiSettings: seed.aiSettings ?? aiSettings(),
     budget: seed.budget ?? budget(),
     settings: AUTH.settings,
@@ -428,6 +468,8 @@ export function fakeApi(
     db.messages.push(answer)
     const made = (seed.replyActions ?? []).map((a) => chatAction({ conversation_id: id, ...a }))
     db.actions.push(...made.map((a) => ({ ...a, message_id: answer.id })))
+    const asks = (seed.replyApprovals ?? []).map((a) => chatApproval({ conversation_id: id, ...a }))
+    db.approvals.push(...asks.map((a) => ({ ...a, message_id: answer.id })))
     return sse([
       [
         'message_started',
@@ -439,10 +481,51 @@ export function fakeApi(
         },
       ],
       ...made.map((a): [string, unknown] => ['action', a]),
+      ...asks.map((a): [string, unknown] => ['approval', a]),
       ...replyChunks.map((text): [string, unknown] => ['content_delta', { text }]),
       ['usage', { cost: 0.01 }],
       ['message_completed', { message: answer, truncated: false, budget: db.budget }],
     ])
+  }
+
+  function approvals(call: Call): Response {
+    // GET /ai/approvals?conversation_id, POST /ai/approvals/{id}/approve|deny
+    const [, , , id, decision] = call.path.split('/')
+    if (id === undefined) {
+      const wanted = call.url.searchParams.get('conversation_id')
+      return page(
+        db.approvals.filter((a) => a.conversation_id === wanted),
+        call.url,
+      )
+    }
+    const index = db.approvals.findIndex((a) => a.id === id)
+    const found = db.approvals[index]
+    if (!found) return notFound()
+    if (found.status !== 'pending') {
+      const message = 'This request was already decided.'
+      return json({ error: { code: 'approval_already_decided', message } }, 409)
+    }
+    let action: Action | null = null
+    if (decision === 'approve') {
+      if ((call.body as { args_hash?: string }).args_hash !== found.args_hash) {
+        return json({ error: { code: 'approval_mismatch', message: 'Not what you saw.' } }, 409)
+      }
+      action = chatAction({
+        conversation_id: found.conversation_id,
+        message_id: found.message_id,
+        operation: 'delete',
+        label: found.label ?? '',
+      })
+      db.actions.push(action)
+    }
+    const approval: Approval = {
+      ...found,
+      status: action ? 'approved' : 'denied',
+      action_id: action?.id ?? null,
+      decided_at: STAMP.created_at,
+    }
+    db.approvals[index] = approval
+    return json({ approval, action, error: null })
   }
 
   function actions(call: Call): Response {
@@ -503,6 +586,11 @@ export function fakeApi(
     }
     if (call.path === '/health') return Promise.resolve(json({ status: 'ok', database: 'up' }))
     if (call.path === '/search') return Promise.resolve(search(url.searchParams.get('q') ?? ''))
+    if (call.path === '/ai/activity') return Promise.resolve(page(seed.activity ?? [], url))
+    if (call.path === '/ai/activity/check') {
+      return Promise.resolve(json({ intact: seed.logIntact ?? true }))
+    }
+    if (call.path.startsWith('/ai/approvals')) return Promise.resolve(approvals(call))
     if (call.path.startsWith('/ai/actions')) return Promise.resolve(actions(call))
     if (call.path === '/ai/usage') return Promise.resolve(json(db.budget))
     if (call.path === '/ai/settings') {

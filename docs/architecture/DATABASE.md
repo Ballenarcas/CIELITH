@@ -189,6 +189,46 @@ Creating one also creates its job, `urgent` because the user chose the time: qui
 ### `notifications` (revision `0013`)
 `id` UUID PK · `user_id` FK to `users` (`CASCADE`) · `kind` varchar(32): `reminder`, `job_failed` or, in the demo, `simulated_event` · `text` varchar(500) · `created_at` timestamptz, index `(user_id, created_at)` · `read_at` timestamptz, null while unread. Nothing deletes old ones.
 
+### `audit_log` (revision `0014`)
+What the agent decided ([ADR 0006](../adr/0006-append-only-audit-log.md), [ADR 0011](../adr/0011-v0-3-scope.md)). Rows are only added: on PostgreSQL a trigger rejects `UPDATE`, `DELETE` and `TRUNCATE`.
+
+| Column | Type | Notes |
+|---|---|---|
+| `seq` | integer | PK, the order of the chain |
+| `user_id` | UUID | indexed; no foreign key, so deleting a user never touches the log |
+| `actor` | varchar(16) | `assistant` or `owner` |
+| `action` | varchar(64) | the tool name, or `undo` |
+| `tier` | varchar(2), null | `L0`, `L1` or `L2`; null for what the owner does directly |
+| `provenance` | varchar(16) | `owner`, or the external content the turn had read: `calendar` |
+| `approval_id` | UUID, null | ties together the entries of one approval; no foreign key |
+| `outcome` | varchar(16) | `executed`, `proposed`, `approved`, `denied`, `expired` (tried too late), `blocked` (the hash did not match) or `failed` |
+| `entity`, `entity_id` | varchar(16), UUID, null | what changed; no foreign key |
+| `args_hash` | varchar(64), null | SHA-256, in canonical JSON, of the validated arguments that were sent. The arguments themselves are not kept, but a short one could be guessed by hashing candidates |
+| `created_at` | timestamptz | |
+| `prev_hash`, `hash` | varchar(64) | the previous entry's hash (64 zeros for the first) and SHA-256 of this entry's fields with it. `hash` is unique |
+
+An entry is written in the same transaction as the change it records, so a change that is rolled back leaves no entry. On PostgreSQL a transaction-level advisory lock lets one writer chain at a time. Lookups and refused undos are not logged.
+
+`docker compose exec backend python -m app.cli verify-audit` recomputes every hash. It says where the chain breaks, or prints the latest hash; keeping that hash elsewhere also reveals entries removed from the end.
+
+### `approvals` (revision `0015`)
+Changes the assistant asked for that run only if the owner approves them ([ADR 0005](../adr/0005-risk-tiers-and-approvals.md)).
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID | PK |
+| `user_id` | UUID | FK to `users`, `ON DELETE CASCADE`, indexed |
+| `conversation_id` | UUID | FK to `conversations`, `ON DELETE CASCADE`, indexed with `created_at` |
+| `message_id` | UUID, null | the reply that asked; FK, `ON DELETE SET NULL` |
+| `action_id` | UUID, null | the change it made, which can be undone; FK to `assistant_actions`, `ON DELETE SET NULL` |
+| `tool`, `tier`, `provenance` | varchar | as in `audit_log` |
+| `label` | text, null | the name of the item when it was asked; null for a new item |
+| `args`, `args_hash` | JSON, varchar(64) | exactly what runs, and its hash |
+| `status` | varchar(16) | `pending`, `approved`, `denied`, `expired` or `failed` (approved, but it no longer applied) |
+| `created_at`, `expires_at`, `decided_at` | timestamptz | it expires 15 minutes after it is created |
+
+A pending row past `expires_at` is shown as `expired`; the column changes only if someone tries to decide it. A row is decided once. `audit_log` keeps the decision when the conversation is deleted.
+
 ## Initial-user invariant
 
 `create_initial_user` takes a transaction-scoped PostgreSQL advisory lock (`pg_advisory_xact_lock`) before counting users, so concurrent bootstraps run one at a time and all but the first are refused. A unique constraint was not used because "only one user" must not be baked into the schema once multi-user arrives. Tested with 8 simultaneous attempts (`tests/integration/test_postgres.py`).

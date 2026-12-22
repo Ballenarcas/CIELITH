@@ -17,6 +17,7 @@ from app.ai.errors import ActionAlreadyUndoneError, ActionConflictError, ActionN
 from app.ai.models import AssistantAction
 from app.ai.schemas import ActionOut
 from app.core.time import utcnow
+from app.modules.audit import service as audit
 from app.modules.conversations import service as conversations
 from app.modules.memories import service as memories
 from app.modules.memories.errors import MemoryNotFoundError
@@ -86,7 +87,7 @@ def record(
     return action
 
 
-def _label(entity: str, shown: dict[str, Any]) -> str:
+def label(entity: str, shown: dict[str, Any]) -> str:
     if entity == "task":  # titles are short: shown whole
         return str(shown.get("title") or "")
     if entity == "reminder":  # with its local time, so a wrong one is seen at once
@@ -111,7 +112,7 @@ def to_out(action: AssistantAction) -> ActionOut:
             "entity": action.entity,
             "entity_id": action.entity_id,
             "operation": action.operation,
-            "label": _label(action.entity, shown),
+            "label": label(action.entity, shown),
             "fields": fields,
             "created_at": action.created_at,
             "undone_at": action.undone_at,
@@ -186,6 +187,7 @@ _UNDO = {"create": _undo_create, "update": _undo_update, "delete": _undo_delete}
 
 def undo_action(db: Session, user: User, action_id: uuid.UUID) -> AssistantAction:
     """Undo one action, or refuse rather than overwrite newer work. Flushes; the caller commits."""
+    audit.lock(db)
     action: AssistantAction | None = db.scalar(
         scope_to_owner(select(AssistantAction), AssistantAction.user_id, user)
         .where(AssistantAction.id == action_id)
@@ -198,4 +200,14 @@ def undo_action(db: Session, user: User, action_id: uuid.UUID) -> AssistantActio
     _UNDO[action.operation](db, user, action)
     action.undone_at = utcnow()
     db.flush()
+    audit.record(
+        db,
+        user.id,
+        actor="owner",
+        action="undo",
+        outcome="executed",
+        entity=action.entity,
+        entity_id=action.entity_id,
+        args={"action_id": str(action.id)},
+    )
     return action

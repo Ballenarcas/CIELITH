@@ -31,7 +31,7 @@ export function MemoryPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Memory"
-        description="What the assistant knows about you in every conversation. Pinned memories are added to its context; it can read them but never change them."
+        description="What the assistant knows about you in every conversation. Pinned memories are added to its context; it can save and edit memories, and you can undo it from the chat."
       />
 
       <NewMemoryForm />

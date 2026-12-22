@@ -1,7 +1,7 @@
 import uuid
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -165,3 +165,57 @@ class ActionOut(BaseModel):
     fields: list[str]
     created_at: UtcDatetime
     undone_at: UtcDatetime | None
+
+
+class ApprovalOut(BaseModel):
+    """A change that waits, or waited, for the owner. `args` is exactly what runs if approved."""
+
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    conversation_id: uuid.UUID
+    message_id: uuid.UUID | None
+    action_id: uuid.UUID | None
+    tool: str
+    tier: Literal["L0", "L1", "L2"]
+    # What the turn had read before asking: only the owner's words, or external content.
+    provenance: Literal["owner", "calendar"]
+    label: str | None
+    args: dict[str, Any]
+    args_hash: str
+    status: Literal["pending", "approved", "denied", "expired", "failed"]
+    created_at: UtcDatetime
+    expires_at: UtcDatetime
+    decided_at: UtcDatetime | None
+
+
+class ActivityOut(BaseModel):
+    """One entry of the audit log, with the name of the item if it is still known."""
+
+    model_config = ConfigDict(from_attributes=True)
+    seq: int
+    actor: Literal["assistant", "owner"]
+    action: str  # a tool name, or undo
+    outcome: str
+    provenance: str
+    entity: str | None
+    label: str | None = None
+    created_at: UtcDatetime
+
+
+class ActivityCheckOut(BaseModel):
+    intact: bool
+
+
+class ApprovalConfirm(BaseModel):
+    """The hash of the arguments the owner saw."""
+
+    model_config = ConfigDict(extra="forbid")
+    args_hash: str = Field(min_length=64, max_length=64)
+
+
+class ApprovalDecisionOut(BaseModel):
+    approval: ApprovalOut
+    # What it changed; null when it was denied or could not be done.
+    action: ActionOut | None = None
+    # Why it could not be done.
+    error: str | None = None

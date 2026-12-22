@@ -3,7 +3,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
-from app.ai import actions, budget
+from app.ai import actions, activity, approvals, budget, tools
+from app.ai.errors import ApprovalRefusedError
 from app.ai.models import (
     MAX_BUDGET_EUR,
     MAX_OUTPUT_TOKENS,
@@ -15,8 +16,13 @@ from app.ai.pricing import Catalog, ModelPrice
 from app.ai.providers.registry import ProviderRegistry, get_provider_registry
 from app.ai.schemas import (
     ActionOut,
+    ActivityCheckOut,
+    ActivityOut,
     AiSettingsOut,
     AiSettingsUpdate,
+    ApprovalConfirm,
+    ApprovalDecisionOut,
+    ApprovalOut,
     BudgetOut,
     FxOut,
     ModelOut,
@@ -32,6 +38,7 @@ from app.ai.settings_service import (
 from app.api.deps import CurrentUser, DbDep, Limit, Offset, SettingsDep, get_catalog
 from app.core.config import Settings
 from app.core.schemas import Page
+from app.modules.audit import service as audit
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -164,5 +171,66 @@ def list_actions(
 def undo_action(action_id: uuid.UUID, user: CurrentUser, db: DbDep) -> ActionOut:
     action = actions.undo_action(db, user, action_id)
     out = actions.to_out(action)
+    db.commit()
+    return out
+
+
+@router.get("/approvals", response_model=Page[ApprovalOut])
+def list_approvals(
+    conversation_id: Annotated[uuid.UUID, Query()],
+    user: CurrentUser,
+    db: DbDep,
+    limit: Limit = 50,
+    offset: Offset = 0,
+) -> Page[ApprovalOut]:
+    """What the assistant asked to do in one conversation, decided or not, oldest first."""
+    items, total = approvals.list_approvals(db, user, conversation_id, limit=limit, offset=offset)
+    return Page(items=[approvals.to_out(a) for a in items], total=total, limit=limit, offset=offset)
+
+
+@router.get("/activity", response_model=Page[ActivityOut])
+def list_activity(
+    user: CurrentUser, db: DbDep, limit: Limit = 50, offset: Offset = 0
+) -> Page[ActivityOut]:
+    """What the assistant did or asked to do and what the owner decided, newest first."""
+    items, total = activity.list_activity(db, user, limit=limit, offset=offset)
+    return Page(items=items, total=total, limit=limit, offset=offset)
+
+
+@router.get("/activity/check", response_model=ActivityCheckOut)
+def check_activity(user: CurrentUser, db: DbDep) -> ActivityCheckOut:
+    """Whether the whole audit log still matches its hashes."""
+    # shortcut: reads every entry each time, keep the last checked one when the log is large.
+    _, broken, _ = audit.verify(db)
+    return ActivityCheckOut(intact=broken is None)
+
+
+@router.post("/approvals/{approval_id}/approve", response_model=ApprovalDecisionOut)
+def approve(
+    approval_id: uuid.UUID, body: ApprovalConfirm, user: CurrentUser, db: DbDep
+) -> ApprovalDecisionOut:
+    """Run the change, if the hash is that of the arguments the owner saw."""
+    try:
+        approval, action, error = tools.approve(db, user, approval_id, body.args_hash)
+    except ApprovalRefusedError:
+        db.commit()  # keeps the log entry of the refusal
+        raise
+    out = ApprovalDecisionOut(
+        approval=approvals.to_out(approval),
+        action=actions.to_out(action) if action is not None else None,
+        error=error,
+    )
+    db.commit()
+    return out
+
+
+@router.post("/approvals/{approval_id}/deny", response_model=ApprovalDecisionOut)
+def deny(approval_id: uuid.UUID, user: CurrentUser, db: DbDep) -> ApprovalDecisionOut:
+    try:
+        approval = approvals.deny(db, user, approval_id)
+    except ApprovalRefusedError:
+        db.commit()
+        raise
+    out = ApprovalDecisionOut(approval=approvals.to_out(approval))
     db.commit()
     return out

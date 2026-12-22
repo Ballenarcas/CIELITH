@@ -13,6 +13,7 @@ from app.ai.providers.registry import get_provider_registry
 from app.core.config import get_settings
 from app.database.session import Base, get_db, get_session_opener
 from app.main import create_app
+from app.modules.audit import models as _audit_models  # noqa: F401
 from app.modules.auth import models as _auth_models  # noqa: F401
 from app.modules.auth.service import get_login_limiter
 from app.modules.conversations import models as _conversation_models  # noqa: F401

@@ -21,7 +21,7 @@ from app.modules.reminders import service as reminders
 from app.modules.reminders.models import Reminder
 from app.modules.users.models import User
 from app.modules.users.service import get_settings_for
-from tests.test_ai_actions import act, undo
+from tests.test_ai_actions import act, act_approved, undo
 from tests.test_ai_tools import run
 
 NOTIFICATIONS = "/api/v1/notifications"
@@ -41,7 +41,12 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Any:
     """Set the time that the tools and the worker see."""
 
     def set_to(now: datetime) -> None:
-        for module in ("ai.tools", "modules.events.queue", "modules.reminders.service"):
+        for module in (
+            "ai.tools",
+            "modules.events.queue",
+            "modules.events.service",
+            "modules.reminders.service",
+        ):
             monkeypatch.setattr(f"app.{module}.utcnow", lambda: now)
 
     set_to(NOW)
@@ -144,8 +149,8 @@ def test_undoing_a_deletion_brings_the_reminder_back_even_if_its_time_passed(
     missed: bool,
 ) -> None:
     made = act(db, user, convo, "create_reminder", {"text": "Back", "in_minutes": 5})
-    gone = act(db, user, convo, "delete_reminder", {"id": made["reminder"]["id"]})
-    assert gone["deleted"]["text"] == "Back"
+    gone = act_approved(db, user, convo, "delete_reminder", {"id": made["reminder"]["id"]})
+    assert gone["label"] == "Back, 2026-12-20 22:35"
     if missed:
         clock(NOW + timedelta(minutes=5))
         assert work(db) == 1 and notices(db) == []

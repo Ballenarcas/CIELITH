@@ -26,6 +26,9 @@ services:
       DEMO_MODE: "true"
       AI_DEFAULT_PROVIDER: mock
       AI_PRICING_FILE: /srv/app/ai/pricing.demo.json
+      # An invented calendar with an attack inside; in demo mode the link is never opened.
+      CALENDAR_ICS_URL: https://calendar.invalid/demo.ics
+      CALENDAR_ICS_USER_EMAIL: demo@example.com
       ALLOWED_ORIGINS: http://localhost:5180,http://127.0.0.1:5180
       POSTGRES_HOST: database
       POSTGRES_PASSWORD: demo-only-password

@@ -12,6 +12,9 @@ from http.client import HTTPMessage
 from typing import IO
 from zoneinfo import ZoneInfo
 
+from app.core.config import get_settings
+from app.demo import demo_ics
+
 MAX_BYTES = 2_000_000
 TIMEOUT_SECONDS = 10.0
 
@@ -49,6 +52,8 @@ class _HttpsOnlyRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def fetch_ics(url: str) -> str:
+    if get_settings().demo_mode:
+        return demo_ics()  # the demo never reaches the network, whatever the link is
     if not url.lower().startswith("https://"):
         raise CalendarError("The calendar link must be https.")
     try:

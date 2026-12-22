@@ -4,6 +4,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
+The assistant asks before it does anything risky, and a log shows what it did and what you decided.
+
+To upgrade, back up the database, pull and run `docker compose up --build -d`, then `docker compose exec backend alembic upgrade head`. Migrations `0014` and `0015` only add tables. There are no new variables in `.env`.
+
+### Added
+
+- An append-only audit log of the assistant's changes and of every undo, chained by hashes. `app.cli verify-audit` checks it. It keeps no message content.
+- Risk tiers. The assistant can no longer delete anything by itself, and once it reads the calendar in a turn, every change it makes in that turn waits too. The request keeps the exact arguments, works once and expires after 15 minutes. Each request is a card in the chat with everything that would run, whether the calendar was read, and Approve and Reject.
+- An Activity page with what the assistant did or asked to do, what you decided, and whether the audit log is intact.
+- A prompt-injection suite in CI: a model that obeys every order hidden in a calendar event never deletes or changes anything without approval.
+- The demo can ask to delete a task: `Delete task: book the dentist`. It also has an invented calendar, and one of its events tries to deceive the assistant: `What is on my calendar?`.
+
+### Fixed
+
+- The first visit to the assistant after creating an account could answer one request with an error 500.
+- The Memory page said that the assistant never changes your memories. It can save and edit them, with undo.
+
 ## [0.2.0] - 2026-12-20
 
 The first proactive part: things can happen without a message from you, and the app tells you.
