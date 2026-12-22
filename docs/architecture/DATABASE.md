@@ -110,6 +110,7 @@ One row per provider call.
 | `pricing` | JSON | what `cost` was computed with; see below |
 | `duration_ms` | integer | |
 | `status` | varchar(16) | same values as `messages.status` |
+| `background` | boolean | since `0017`, default false: spent without the owner asking, so it counts for the daily limit. Until the call ends its row holds the worst case, as `estimated` and `interrupted` |
 | `created_at` | timestamptz | index `(user_id, created_at)` for monthly totals |
 
 Token counts and cost live only here, not on messages.
@@ -131,7 +132,7 @@ Token counts and cost live only here, not on messages.
 Records written before the FX resolver have only the first four keys; for them `usd_to_eur` is the rate used and the origin is unknown. No migration was needed: the column is JSON and nothing reads it back to recompute costs.
 
 ### `ai_settings` (revision `0005`)
-One row per user (`user_id` is PK and FK, `CASCADE`), created lazily from the environment defaults: `provider`, `model`, `monthly_budget_eur` numeric(8,2) (> 0), `hard_limit_enabled` boolean (default true), `max_output_tokens` (256–32 000), timestamps. **API keys are never stored in the database.**
+One row per user (`user_id` is PK and FK, `CASCADE`), created lazily from the environment defaults: `provider`, `model`, `monthly_budget_eur` numeric(8,2) (> 0), `hard_limit_enabled` boolean (default true), `max_output_tokens` (256–32 000), timestamps. Since `0017`: `background_provider` and `background_model` (null: no background work), `background_daily_eur` numeric(6,2) (> 0, default 0.10), and `chat_reserved_eur` with `chat_reserved_until`, the worst case of the reply in progress. **API keys are never stored in the database.**
 
 ### `events` (revision `0011`)
 Something that happened, stored once however many times its source reports it.

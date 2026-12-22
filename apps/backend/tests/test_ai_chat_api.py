@@ -1070,3 +1070,24 @@ def test_another_account_never_gets_the_calendar_tool_or_sentence(
     request = _calendar_turn(client, csrf, monkeypatch, "someone-else@example.com")
     assert "list_calendar_events" not in [t.name for t in request.tools]
     assert "list_calendar_events" not in request.system
+
+
+def test_a_reply_reserves_its_worst_case_until_its_cost_is_recorded(
+    client: TestClient, csrf: str, db: Session, user: User
+) -> None:
+    seen: list[Decimal | None] = []
+
+    class Watching(FakeProvider):
+        async def stream(self, request: Any) -> Any:
+            db.expire_all()
+            seen.append(db.get_one(AiSettings, user.id).chat_reserved_eur)
+            async for event in super().stream(request):
+                yield event
+
+    use(client, Watching())
+    events(send(client, csrf, new_conversation(client, csrf)))
+    assert seen[0] is not None and seen[0] > 0
+    db.expire_all()
+    settings = db.get_one(AiSettings, user.id)
+    assert settings.chat_reserved_eur is None and settings.chat_reserved_until is None
+    assert db.scalars(select(UsageRecord.background)).all() == [False]

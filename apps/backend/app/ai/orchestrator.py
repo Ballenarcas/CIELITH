@@ -21,6 +21,7 @@ import uuid
 from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
+from datetime import timedelta
 from functools import lru_cache
 from typing import Any
 
@@ -133,6 +134,11 @@ class _ActiveTurns:
 active_turns = _ActiveTurns()
 
 
+def longest_turn_seconds(config: Settings) -> float:
+    """After this, a turn that is still open was lost, not slow."""
+    return config.ai_request_timeout_seconds * 2 + 60
+
+
 # --- prepare ------------------------------------------------------------------------
 
 
@@ -161,6 +167,7 @@ def prepare_turn(
 ) -> PreparedTurn:
     conversation = conversations.get_conversation(db, user, conversation_id)
     settings = get_ai_settings(db, user, config, catalog)
+    budget.lock(db, settings)
 
     price = catalog.find(settings.provider, settings.model)
     if price is None:
@@ -213,6 +220,8 @@ def prepare_turn(
     estimated_input = estimate_tokens(system + tools_text + "".join(m.content for m in context))
     worst_case = catalog.cost(price, _worst_case_usage(estimated_input, settings.max_output_tokens))
     budget.check_request(db, user, settings, worst_case)
+    # If the reply never starts, this runs out by itself.
+    budget.reserve_chat(settings, worst_case, timedelta(seconds=longest_turn_seconds(config)))
 
     limiter.record_failure(key)  # counts this request in the sliding window
     user_message = (
@@ -394,6 +403,8 @@ def _finalize(
     before committing from one that failed afterwards.
     """
     with open_session() as db:
+        # First: `prepare_turn` also locks the settings before the conversation.
+        budget.release_chat(db, turn.user_id)
         conversation = db.get(Conversation, turn.conversation_id)
         message = (
             conversations.add_message(

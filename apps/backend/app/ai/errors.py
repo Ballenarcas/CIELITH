@@ -39,6 +39,14 @@ class GenerationInProgressError(AppError):
     code = "generation_in_progress"
 
 
+class BackgroundOffError(AppError):
+    status_code = 409
+    code = "background_off"
+
+    def __init__(self) -> None:
+        super().__init__("No model has been chosen for background work.")
+
+
 class NothingToAnswerError(AppError):
     status_code = 409
     code = "nothing_to_answer"
