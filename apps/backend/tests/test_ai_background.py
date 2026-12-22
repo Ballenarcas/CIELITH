@@ -66,7 +66,7 @@ def ask(
     values: dict[str, Any] = {
         "config": get_settings(),
         "registry": cast(ProviderRegistry, FakeRegistry(provider)),
-        "catalog": get_catalog(get_settings()),
+        "load_catalog": lambda: get_catalog(get_settings()),
     }
     model = BackgroundModel(
         sessionmaker(bind=db.get_bind(), expire_on_commit=False), **(values | changes)
@@ -242,7 +242,7 @@ def test_nothing_runs_until_a_usable_model_is_chosen(
     provider = FakeProvider("anthropic")
     unverified = catalog_with_unverified_anthropic()
     with pytest.raises(ModelNotVerifiedError):
-        ask(db, user, opened, provider=provider, catalog=unverified)
+        ask(db, user, opened, provider=provider, load_catalog=lambda: unverified)
     with pytest.raises(ProviderNotConfiguredError):
         ask(db, user, opened, registry=FakeRegistry())
     settings.background_model = "gone"

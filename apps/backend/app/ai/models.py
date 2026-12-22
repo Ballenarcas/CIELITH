@@ -28,6 +28,8 @@ MAX_OUTPUT_TOKENS = 32_000
 MIN_BUDGET_EUR = Decimal("1")
 MAX_BUDGET_EUR = Decimal("500")
 DEFAULT_BACKGROUND_DAILY_EUR = Decimal("0.10")
+MIN_BACKGROUND_DAILY_EUR = Decimal("0.01")
+MAX_BACKGROUND_DAILY_EUR = Decimal("5")
 
 USAGE_STATUSES = ("completed", "truncated", "interrupted", "error")
 USAGE_SOURCES = ("provider", "estimated")

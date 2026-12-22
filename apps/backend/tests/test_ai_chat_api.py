@@ -1091,3 +1091,45 @@ def test_a_reply_reserves_its_worst_case_until_its_cost_is_recorded(
     settings = db.get_one(AiSettings, user.id)
     assert settings.chat_reserved_eur is None and settings.chat_reserved_until is None
     assert db.scalars(select(UsageRecord.background)).all() == [False]
+
+
+def test_the_background_model_is_chosen_apart_and_turned_off(
+    client: TestClient, csrf: str, db: Session
+) -> None:
+    use(client, FakeProvider(), FakeProvider("anthropic"))
+
+    def patch(**body: Any) -> Any:
+        return client.patch(SETTINGS, json=body, headers={"X-CSRF-Token": csrf})
+
+    before = client.get(SETTINGS).json()
+    assert (before["background_provider"], before["background_model"]) == (None, None)
+    assert before["background_daily_eur"] == 0.1
+
+    chosen = {"background_provider": "anthropic", "background_model": "claude-haiku-5-5"}
+    after = patch(**chosen, background_daily_eur=0.25).json()
+    assert after == before | chosen | {"background_daily_eur": 0.25}  # the chat keeps its own
+
+    assert code_of(patch(background_provider="openai", background_model="nope")) == "unknown_model"
+    use(client, FakeProvider())
+    assert code_of(patch(**chosen)) == "provider_not_configured"
+    for body in (
+        {"background_model": "gpt-6-luna"},
+        {"background_provider": None},
+        {"background_provider": None, "background_model": "gpt-6-luna"},
+        {"background_daily_eur": None},
+        {"background_daily_eur": 0},
+        {"background_daily_eur": 5.01},
+    ):
+        assert patch(**body).status_code == 422, body
+    assert client.get(SETTINGS).json()["background_model"] == "claude-haiku-5-5"
+
+    off = patch(background_provider=None, background_model=None).json()
+    assert (off["background_provider"], off["background_model"]) == (None, None)
+
+
+@pytest.mark.usefixtures("unverified_anthropic")
+def test_a_background_model_must_be_verified(client: TestClient, csrf: str) -> None:
+    use(client, FakeProvider(), FakeProvider("anthropic"))
+    body = {"background_provider": "anthropic", "background_model": "claude-haiku-5-5"}
+    res = client.patch(SETTINGS, json=body, headers={"X-CSRF-Token": csrf})
+    assert (res.status_code, code_of(res)) == (422, "model_not_verified")

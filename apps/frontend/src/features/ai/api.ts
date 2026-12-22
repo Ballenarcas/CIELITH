@@ -54,6 +54,10 @@ const settingsSchema = z.object({
   max_output_tokens: z.number().int(),
   monthly_budget_eur: z.number(),
   hard_limit_enabled: z.boolean(),
+  // The model that works without the owner present; both null when it is off.
+  background_provider: z.string().nullable(),
+  background_model: z.string().nullable(),
+  background_daily_eur: z.number(),
   warning_thresholds: z.array(z.number()),
   request_timeout_seconds: z.number(),
   providers: z.array(providerSchema),
@@ -65,6 +69,8 @@ const settingsSchema = z.object({
     max_budget_eur: z.number(),
     min_output_tokens: z.number(),
     max_output_tokens: z.number(),
+    min_background_daily_eur: z.number(),
+    max_background_daily_eur: z.number(),
   }),
 })
 export type AiSettings = z.infer<typeof settingsSchema>
@@ -105,6 +111,10 @@ export interface AiSettingsChanges {
   monthly_budget_eur?: number
   hard_limit_enabled?: boolean
   max_output_tokens?: number
+  /** Sent together; both null turn it off. */
+  background_provider?: string | null
+  background_model?: string | null
+  background_daily_eur?: number
 }
 
 /** An option label that never shows an unverified model's prices or capabilities. */

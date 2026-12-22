@@ -60,7 +60,7 @@ def _clean(text: str) -> str:
     return _INVISIBLE.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
 
 
-def _line(text: str, limit: int = HEADER_MAX_CHARS) -> str:
+def one_line(text: str, limit: int = HEADER_MAX_CHARS) -> str:
     return " ".join(_clean(text.replace("\r", " ").replace("\n", " ")).split())[:limit]
 
 
@@ -73,7 +73,7 @@ def _attempt[T](read: Callable[[], T], default: T) -> T:
 
 
 def _header(message: EmailMessage, name: str, limit: int = HEADER_MAX_CHARS) -> str:
-    return _line(_attempt(lambda: str(message.get(name, "")), ""), limit)
+    return one_line(_attempt(lambda: str(message.get(name, "")), ""), limit)
 
 
 def _address(message: EmailMessage, name: str) -> tuple[str, str]:
@@ -85,7 +85,7 @@ def _address(message: EmailMessage, name: str) -> tuple[str, str]:
 
     def read() -> tuple[str, str]:
         first = cast(Any, message[name]).addresses[0]
-        return _line(first.display_name), _line(first.addr_spec)
+        return one_line(first.display_name), one_line(first.addr_spec)
 
     return _attempt(read, ("", ""))
 
@@ -154,7 +154,7 @@ def _attachments(message: EmailMessage) -> list[str]:
         name = part.get_filename()
         # An image with a Content-ID is part of the design, not a file someone attached.
         if part.get_content_disposition() == "attachment" or (name and "content-id" not in part):
-            names.append(_line(name or "(unnamed)", 255))
+            names.append(one_line(name or "(unnamed)", 255))
     return names
 
 

@@ -1,4 +1,6 @@
-"""The process that reads the owner's inbox: `python -m app.mail_worker`. See ADR 0012.
+"""The process that reads the owner's inbox and sorts it: `python -m app.mail_worker`.
+
+See ADR 0012.
 
 Apart from `app.worker`, so a slow mail server never delays a reminder. It is the only
 process that needs the mailbox password.
@@ -9,8 +11,13 @@ import signal
 import sys
 import threading
 import traceback
+from collections.abc import Callable
 from functools import partial
 
+from app.ai.background import BackgroundModel
+from app.ai.mail_triage import sort_new
+from app.ai.providers.registry import ProviderRegistry
+from app.api.deps import get_catalog
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.database.session import get_session_opener
@@ -22,6 +29,12 @@ logger = logging.getLogger(__name__)
 CHECK_SECONDS = 300.0
 # A server may block an account that keeps sending a wrong password.
 REJECTED_SECONDS = 3600.0
+
+
+def _log(what: str, failure: Exception) -> None:
+    # Never the message: it can quote an email, which is untrusted and private.
+    trace = "".join(traceback.format_tb(failure.__traceback__))
+    logger.error("Mail: %s failed (%s)\n%s", what, type(failure).__name__, trace)
 
 
 def check_once(open_session: service.SessionOpener, settings: Settings) -> float:
@@ -44,10 +57,21 @@ def check_once(open_session: service.SessionOpener, settings: Settings) -> float
             account=f"{settings.mail_username}@{settings.mail_imap_host}",
         )
     except Exception as failure:
-        # Never the message: it can quote an email, which is untrusted and private.
-        trace = "".join(traceback.format_tb(failure.__traceback__))
-        logger.error("Mail: check failed (%s)\n%s", type(failure).__name__, trace)
+        _log("check", failure)
     return REJECTED_SECONDS if error == "auth" else CHECK_SECONDS
+
+
+def sort_once(
+    open_session: service.SessionOpener,
+    settings: Settings,
+    model: BackgroundModel,
+    stopping: Callable[[], bool],
+) -> None:
+    """Never raises, like `check_once`: what is left is sorted after the next check."""
+    try:
+        sort_new(open_session, model, settings.mail_user_email, stopping)
+    except Exception as failure:
+        _log("sorting", failure)
 
 
 def main() -> int:
@@ -58,9 +82,19 @@ def main() -> int:
         return 2
     stopping = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stopping.set())
+    open_session = get_session_opener()
+    model = BackgroundModel(
+        open_session,
+        config=settings,
+        registry=ProviderRegistry(settings, max_retries=0),
+        load_catalog=lambda: get_catalog(settings),
+    )
     logger.info("Mail worker started")
     while not stopping.is_set():
-        stopping.wait(check_once(get_session_opener(), settings))
+        wait = check_once(open_session, settings)
+        sort_once(open_session, settings, model, stopping.is_set)
+        stopping.wait(wait)
+    model.close()
     logger.info("Mail worker stopped")
     return 0
 

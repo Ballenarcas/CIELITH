@@ -299,6 +299,68 @@ describe('AI settings', () => {
     expect(await screen.findByText(/of €15\.00/)).toBeInTheDocument()
   })
 
+  it('chooses the model that reads email, says who gets it, and turns it off', async () => {
+    const api = fakeApi()
+    renderApp('/settings')
+
+    const model = await screen.findByLabelText('Model that reads your email')
+    expect(model).toHaveValue('')
+    expect(within(model).getByRole('option', { name: /Anthropic: Claude Haiku/ })).toBeDisabled()
+    const save = screen.getByRole('button', { name: 'Save email settings' })
+    expect(save).toBeDisabled()
+
+    await userEvent.selectOptions(model, 'openai/gpt-6-luna')
+    expect(model).toHaveAccessibleDescription(/start of the text .* are sent to OpenAI/)
+    const daily = screen.getByLabelText('Daily limit (EUR)')
+    await userEvent.clear(daily)
+    await userEvent.type(daily, '0.25')
+    await userEvent.click(save)
+    await waitFor(() =>
+      expect(api.sent('PATCH', '/ai/settings')[0]?.body).toEqual({
+        background_provider: 'openai',
+        background_model: 'gpt-6-luna',
+        background_daily_eur: 0.25,
+      }),
+    )
+
+    // The form is rebuilt with what was saved.
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save email settings' })).toBeDisabled(),
+    )
+    await userEvent.selectOptions(screen.getByLabelText('Model that reads your email'), '')
+    await userEvent.click(screen.getByRole('button', { name: 'Save email settings' }))
+    await waitFor(() =>
+      expect(api.sent('PATCH', '/ai/settings')[1]?.body).toEqual({
+        background_provider: null,
+        background_model: null,
+        background_daily_eur: 0.25,
+      }),
+    )
+  })
+
+  it('says when the model that reads email stopped being available', async () => {
+    const api = fakeApi({
+      aiSettings: withoutKey(
+        aiSettings({ background_provider: 'openai', background_model: 'gpt-6-luna' }),
+        'openai',
+      ),
+    })
+    renderApp('/settings')
+
+    const model = await screen.findByLabelText('Model that reads your email')
+    expect(model).toHaveValue('openai/gpt-6-luna')
+    const form = model.closest('form')!
+    expect(within(form).getByRole('alert')).toHaveTextContent('its provider has no API key')
+    // The limit can still be changed without choosing the model again.
+    const daily = within(form).getByLabelText('Daily limit (EUR)')
+    await userEvent.clear(daily)
+    await userEvent.type(daily, '0.05')
+    await userEvent.click(within(form).getByRole('button', { name: 'Save email settings' }))
+    await waitFor(() =>
+      expect(api.sent('PATCH', '/ai/settings')[0]?.body).toEqual({ background_daily_eur: 0.05 }),
+    )
+  })
+
   it('reports a blocked budget and rejected values', async () => {
     fakeApi(
       {

@@ -199,6 +199,9 @@ export function aiSettings(overrides: Partial<AiSettings> = {}): AiSettings {
     max_output_tokens: 4096,
     monthly_budget_eur: 10,
     hard_limit_enabled: true,
+    background_provider: null,
+    background_model: null,
+    background_daily_eur: 0.1,
     warning_thresholds: [50, 80, 100],
     request_timeout_seconds: 120,
     pricing_version: 'test-1',
@@ -217,6 +220,8 @@ export function aiSettings(overrides: Partial<AiSettings> = {}): AiSettings {
       max_budget_eur: 500,
       min_output_tokens: 256,
       max_output_tokens: 32000,
+      min_background_daily_eur: 0.01,
+      max_background_daily_eur: 5,
     },
     // Mirrors the shipped catalog: Anthropic has a key but no verified model.
     providers: [
@@ -617,11 +622,15 @@ export function fakeApi(
           db.aiSettings = { ...db.aiSettings, provider: providerId, model: modelId }
         }
         const { monthly_budget_eur, hard_limit_enabled, max_output_tokens } = changes
+        const { background_provider, background_model, background_daily_eur } = changes
         db.aiSettings = {
           ...db.aiSettings,
           ...(monthly_budget_eur !== undefined && { monthly_budget_eur }),
           ...(hard_limit_enabled !== undefined && { hard_limit_enabled }),
           ...(max_output_tokens !== undefined && { max_output_tokens }),
+          ...(background_provider !== undefined && { background_provider }),
+          ...(background_model !== undefined && { background_model }),
+          ...(background_daily_eur !== undefined && { background_daily_eur }),
         }
         if (changes.monthly_budget_eur !== undefined) {
           db.budget = { ...db.budget, budget_eur: changes.monthly_budget_eur }

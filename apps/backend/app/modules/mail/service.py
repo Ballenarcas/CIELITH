@@ -9,19 +9,24 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.time import utcnow
+from app.modules.events.models import Job
+from app.modules.events.service import enqueue
 from app.modules.mail.imap import Fetched, Inbox, MailError
 from app.modules.mail.models import Email, Mailbox
 from app.modules.mail.parsing import parse
 from app.modules.notifications.service import notify
 from app.modules.users.models import User
-from app.modules.users.service import normalize_email
+from app.modules.users.service import normalize_email, scope_to_owner
 
 logger = logging.getLogger(__name__)
 
 SessionOpener = Callable[[], AbstractContextManager[Session]]
 
 NOTICE_KIND = "mail"
+JOB_KIND = "mail_notice"
 TEXT_KEPT = timedelta(days=30)
+# Older email is not sorted: a model chosen today must not announce last week's.
+SORTED_WITHIN = timedelta(days=2)
 
 
 class Position(NamedTuple):
@@ -30,9 +35,16 @@ class Position(NamedTuple):
     last_uid: int | None
 
 
+def get_owner(db: Session, email: str) -> User | None:
+    user: User | None = db.scalar(
+        select(User).where(User.email == normalize_email(email), User.is_active)
+    )
+    return user
+
+
 def _position(db: Session, owner_email: str, account: str) -> Position | None:
     """Where to continue reading; None if the owner's account does not exist."""
-    user = db.scalar(select(User).where(User.email == normalize_email(owner_email), User.is_active))
+    user = get_owner(db, owner_email)
     if user is None:
         return None
     mailbox = db.scalar(
@@ -150,6 +162,55 @@ def check(
     if stored:
         logger.info("Mail: %d new", stored)
     return error
+
+
+def unsorted(db: Session, owner: User) -> list[uuid.UUID]:
+    """The recent emails that a model has to read, newest first."""
+    return list(
+        db.scalars(
+            scope_to_owner(select(Email.id), Email.user_id, owner)
+            .where(
+                Email.category.is_(None),
+                Email.bulk.is_(False),
+                Email.text.is_not(None),
+                Email.created_at > utcnow() - SORTED_WITHIN,
+            )
+            .order_by(Email.received_at.desc(), Email.id)
+        )
+    )
+
+
+def save_sorting(
+    db: Session, email_id: uuid.UUID, *, category: str, urgent: bool, summary: str
+) -> None:
+    """Store what the model said, once, and tell the owner if someone waits for an answer."""
+    email = db.scalar(select(Email).where(Email.id == email_id).with_for_update())
+    if email is None or email.category is not None:
+        return
+    email.category = category
+    email.urgent = urgent
+    email.summary = summary
+    if category == "reply":
+        owner = db.get_one(User, email.user_id)
+        # As a job, it waits for the end of the quiet hours. Never `urgent`: a stranger wrote
+        # the text that says so.
+        enqueue(db, owner, kind=JOB_KIND, payload={"email_id": str(email.id)})
+    db.flush()
+
+
+def deliver_notice(db: Session, job: Job) -> None:
+    """Job handler. The words are ours and the sender's, not the model's."""
+    email = db.scalar(
+        select(Email).where(
+            Email.id == uuid.UUID(job.payload["email_id"]), Email.user_id == job.user_id
+        )
+    )
+    if email is None:
+        return
+    needs = "An urgent email needs a reply" if email.urgent else "An email needs a reply"
+    sender = email.from_address[:150] or "an unknown sender"
+    text = f"{needs}. From {sender}: “{email.subject[:200] or '(no subject)'}”"
+    notify(db, email.user_id, kind=NOTICE_KIND, text=text)
 
 
 def erase_old_text(db: Session) -> None:
