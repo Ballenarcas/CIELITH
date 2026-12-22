@@ -54,14 +54,15 @@ class _BoundedHeaders(policy.EmailPolicy):
         return name, value[:_RAW_HEADER_MAX_CHARS]
 
 
-def _clean(text: str) -> str:
+def clean(text: str) -> str:
+    """Text that can be stored and shows all it says."""
     # Undecodable bytes arrive as surrogates, which cannot be stored.
     text = text.encode("utf-8", "replace").decode("utf-8")
     return _INVISIBLE.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
 
 
 def one_line(text: str, limit: int = HEADER_MAX_CHARS) -> str:
-    return " ".join(_clean(text.replace("\r", " ").replace("\n", " ")).split())[:limit]
+    return " ".join(clean(text.replace("\r", " ").replace("\n", " ")).split())[:limit]
 
 
 def _attempt[T](read: Callable[[], T], default: T) -> T:
@@ -139,7 +140,7 @@ def _body(message: EmailMessage) -> str:
             text = raw.decode(part.get_content_charset() or "utf-8", "replace")
         except LookupError:  # an unknown charset
             text = raw.decode("utf-8", "replace")
-        text = _clean(_from_html(text) if kind == "html" else text)
+        text = clean(_from_html(text) if kind == "html" else text)
         # Line by line: a pattern for trailing spaces would be quadratic on a long run of them.
         text = "\n".join(line.rstrip() for line in text.split("\n"))
         text = re.sub(r"\n{3,}", "\n\n", text).strip()

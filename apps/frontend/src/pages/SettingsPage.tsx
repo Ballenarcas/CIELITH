@@ -389,7 +389,7 @@ function EmailSection({ settings }: { settings: AiSettings }) {
       <SectionHeader
         id="email-heading"
         title="Email"
-        description="A model reads each new email and tells you in the bell when one needs a reply. It needs a mailbox, set up on the server."
+        description="A model reads each new email, tells you in the bell when one needs a reply and drafts it if you ask. It needs a mailbox, set up on the server."
       />
       <Card className="p-5">
         <form onSubmit={submit} className="flex flex-col gap-5">
@@ -413,8 +413,8 @@ function EmailSection({ settings }: { settings: AiSettings }) {
             </Select>
             <p id="email-model-hint" className="text-xs leading-relaxed text-subtle">
               {chosen
-                ? `The sender, the subject and the start of the text of each new email are sent to ${chosen.provider.label}. Bulk mail is not.`
-                : 'Choose a cheap model: it only sorts and summarizes.'}
+                ? `The sender, the subject and the start of the text of each new email are sent to ${chosen.provider.label}. Bulk mail is not. If you ask it for a draft, the text of that email, your name and your instructions are sent too.`
+                : 'It sorts and summarizes each email, and writes a draft when you ask. A cheap model is enough to sort.'}
             </p>
             {chosen && !chosen.model.available && (
               <p role="alert" className="text-sm text-danger">
@@ -441,8 +441,9 @@ function EmailSection({ settings }: { settings: AiSettings }) {
               className="sm:max-w-40"
             />
             <p id="email-daily-hint" className="text-xs leading-relaxed text-subtle">
-              It always applies, and what is spent also counts towards the monthly budget. At the
-              limit, email waits until the next day.
+              For sorting. It always applies, and what is spent also counts towards the monthly
+              budget. At the limit, email waits until the next day. Drafts you ask for only count
+              towards the monthly budget.
             </p>
           </div>
 

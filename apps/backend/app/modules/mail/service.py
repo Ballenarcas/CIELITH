@@ -14,7 +14,7 @@ from app.modules.events.models import Job
 from app.modules.events.service import enqueue
 from app.modules.mail.errors import EmailNotFoundError
 from app.modules.mail.imap import Fetched, Inbox, MailError
-from app.modules.mail.models import Email, Mailbox
+from app.modules.mail.models import Draft, Email, Mailbox
 from app.modules.mail.parsing import parse
 from app.modules.notifications.service import notify
 from app.modules.users.models import User
@@ -258,6 +258,36 @@ def get_email(db: Session, user: User, email_id: uuid.UUID) -> Email:
     if email is None:
         raise EmailNotFoundError()
     return email
+
+
+def get_draft(db: Session, user: User, email_id: uuid.UUID) -> Draft | None:
+    draft: Draft | None = db.scalar(
+        scope_to_owner(select(Draft), Draft.user_id, user).where(Draft.email_id == email_id)
+    )
+    return draft
+
+
+def save_draft(db: Session, user: User, email_id: uuid.UUID, text: str) -> Draft:
+    """Write the reply to an email, in place of the one there was."""
+    email = get_email(db, user, email_id)
+    db.refresh(email, with_for_update=True)  # two at once must not both create it
+    draft = get_draft(db, user, email_id)
+    if draft is None:
+        draft = Draft(user_id=user.id, email_id=email_id, text=text)
+        db.add(draft)
+    else:
+        draft.text = text
+        draft.updated_at = utcnow()
+    db.flush()
+    return draft
+
+
+def delete_draft(db: Session, user: User, email_id: uuid.UUID) -> None:
+    get_email(db, user, email_id)
+    draft = get_draft(db, user, email_id)
+    if draft is not None:
+        db.delete(draft)
+        db.flush()
 
 
 def erase_old_text(db: Session) -> None:

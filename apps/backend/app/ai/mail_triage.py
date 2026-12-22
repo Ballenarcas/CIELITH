@@ -56,14 +56,15 @@ class Sorting(BaseModel):
 UNSURE = Sorting(category="unsure", urgent=False, summary="")
 
 
-def _as_text(email: Email) -> str:
+def as_text(email: Email, max_chars: int) -> str:
+    """What a model is given of an email."""
     text = email.text or ""
-    cut = email.truncated or len(text) > TEXT_CHARS
+    cut = email.truncated or len(text) > max_chars
     return (
         f"From: {email.from_name} <{email.from_address}>\n"
         f"Subject: {email.subject}\n"
         f"Attached files: {len(email.attachments)}\n\n"
-        f"{text[:TEXT_CHARS]}" + ("\n[The email goes on]" if cut else "")
+        f"{text[:max_chars]}" + ("\n[The email goes on]" if cut else "")
     )
 
 
@@ -110,7 +111,7 @@ def sort_new(
             email = db.get(Email, email_id)
             if email is None:
                 continue
-            text = _as_text(email)
+            text = as_text(email, TEXT_CHARS)
         try:
             answer = model.complete(
                 owner.id, system=SYSTEM, text=text, max_output_tokens=OUTPUT_TOKENS

@@ -1,4 +1,4 @@
-"""Model calls that nobody is waiting for, such as reading an email. See ADR 0012.
+"""Calls to the model the owner chose for email, apart from the chat. See ADR 0012.
 
 They never have tools: the model only turns text into text, whatever that text asks for.
 """
@@ -9,6 +9,8 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+
+from starlette.concurrency import run_in_threadpool
 
 from app.ai import budget
 from app.ai.errors import (
@@ -50,9 +52,10 @@ class _Call:
 
 
 class BackgroundModel:
-    """The model the owner chose for background work, within its daily limit.
+    """The model the owner chose for background work.
 
-    `registry` must not retry by itself (`max_retries=0`): the reservation covers one request.
+    For work that nobody asked for, `registry` must not retry by itself (`max_retries=0`): the
+    reservation covers one request.
     """
 
     def __init__(
@@ -77,26 +80,48 @@ class BackgroundModel:
     def complete(
         self, user_id: uuid.UUID, *, system: str, text: str, max_output_tokens: int
     ) -> str | None:
-        """The model's answer, or None if it refused or did not fit in `max_output_tokens`.
+        """Work that nobody is waiting for, within its daily limit.
+
+        Returns the model's answer, or None if it refused or did not fit in `max_output_tokens`.
 
         Raises an `AppError` if the call cannot be made now (no model chosen, over a limit) and
         a `ProviderError` if it failed.
         """
-        call = self._reserve(user_id, system, text, max_output_tokens)
+        call = self._reserve(user_id, system, text, max_output_tokens, background=True)
+        return self._finish(call, *self._runner.run(self._attempt(call)))
+
+    async def complete_for_owner(
+        self, user_id: uuid.UUID, *, system: str, text: str, max_output_tokens: int
+    ) -> str | None:
+        """The same, for something the owner has just asked for: only the month's limit counts."""
+
+        def reserve() -> _Call:
+            return self._reserve(user_id, system, text, max_output_tokens, background=False)
+
+        call = await run_in_threadpool(reserve)
+        outcome = await self._attempt(call)
+        return await run_in_threadpool(self._finish, call, *outcome)
+
+    async def _attempt(self, call: _Call) -> tuple[ProviderError | None, int]:
         started = time.monotonic()
         failure: ProviderError | None = None
         try:
-            self._runner.run(self._generate(call))
+            await self._generate(call)
         except ProviderError as error:
             failure = error
-        # Any other way out, such as a killed process, leaves the worst case recorded.
-        self._settle(call, failure, int((time.monotonic() - started) * 1000))
+        return failure, int((time.monotonic() - started) * 1000)
+
+    def _finish(self, call: _Call, failure: ProviderError | None, duration_ms: int) -> str | None:
+        # Any way out before this, such as a killed process, leaves the worst case recorded.
+        self._settle(call, failure, duration_ms)
         if failure is not None:
             logger.warning("Background model: %s", failure)
             raise failure
         return call.text if call.completed and call.completed.stop_reason == "end" else None
 
-    def _reserve(self, user_id: uuid.UUID, system: str, text: str, max_output: int) -> _Call:
+    def _reserve(
+        self, user_id: uuid.UUID, system: str, text: str, max_output: int, *, background: bool
+    ) -> _Call:
         """Record the worst case as spent before spending it, so no other process counts on it."""
         catalog = self._load_catalog()
         with self._open_session() as db:
@@ -117,7 +142,8 @@ class BackgroundModel:
                 raise not_configured(error) from error
             estimated_input = estimate_tokens(system + text)
             worst_case = Usage(estimated_input, max_output)
-            budget.check_background(db, user, settings, catalog.cost(price, worst_case))
+            check = budget.check_background if background else budget.check_beside_chat
+            check(db, user, settings, catalog.cost(price, worst_case))
             record = budget.record_usage(
                 db,
                 user_id=user_id,
@@ -126,7 +152,7 @@ class BackgroundModel:
                 data=budget.UsageInput(name, model, worst_case, "estimated", "interrupted", 0),
                 catalog=catalog,
                 price=price,
-                background=True,
+                background=background,
             )
             db.commit()
             return _Call(
