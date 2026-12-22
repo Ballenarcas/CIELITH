@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A daily spending limit for work the assistant does on its own, €0.10 by default, apart from the monthly budget and inside it. Migration `0017` only adds columns.
 - A model can sort new email and tell you in the bell when one needs a reply, after your quiet hours. It is off until you choose a model in Settings, which also says what is sent to its provider. The model has no tools and can only answer with a category, whether it is urgent and a summary. Migration `0018` only adds columns.
 - An Email page with what arrived, as plain text: no images, links to click or files. The assistant can list email from the chat, with the sender, the subject and the summary but never the text, and any change it wants to make afterwards waits for your approval.
+- Drafts: on the Email page, tell the model chosen for email what to answer and edit what it writes, or write it yourself. It sees only that email, your name and your instructions, never your tasks or memories. Nothing can be sent yet. Migration `0019` only adds a table.
 
 ## [0.3.0] - 2026-12-22
 

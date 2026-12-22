@@ -42,7 +42,7 @@ CIELITH can read one inbox over IMAP, without changing it. It stores what arrive
 1. Create an app password at your mail provider. Gmail needs 2-Step Verification for it, and a work or school account may not allow it. Outlook.com does not accept passwords. The password opens the whole mailbox, so a separate account is safer.
 2. In `.env`, set `MAIL_IMAP_HOST` (for Gmail, `imap.gmail.com`), `MAIL_USERNAME`, `MAIL_PASSWORD` (without spaces), `MAIL_USER_EMAIL` (your CIELITH account) and `COMPOSE_PROFILES=mail`.
 3. Run `docker compose up -d` and then `docker compose logs mail`: it must say `Mail: connected`. If the password is rejected, the bell says so.
-4. To be told in the bell when an email needs a reply, choose a model under Email in Settings. New email is then sent to its provider; until you choose one, no model reads it.
+4. To be told in the bell when an email needs a reply, choose a model under Email in Settings. New email is then sent to its provider; until you choose one, no model reads it. The same model drafts replies when you ask on the Email page.
 
 To stop, remove `COMPOSE_PROFILES=mail` and run `docker compose rm -sf mail`.
 

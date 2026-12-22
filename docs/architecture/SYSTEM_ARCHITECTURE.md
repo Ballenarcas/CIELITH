@@ -69,7 +69,9 @@ All under `/api/v1`; state-changing requests pass the Origin check, and authenti
 | POST | `/notifications/read` | cookie + CSRF | Mark notices as read: `{"ids": [...]}` |
 | GET | `/mail/status` | cookie | `{"set_up", "checked_at", "last_error"}` of the inbox in use |
 | GET | `/mail/emails` | cookie | Received email, newest first, without its text (`Page`); `category`, `bulk` and `q` (sender and subject) |
-| GET | `/mail/emails/{id}` | cookie | One owned email with its text, `reply_to` and the names of its files |
+| GET | `/mail/emails/{id}` | cookie | One owned email with its text, `reply_to`, the names of its files and its `draft` |
+| POST | `/mail/emails/{id}/draft` | cookie + CSRF | Have a model write the reply: `{"instructions"}`. It answers when the draft is complete. 409 `email_text_erased` / `background_off`, 502 `draft_failed` |
+| PUT, DELETE | `/mail/emails/{id}/draft` | cookie + CSRF | Save the owner's text / delete the draft |
 | GET | `/ai/usage` | cookie | Estimated spending this month |
 | GET | `/ai/actions?conversation_id=` | cookie | What the assistant changed in one owned conversation, oldest first (`Page`) |
 | POST | `/ai/actions/{id}/undo` | cookie + CSRF | Undo one action; 404 `action_not_found`, 409 `action_already_undone` / `action_conflict` |
@@ -104,10 +106,11 @@ Errors use `{"error": {"code", "message"}}`. Only `model_not_verified` (422: the
 | `0016` | `mailboxes` and `emails` |
 | `0017` | Background model, its daily limit and the reservation of the chat in `ai_settings`; `usage_records.background` |
 | `0018` | What the model said about each email, in `emails` |
+| `0019` | `email_drafts` |
 
 ## Frontend (`apps/frontend/src`)
 
-Routes: `/login`, `/` (dashboard), `/tasks`, `/mail/:emailId?` (received email, read-only and as plain text), `/assistant/:conversationId?` (chat), `/memory`, `/activity` (the audit log, read-only) and `/settings` (AI settings, time zone and quiet hours); anything else renders a not-found page. All but `/login` sit behind `RequireAuth` and the app shell, which also hosts the command palette (Ctrl/Cmd+K) and the notification bell. The feature pages are loaded on demand (`React.lazy`, with a `Suspense` fallback inside the shell); sign-in, shell and overview are in the main bundle. Form controls share one style through `components/ui` (`Input`, `Textarea`, `Select`).
+Routes: `/login`, `/` (dashboard), `/tasks`, `/mail/:emailId?` (received email, as plain text, and the draft of its reply), `/assistant/:conversationId?` (chat), `/memory`, `/activity` (the audit log, read-only) and `/settings` (AI settings, time zone and quiet hours); anything else renders a not-found page. All but `/login` sit behind `RequireAuth` and the app shell, which also hosts the command palette (Ctrl/Cmd+K) and the notification bell. The feature pages are loaded on demand (`React.lazy`, with a `Suspense` fallback inside the shell); sign-in, shell and overview are in the main bundle. Form controls share one style through `components/ui` (`Input`, `Textarea`, `Select`).
 
 
 `api/` centralized fetch client (`ApiError`, error-envelope parsing) · `features/<name>/` API functions, hooks and components per feature (`auth`, `health`, `tasks`; see [TASKS_SEARCH.md](TASKS_SEARCH.md)) · `components/ui|layout` reusable pieces · `pages/` route components · `routes.tsx` route table (pages render inside a route error boundary, `RouteErrorPage`, so a crash keeps the shell) · `lib/env.ts` Zod-validated env.
@@ -128,7 +131,7 @@ Routes: `/login`, `/` (dashboard), `/tasks`, `/mail/:emailId?` (received email, 
 - No production deployment: both images run development servers, and there is no reverse proxy, HTTPS termination or backup job in this repository (see [DOCKER_DEPLOYMENT.md](../deployment/DOCKER_DEPLOYMENT.md)).
 - The assistant can look up and change your tasks and reminders (every change is shown in the chat and can be undone; deleting, or changing anything after reading the calendar, needs your approval in the chat) and reads the memories you pin; it saves and edits memories when you state something lasting (shown in the chat and undoable) but cannot delete them, and cannot change settings, and its only network access is the optional calendar. At most 6 changes per message. There is no retrieval. Its spending figures are estimates, not a guaranteed cap. Details and further limits are in [AI_FOUNDATION.md](AI_FOUNDATION.md).
 - The worker runs one job at a time. Only reminders, email that needs a reply and the simulated events of the demo create jobs. A handler that hangs is not interrupted.
-- Email can be read here but not answered, archived or marked as read, and its text is not searched. What could not be sorted in 2 days, for example because of the daily limit, stays unsorted. One mailbox, with a password (no OAuth, so no Outlook.com), and only its inbox. While the mail server cannot be reached there is no notice, only a line in the log.
+- Email can be read here, and its reply drafted, but not sent, archived or marked as read, and its text is not searched. What could not be sorted in 2 days, for example because of the daily limit, stays unsorted. One mailbox, with a password (no OAuth, so no Outlook.com), and only its inbox. While the mail server cannot be reached there is no notice, only a line in the log.
 - Tasks have no recurrence, reminders or time-of-day deadlines.
 - Search is substring matching without ranking. Lists inside pages show one page (up to 100 rows) without a "load more" control.
 - The interface is English only, while dates follow the user's locale, so a Spanish locale shows Spanish month and weekday names next to English labels.
