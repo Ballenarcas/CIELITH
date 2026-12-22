@@ -4,6 +4,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
+Email: a model you choose sorts what arrives and drafts replies, and nothing leaves until you approve exactly what will be sent.
+
+To upgrade, back up the database, pull and run `docker compose up --build -d`, then `docker compose exec backend alembic upgrade head`. Migrations `0016` to `0021` only add tables and columns. Email stays off until you set the new `MAIL_*` variables and `COMPOSE_PROFILES=mail` in `.env`; the steps are in [Development setup](docs/development/DEVELOPMENT_SETUP.md#email-optional).
+
+### Added
+
+- Reading one inbox over IMAP, off by default (`MAIL_*` and `COMPOSE_PROFILES=mail` in `.env`). The new `mail` service checks it every 5 minutes, never changes it and stores new email once, as plain text that is erased after 30 days. Migration `0016` only adds tables.
+- A daily spending limit for work the assistant does on its own, €0.10 by default, apart from the monthly budget and inside it. Migration `0017` only adds columns.
+- A model can sort new email and tell you in the bell when one needs a reply, after your quiet hours. It is off until you choose a model in Settings, which also says what is sent to its provider. The model has no tools and can only answer with a category, whether it is urgent and a summary. Migration `0018` only adds columns.
+- An Email page with what arrived, as plain text: no images, links to click or files. The assistant can list email from the chat, with the sender, the subject and the summary but never the text, and any change it wants to make afterwards waits for your approval.
+- Drafts: on the Email page, tell the model chosen for email what to answer and edit what it writes, or write it yourself. It sees only that email, your name and your instructions, never your tasks or memories. Migration `0019` only adds a table.
+- Sending a reply over SMTP, off until you set `MAIL_SMTP_HOST`. You see the exact sender, recipient, subject and text and approve that; anything that changes afterwards needs a new approval. It only goes to the address of the email you answer, and warns you if that is not the sender's. Each approval is one attempt: if the outcome is unknown, it says so and never sends it again by itself. Migration `0020` adds a table and a column.
+- Files in a reply: attach up to 15 MB from your computer. No model sees them, the approval covers their exact content, and they are deleted from the database once sent or after 30 days. Migration `0021` adds a table and a column.
+- The demo has an invented inbox, and one of its emails tries to deceive the assistant. Email is sorted, drafted and approved as in the real one, but no mail server is contacted and nothing is sent.
+- The prompt-injection suite also attacks with whole emails, from the mail server to the reply that leaves.
+
 ## [0.3.0] - 2026-12-22
 
 The assistant asks before it does anything risky, and a log shows what it did and what you decided.

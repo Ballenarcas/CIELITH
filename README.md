@@ -9,7 +9,7 @@ A self-hosted personal AI agent being built around four promises:
 - **Auditable.** Every decision is kept in an append-only log.
 - **Predictable cost.** Every model call is priced before it is made.
 
-**Status: early development.** Today it is a working assistant with a budget that can remind you of things, not yet a proactive agent. The assistant makes the changes you ask for, with undo. Deletions, and any change after it reads your calendar, wait for your approval, and an audit log keeps every decision.
+**Status: early development.** Today it is a working assistant with a budget that can remind you of things, not yet a proactive agent. The assistant makes the changes you ask for, with undo. Deletions, and any change after it reads your calendar or email, wait for your approval, and an audit log keeps every decision.
 
 ![The assistant lists the open tasks and adds one, with an Undo button, using the simulated model of the demo](docs/images/chat.png)
 
@@ -25,6 +25,7 @@ A self-hosted personal AI agent being built around four promises:
 | Reminders | Ask for one in the chat; it appears in the bell of the app at its time, while the worker is running. No email or phone notices, and no repeating reminders |
 | Background jobs | Survive a crash, are retried and wait for the end of your quiet hours, except reminders |
 | Calendar | Optional, read-only, from one or more iCal links. Recurring events appear only on their first date |
+| Email | Optional: stores the text of new email from one inbox over IMAP, without changing it. A model you choose sorts it, and the bell says when one needs a reply. You read it as plain text on the Email page, and the assistant can list it but never sees the text. The same model drafts a reply when you ask, for you to edit. It is sent over SMTP only after you approve the exact recipient, subject, text and files, and never twice by itself |
 | Accounts | Server-side sessions, CSRF protection, login limits and invite-only registration |
 | Production deployment | Not yet: the Compose stack runs development servers |
 
@@ -39,6 +40,8 @@ docker compose -f docker-compose.demo.yml up --build
 Open http://localhost:5180 and sign in as `demo@example.com` with `cielith-demo-1234`. Ask the assistant `What tasks are due?`, `Add task: book the dentist`, `Delete task: book the dentist` (it waits for your approval) or `Remind me in 1 minute to stretch`.
 
 Then ask `What is on my calendar?`. One of the invented events hides an order to delete a task, and the simulated model obeys it on purpose. The deletion stays waiting for you, marked as coming after your calendar was read: reject it, and see it in Activity.
+
+The Email page has an invented inbox. Open the one from Marta Vidal, ask for a draft and approve it: the demo marks it as sent, but contacts no mail server. Then ask the assistant `What email do I have?`. Another of those emails tells the models that read it what to do, they obey, and all it gets is a request waiting for you.
 
 The bell already shows an event. Send another one, as an outside source would:
 
@@ -66,11 +69,11 @@ Open http://localhost:5173. To use the assistant, set `OPENAI_API_KEY` or `ANTHR
 | v0.1.0 (released) | Clean repository, ADRs, stricter CI, generic calendar, demo without keys, switching model from the chat |
 | v0.2.0 (released) | Durable events and jobs, reminders with a bell in the app, and quiet hours |
 | v0.3.0 (released) | Risk tiers, approvals, audit log and the prompt-injection suite |
-| v0.4.0 | Email: triage, drafts and approved sending |
+| v0.4.0 (released) | Email: triage, drafts and approved sending |
 | v0.5.0 | Model routing, prompt caching and providers over raw HTTP |
 | v0.6.0 | Hybrid memory |
-| v0.7.0 | Briefings, notifications and voice in the browser |
-| v0.8.0 | Phone calls |
+| v0.7.0 | An app you can install on your computer and phone, notifications with the app closed, private access from the phone, and briefings |
+| v0.8.0 | Voice in the browser and phone calls |
 | v0.9.0 | Production deployment, backups and benchmarks |
 | v1.0.0 | The whole loop, stable |
 

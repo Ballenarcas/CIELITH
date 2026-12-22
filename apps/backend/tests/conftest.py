@@ -17,6 +17,7 @@ from app.modules.audit import models as _audit_models  # noqa: F401
 from app.modules.auth import models as _auth_models  # noqa: F401
 from app.modules.auth.service import get_login_limiter
 from app.modules.conversations import models as _conversation_models  # noqa: F401
+from app.modules.mail import models as _mail_models  # noqa: F401
 from app.modules.memories import models as _memory_models  # noqa: F401
 from app.modules.notifications import models as _notification_models  # noqa: F401
 from app.modules.reminders import models as _reminder_models  # noqa: F401
@@ -55,6 +56,8 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("AI_FX_MAX_AGE_DAYS", "30")
     # The calendar link is a credential: tests never read the developer's.
     for key in ("CALENDAR_ICS_URL", "CALENDAR_ICS_USER_EMAIL"):
+        monkeypatch.setenv(key, "")
+    for key in ("MAIL_IMAP_HOST", "MAIL_USERNAME", "MAIL_PASSWORD", "MAIL_USER_EMAIL"):
         monkeypatch.setenv(key, "")
     caches = (get_settings, get_login_limiter, get_provider_registry, get_request_limiter)
     for cache in caches:

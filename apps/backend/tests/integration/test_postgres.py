@@ -14,28 +14,39 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from datetime import time as clock_time
+from decimal import Decimal
+from typing import Any, cast
 
 import pytest
 from alembic.config import Config
-from sqlalchemy import select, text, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.orm import Session
 
 from alembic import command
-from app.ai import actions, approvals, tools
-from app.ai.errors import ApprovalAlreadyDecidedError
-from app.ai.models import Approval, AssistantAction
+from app.ai import actions, approvals, budget, tools
+from app.ai.background import BackgroundModel
+from app.ai.errors import ApprovalAlreadyDecidedError, BudgetExceededError
+from app.ai.models import AiSettings, Approval, AssistantAction, UsageRecord
 from app.ai.pricing import load_catalog
-from app.ai.providers.base import ToolCall
+from app.ai.providers.base import ToolCall, Usage
+from app.ai.providers.registry import ProviderRegistry
 from app.ai.settings_service import get_ai_settings
+from app.api.deps import get_catalog
 from app.core.config import get_settings
 from app.core.time import utcnow
 from app.database.session import get_engine, get_session_opener
 from app.modules.audit import service as audit
+from app.modules.audit.models import AuditEntry
 from app.modules.conversations import service as conversations
 from app.modules.conversations.models import Conversation
 from app.modules.events import queue
 from app.modules.events.models import Job
 from app.modules.events.service import enqueue
+from app.modules.mail import files, replies
+from app.modules.mail import service as mail
+from app.modules.mail.errors import FilesTooLargeError, ReplyInProgressError
+from app.modules.mail.imap import Fetched
+from app.modules.mail.models import Draft, DraftFile, Email, Mailbox, Reply
 from app.modules.notifications.service import list_notifications, mark_read
 from app.modules.reminders.service import (
     create_reminder,
@@ -52,6 +63,7 @@ from app.modules.users.service import (
     update_settings,
 )
 from app.worker import HANDLERS, run_next
+from tests.ai_fakes import FakeProvider, FakeRegistry, reply
 from tests.conftest import PASSWORD
 from tests.test_worker import write_task
 
@@ -224,8 +236,6 @@ def test_ai_tables_constraints_and_usage_survives_conversation_delete(pg: None) 
     from app.ai import budget
     from app.ai.models import AiSettings, UsageRecord
     from app.ai.providers.base import Usage
-    from app.api.deps import get_catalog
-    from app.core.config import get_settings
     from app.modules.conversations import service as conversations
     from app.modules.conversations.models import Message
 
@@ -695,3 +705,278 @@ def test_approving_undoing_and_ending_a_reply_at_once_do_not_deadlock(pg: None) 
         page, total = approvals.list_approvals(db, owner, chat_id, limit=50, offset=0)
         assert total == 24 and {a.status for a in page} == {"approved"}
         assert audit.verify(db)[1] is None
+
+
+def _mailbox() -> uuid.UUID:
+    with Session(get_engine()) as db:
+        owner = create_initial_user(db, email="o@example.com", password=PASSWORD, display_name="O")
+        mailbox = Mailbox(user_id=owner.id, account="a", uid_validity=1, last_uid=0)
+        db.add(mailbox)
+        db.commit()
+        return mailbox.id
+
+
+def test_two_mail_readers_store_each_message_once(pg: None) -> None:
+    mailbox_id = _mailbox()
+    together = threading.Barrier(4)
+
+    def read(_: int) -> int:
+        stored = 0
+        for uid in range(1, 21):
+            together.wait(10)
+            with Session(get_engine()) as db:
+                fetched = Fetched(b"Subject: x\n\nHello", utcnow(), False)
+                stored += mail.store(db, mailbox_id, 1, uid, fetched)
+                db.commit()
+        return stored
+
+    with ThreadPoolExecutor(4) as pool:
+        assert sum(pool.map(read, range(4))) == 20
+    with Session(get_engine()) as db:
+        assert sorted(db.scalars(select(Email.uid))) == list(range(1, 21))
+
+
+def test_postgres_accepts_any_email(pg: None) -> None:
+    """One it refused would stop the reading for ever."""
+    hostile = (
+        b"From: \xff\x00 <a\x00@b.test>\nReply-To: \x00\xfe@c.test\nMessage-ID: <\x00\xff>\n"
+        b"References: \x00\xff\nSubject: =?utf-8?b?AO2ggP8=?= \x00\xff\n"
+        b"Content-Type: multipart/mixed; boundary=b\n\n"
+        b"--b\nContent-Type: text/plain; charset=utf-16-le\n\n\x00\xd8\x00\x00a\x00\n"
+        b'--b\nContent-Disposition: attachment; filename="\x00\xff"\n\nx\n--b--'
+    )
+    mailbox_id = _mailbox()
+    with Session(get_engine()) as db:
+        assert mail.store(db, mailbox_id, 1, 1, Fetched(hostile, utcnow(), False))
+        db.commit()
+        assert db.scalars(select(Email.uid)).one() == 1
+
+
+def test_saving_a_draft_twice_at_once_keeps_one(pg: None) -> None:
+    mailbox_id = _mailbox()
+    with Session(get_engine()) as db:
+        mail.store(db, mailbox_id, 1, 1, Fetched(b"Subject: x\n\nHello", utcnow(), False))
+        db.commit()
+        email = db.scalars(select(Email)).one()
+        email_id, user_id = email.id, email.user_id
+    together = threading.Barrier(4)
+
+    def save(number: int) -> None:
+        with Session(get_engine()) as db:
+            owner = db.get_one(User, user_id)
+            together.wait(10)
+            mail.save_draft(db, owner, email_id, f"Draft {number}")
+            time.sleep(0.1)  # before it commits, where the others could slip in
+            db.commit()
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(save, range(4)))
+    with Session(get_engine()) as db:
+        assert db.scalars(select(Draft.text)).one().startswith("Draft ")
+
+
+def test_a_reply_approved_and_claimed_many_times_at_once_leaves_once(pg: None) -> None:
+    mailbox_id = _mailbox()
+    raw = b"From: a@example.com\nSubject: x\n\nHello"
+    with Session(get_engine()) as db:
+        mail.store(db, mailbox_id, 1, 1, Fetched(raw, utcnow(), False))
+        mailbox = db.get_one(Mailbox, mailbox_id)
+        mailbox.send_from = "me@example.com"
+        email = db.scalars(select(Email)).one()
+        owner = db.get_one(User, email.user_id)
+        mail.save_draft(db, owner, email.id, "Hi")
+        seen = replies.preview(db, owner, email.id).args_hash
+        email_id, user_id, account = email.id, owner.id, mailbox.account
+        db.commit()
+    together = threading.Barrier(4)
+
+    def approve(_: int) -> int:
+        with Session(get_engine()) as db:
+            owner = db.get_one(User, user_id)
+            together.wait(10)
+            try:
+                replies.approve(db, owner, email_id, seen)
+            except ReplyInProgressError:
+                return 0
+            time.sleep(0.1)
+            db.commit()
+            return 1
+
+    def claim(_: int) -> uuid.UUID | None:
+        with Session(get_engine()) as db:
+            owner = db.get_one(User, user_id)
+            together.wait(10)
+            claimed = replies.claim(db, owner, account)
+            time.sleep(0.1)
+            db.commit()
+            return claimed[0] if claimed else None
+
+    def finish(number: int) -> None:
+        with Session(get_engine()) as db:
+            together.wait(10)
+            if number % 2:
+                replies.finish(db, reply_id, "sent")
+            else:  # the page asks for the draft meanwhile
+                try:
+                    mail.save_draft(db, db.get_one(User, user_id), email_id, "Hi")
+                except ReplyInProgressError:
+                    return
+            db.commit()
+
+    with ThreadPoolExecutor(4) as pool:
+        assert sum(pool.map(approve, range(4))) == 1
+        (reply_id,) = [found for found in pool.map(claim, range(4)) if found]
+        list(pool.map(finish, range(4)))
+    with Session(get_engine()) as db:
+        assert db.scalars(select(Reply.status)).one() == "sent"
+        logged = db.scalars(select(AuditEntry.outcome).order_by(AuditEntry.seq)).all()
+        assert logged[-2:] == ["approved", "executed"]
+
+
+def test_files_added_at_once_stay_within_the_limit_and_go_with_the_reply(pg: None) -> None:
+    mailbox_id = _mailbox()
+    with Session(get_engine()) as db:
+        raw = b"From: a@example.com\nSubject: x\n\nHello"
+        mail.store(db, mailbox_id, 1, 1, Fetched(raw, utcnow(), False))
+        mailbox = db.get_one(Mailbox, mailbox_id)
+        mailbox.send_from = "me@example.com"
+        email = db.scalars(select(Email)).one()
+        owner = db.get_one(User, email.user_id)
+        mail.save_draft(db, owner, email.id, "Hi")
+        email_id, user_id, account = email.id, owner.id, mailbox.account
+        db.commit()
+    content = bytes(range(256)) * (files.MAX_BYTES // 512)  # half of the limit
+    together = threading.Barrier(4)
+
+    def add(_: int) -> int:
+        with Session(get_engine()) as db:
+            owner = db.get_one(User, user_id)
+            together.wait(10)
+            try:
+                files.add_file(db, owner, email_id, "half.bin", content)
+            except FilesTooLargeError:
+                return 0
+            db.commit()
+            return 1
+
+    with ThreadPoolExecutor(4) as pool:
+        assert sum(pool.map(add, range(4))) == 2
+    with Session(get_engine()) as db:
+        owner = db.get_one(User, user_id)
+        replies.approve(db, owner, email_id, replies.preview(db, owner, email_id).args_hash)
+        db.commit()
+        claimed = replies.claim(db, owner, account)
+        db.commit()
+        assert claimed is not None and claimed[1] is not None
+        assert [part.get_content() for part in claimed[1].iter_attachments()] == [content] * 2
+        replies.finish(db, claimed[0], "sent")
+        db.commit()
+        assert db.scalars(select(DraftFile.id)).all() == []
+
+
+def _spender(daily: str, monthly: str) -> uuid.UUID:
+    catalog = get_catalog(get_settings())
+    with Session(get_engine()) as db:
+        owner = create_initial_user(db, email="o@example.com", password=PASSWORD, display_name="O")
+        settings = get_ai_settings(db, owner, get_settings(), catalog)
+        settings.background_provider = "anthropic"
+        settings.background_model = "claude-opus-5-5"
+        settings.background_daily_eur = Decimal(daily)
+        settings.monthly_budget_eur = Decimal(monthly)
+        db.commit()
+        return owner.id
+
+
+def test_background_calls_at_once_do_not_spend_over_the_daily_limit(
+    pg: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner_id = _spender("0.10", "10")
+    record_usage = budget.record_usage
+
+    def slowly(*args: Any, **kwargs: Any) -> UsageRecord:
+        time.sleep(0.1)  # between the check and the record, where the others could slip in
+        return record_usage(*args, **kwargs)
+
+    monkeypatch.setattr(budget, "record_usage", slowly)
+    together = threading.Barrier(8)
+
+    def work(_: int) -> str:
+        # It uses its worst case, so a call that ends gives nothing back to the others.
+        provider = FakeProvider("anthropic", reply("Hi", usage=Usage(1, 1000)))
+        model = BackgroundModel(
+            get_session_opener(),
+            config=get_settings(),
+            registry=cast(ProviderRegistry, FakeRegistry(provider)),
+            load_catalog=lambda: get_catalog(get_settings()),
+        )
+        together.wait(10)
+        try:
+            # The worst case costs 0.021 euros, so four fit in the limit.
+            model.complete(owner_id, system="", text="Hi", max_output_tokens=1000)
+        except BudgetExceededError:
+            return "refused"
+        finally:
+            model.close()
+        return "done"
+
+    with ThreadPoolExecutor(8) as pool:
+        assert sorted(pool.map(work, range(8))) == ["done"] * 4 + ["refused"] * 4
+
+
+def test_the_chat_and_the_background_do_not_count_on_the_same_money(pg: None) -> None:
+    owner_id = _spender("5", "1")
+    half = Decimal("0.6")  # each fits in the month alone, not both
+
+    def chat() -> bool:
+        with Session(get_engine()) as db:
+            owner = db.get_one(User, owner_id)
+            settings = db.get_one(AiSettings, owner_id)
+            together.wait(10)
+            budget.lock(db, settings)
+            try:
+                budget.check_request(db, owner, settings, half)
+            except BudgetExceededError:
+                return False
+            time.sleep(0.05)
+            budget.reserve_chat(settings, half, timedelta(minutes=5))
+            db.commit()
+            return True
+
+    def background() -> bool:
+        with Session(get_engine()) as db:
+            owner = db.get_one(User, owner_id)
+            settings = db.get_one(AiSettings, owner_id)
+            together.wait(10)
+            budget.lock(db, settings)
+            try:
+                budget.check_background(db, owner, settings, half)
+            except BudgetExceededError:
+                return False
+            time.sleep(0.05)
+            price = get_catalog(get_settings()).find("anthropic", "claude-opus-5-5")
+            assert price is not None
+            record = budget.record_usage(
+                db,
+                user_id=owner_id,
+                conversation_id=None,
+                message_id=None,
+                data=budget.UsageInput(
+                    "anthropic", price.id, Usage(1, 1), "estimated", "interrupted", 0
+                ),
+                catalog=get_catalog(get_settings()),
+                price=price,
+                background=True,
+            )
+            record.cost = half
+            db.commit()
+            return True
+
+    for _ in range(10):
+        together = threading.Barrier(2)
+        with ThreadPoolExecutor(2) as pool:
+            first, second = pool.submit(chat), pool.submit(background)
+            assert [first.result(20), second.result(20)].count(True) == 1
+        with Session(get_engine()) as db:
+            budget.release_chat(db, owner_id)
+            db.execute(delete(UsageRecord))
+            db.commit()

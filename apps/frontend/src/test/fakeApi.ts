@@ -3,6 +3,7 @@ import { vi } from 'vitest'
 import type { AiModel, AiSettings, Budget } from '@/features/ai/api'
 import type { Activity } from '@/features/activity/api'
 import type { Action, Approval, Conversation, Message } from '@/features/chat/api'
+import type { EmailDetail, MailStatus, Reply } from '@/features/mail/api'
 import type { Memory } from '@/features/memory/api'
 import type { Notification } from '@/features/notifications/api'
 import type { Task } from '@/features/tasks/api'
@@ -61,6 +62,7 @@ export interface Call {
   path: string
   body: unknown
   csrf: string | undefined
+  fileName: string | undefined
 }
 
 export function conversation(overrides: Partial<Conversation> = {}): Conversation {
@@ -108,6 +110,43 @@ export function chatApproval(overrides: Partial<Approval> & { conversation_id: s
     created_at: new Date().toISOString(),
     expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
     decided_at: null,
+    ...overrides,
+  }
+}
+
+export function email(overrides: Partial<EmailDetail> = {}): EmailDetail {
+  return {
+    id: crypto.randomUUID(),
+    received_at: STAMP.created_at,
+    from_name: 'Ana',
+    from_address: 'ana@example.com',
+    subject: 'Lunch',
+    bulk: false,
+    category: null,
+    urgent: false,
+    summary: null,
+    reply_to: null,
+    text: 'Are you free on Friday?',
+    truncated: false,
+    attachments: [],
+    draft: null,
+    files: [],
+    can_send: false,
+    replies: [],
+    ...overrides,
+  }
+}
+
+export function sentReply(overrides: Partial<Reply> = {}): Reply {
+  return {
+    id: crypto.randomUUID(),
+    recipient: 'ana@example.com',
+    subject: 'Re: Lunch',
+    text: 'Yes!',
+    files: [],
+    status: 'sent',
+    error: null,
+    ...STAMP,
     ...overrides,
   }
 }
@@ -199,6 +238,9 @@ export function aiSettings(overrides: Partial<AiSettings> = {}): AiSettings {
     max_output_tokens: 4096,
     monthly_budget_eur: 10,
     hard_limit_enabled: true,
+    background_provider: null,
+    background_model: null,
+    background_daily_eur: 0.1,
     warning_thresholds: [50, 80, 100],
     request_timeout_seconds: 120,
     pricing_version: 'test-1',
@@ -217,6 +259,8 @@ export function aiSettings(overrides: Partial<AiSettings> = {}): AiSettings {
       max_budget_eur: 500,
       min_output_tokens: 256,
       max_output_tokens: 32000,
+      min_background_daily_eur: 0.01,
+      max_background_daily_eur: 5,
     },
     // Mirrors the shipped catalog: Anthropic has a key but no verified model.
     providers: [
@@ -288,6 +332,9 @@ interface Seed {
   activity?: Activity[]
   logIntact?: boolean
   approvals?: Approval[]
+  /** Newest first, like the server. */
+  emails?: EmailDetail[]
+  mailStatus?: MailStatus
   /** Changes the next reply asks for, streamed before its text. */
   replyApprovals?: Partial<Approval>[]
   /** Changes the fake assistant makes on every reply (streamed as `action` events). */
@@ -364,6 +411,68 @@ export function fakeApi(
     return json({ items: items.slice(offset, offset + limit), total: items.length, limit, offset })
   }
   const has = (text: string, q: string | null) => !q || text.toLowerCase().includes(q.toLowerCase())
+
+  function mail({ url, method, body, fileName }: Call): Response {
+    const [id, sub, fileId] = url.pathname.split('/mail/emails/')[1]?.split('/') ?? []
+    const emails = seed.emails ?? []
+    if (id) {
+      const found = emails.find((e) => e.id === id)
+      if (!found) return notFound()
+      if (sub === 'reply') {
+        const text = found.draft?.text ?? ''
+        const files = found.files.map(({ name, size }) => ({ name, size }))
+        const args_hash = `hash of ${text} ${JSON.stringify(files)}`
+        if (method === 'GET') {
+          const recipient = found.reply_to ?? found.from_address
+          return json({
+            sender: 'me@example.com',
+            recipient,
+            subject: `Re: ${found.subject}`,
+            text,
+            files,
+            args_hash,
+          })
+        }
+        if ((body as { args_hash: string }).args_hash !== args_hash) {
+          return json({ error: { code: 'reply_changed', message: 'It changed.' } }, 409)
+        }
+        found.replies = [sentReply({ text, files, status: 'approved' }), ...found.replies]
+        return json(found.replies[0], 202)
+      }
+      if (sub === 'files') {
+        if (method === 'DELETE') {
+          found.files = found.files.filter((file) => file.id !== fileId)
+          return new Response(null, { status: 204 })
+        }
+        const name = decodeURIComponent(fileName ?? '')
+        const file = { id: crypto.randomUUID(), name, size: (body as File).size }
+        found.files = [...found.files, file]
+        return json(file, 201)
+      }
+      if (sub !== 'draft') return json(found)
+      if (method === 'DELETE') {
+        found.draft = null
+        found.files = []
+        return new Response(null, { status: 204 })
+      }
+      const { text, instructions } = body as { text?: string; instructions?: string }
+      found.draft = {
+        text: text?.trim() ?? `Written: ${instructions}`,
+        updated_at: STAMP.updated_at,
+      }
+      return json(found.draft)
+    }
+    const [q, category, bulk] = ['q', 'category', 'bulk'].map((k) => url.searchParams.get(k))
+    return page(
+      emails.filter(
+        (e) =>
+          has(`${e.subject} ${e.from_name} ${e.from_address}`, q ?? null) &&
+          (!category || e.category === category) &&
+          (!bulk || String(e.bulk) === bulk),
+      ),
+      url,
+    )
+  }
 
   function list(kind: keyof typeof db, url: URL): Response {
     const p = url.searchParams
@@ -554,12 +663,14 @@ export function fakeApi(
 
   const fn = vi.fn((input: string, init?: RequestInit) => {
     const url = new URL(input, 'http://test')
+    const headers = init?.headers as Record<string, string> | undefined
     const call: Call = {
       method: init?.method ?? 'GET',
       url,
       path: url.pathname.replace('/api/v1', ''),
-      body: init?.body ? JSON.parse(init.body as string) : undefined,
-      csrf: (init?.headers as Record<string, string> | undefined)?.['X-CSRF-Token'],
+      body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body,
+      csrf: headers?.['X-CSRF-Token'],
+      fileName: headers?.['X-File-Name'],
     }
     calls.push(call)
 
@@ -587,6 +698,12 @@ export function fakeApi(
     if (call.path === '/health') return Promise.resolve(json({ status: 'ok', database: 'up' }))
     if (call.path === '/search') return Promise.resolve(search(url.searchParams.get('q') ?? ''))
     if (call.path === '/ai/activity') return Promise.resolve(page(seed.activity ?? [], url))
+    if (call.path === '/mail/status') {
+      return Promise.resolve(
+        json(seed.mailStatus ?? { set_up: false, checked_at: null, last_error: null }),
+      )
+    }
+    if (call.path.startsWith('/mail/emails')) return Promise.resolve(mail(call))
     if (call.path === '/ai/activity/check') {
       return Promise.resolve(json({ intact: seed.logIntact ?? true }))
     }
@@ -617,11 +734,15 @@ export function fakeApi(
           db.aiSettings = { ...db.aiSettings, provider: providerId, model: modelId }
         }
         const { monthly_budget_eur, hard_limit_enabled, max_output_tokens } = changes
+        const { background_provider, background_model, background_daily_eur } = changes
         db.aiSettings = {
           ...db.aiSettings,
           ...(monthly_budget_eur !== undefined && { monthly_budget_eur }),
           ...(hard_limit_enabled !== undefined && { hard_limit_enabled }),
           ...(max_output_tokens !== undefined && { max_output_tokens }),
+          ...(background_provider !== undefined && { background_provider }),
+          ...(background_model !== undefined && { background_model }),
+          ...(background_daily_eur !== undefined && { background_daily_eur }),
         }
         if (changes.monthly_budget_eur !== undefined) {
           db.budget = { ...db.budget, budget_eur: changes.monthly_budget_eur }

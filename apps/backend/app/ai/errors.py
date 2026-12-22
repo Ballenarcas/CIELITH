@@ -39,9 +39,24 @@ class GenerationInProgressError(AppError):
     code = "generation_in_progress"
 
 
+class BackgroundOffError(AppError):
+    status_code = 409
+    code = "background_off"
+
+    def __init__(self) -> None:
+        super().__init__("No model has been chosen for background work.")
+
+
 class NothingToAnswerError(AppError):
     status_code = 409
     code = "nothing_to_answer"
+
+
+class DraftFailedError(AppError):
+    """The model gave no usable text. The draft there was is still there."""
+
+    status_code = 502
+    code = "draft_failed"
 
 
 class AiRateLimitedError(AppError):

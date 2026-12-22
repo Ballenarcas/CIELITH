@@ -53,10 +53,10 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
   return (
     <li className="flex w-full flex-col gap-2 rounded-lg border border-border bg-elevated px-3 py-2.5 text-xs text-muted">
       <p className="min-w-0 text-sm font-medium break-words text-foreground">{text}</p>
-      {approval.provenance === 'calendar' && (
+      {approval.provenance !== 'owner' && (
         <p className="text-warning">
-          Asked after reading your calendar, which can contain text written by other people. Check
-          that you want this.
+          Asked after reading your {approval.provenance.replace('+', ' and ')}, which can contain
+          text written by other people. Check that you want this.
         </p>
       )}
       {details(approval).length > 0 && (

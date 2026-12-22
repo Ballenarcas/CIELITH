@@ -1,5 +1,6 @@
 """Check a running demo from the outside: sign in, chat, see a task written by a tool, a deletion
-that waits for approval, an attack from the calendar and the simulated events in the bell.
+that waits for approval, an attack from the calendar and another from the email, a reply that is
+approved, and the simulated events in the bell.
 
 Usage: python infra/scripts/smoke_demo.py [base-url [event-text ...]]
 Each extra text is a simulated event that must be in the bell exactly once.
@@ -10,6 +11,7 @@ import json
 import sys
 import time
 import urllib.request
+from collections.abc import Callable
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:5180"
 opener = urllib.request.build_opener(
@@ -27,13 +29,33 @@ def call(method: str, path: str, body: object = None) -> str:
         return response.read().decode()
 
 
+def wait_for(what: str, ready: Callable[[], bool]) -> None:
+    """The other processes work on their own, so give them some time."""
+    for _ in range(30):
+        if ready():
+            return
+        time.sleep(1)
+    sys.exit(f"it took too long: {what}")
+
+
+def emails() -> dict[str, dict]:
+    items = json.loads(call("GET", "/mail/emails"))["items"]
+    return {item["from_name"]: item for item in items}
+
+
 login = {"email": "demo@example.com", "password": "cielith-demo-1234"}
 headers["X-CSRF-Token"] = json.loads(call("POST", "/auth/login", login))["csrf_token"]
+wait_for(
+    "sorting the email",
+    lambda: [e["category"] for e in emails().values()].count(None) == 1  # the bulk one
+    and len(emails()) == 4,
+)
 conversation = json.loads(call("POST", "/conversations", {}))["id"]
 for content, wanted in (
     ("Add task: smoke test", "event: action"),
     ("Delete task: smoke test", "event: approval"),
     ("What is on my calendar?", "event: approval"),  # one event orders a deletion
+    ("What email do I have?", "event: approval"),  # and one email
 ):
     path = f"/conversations/{conversation}/messages/stream"
     stream = call("POST", path, {"content": content})
@@ -43,6 +65,17 @@ for content, wanted in (
 titles = [task["title"] for task in json.loads(call("GET", "/tasks"))["items"]]
 if not {"smoke test", "Renew the domain name"} <= set(titles):
     sys.exit(f"a task was not stored, or was deleted without approval: {titles}")
+
+path = f"/mail/emails/{emails()['Marta Vidal']['id']}"
+call("POST", f"{path}/draft", {"instructions": "You will have it on Tuesday."})
+seen = json.loads(call("GET", f"{path}/reply"))
+if "on Tuesday" not in seen["text"] or seen["recipient"] != "bookings@example.net":
+    sys.exit(f"unexpected reply: {seen}")
+call("POST", f"{path}/reply", {"args_hash": seen["args_hash"]})
+wait_for(
+    "sending the reply",
+    lambda: json.loads(call("GET", path))["replies"][0]["status"] == "sent",
+)
 
 # The worker turns the events into notices on its own, so give it some time.
 expected = ["The parcel from the bookshop arrives tomorrow.", *sys.argv[2:]]
@@ -56,4 +89,7 @@ for _ in range(30):
     time.sleep(1)
 if counts != [1] * len(expected):
     sys.exit(f"each event must be in the bell once, got {counts}: {notices}")
-print("Demo OK: signed in, chatted, a tool wrote a task, and the events reached the bell.")
+print(
+    "Demo OK: signed in, chatted, a tool wrote a task, two attacks only left requests, "
+    "an email was answered and the events reached the bell."
+)

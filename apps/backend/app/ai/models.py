@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     Uuid,
+    false,
     true,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -26,6 +27,9 @@ MIN_OUTPUT_TOKENS = 256
 MAX_OUTPUT_TOKENS = 32_000
 MIN_BUDGET_EUR = Decimal("1")
 MAX_BUDGET_EUR = Decimal("500")
+DEFAULT_BACKGROUND_DAILY_EUR = Decimal("0.10")
+MIN_BACKGROUND_DAILY_EUR = Decimal("0.01")
+MAX_BACKGROUND_DAILY_EUR = Decimal("5")
 
 USAGE_STATUSES = ("completed", "truncated", "interrupted", "error")
 USAGE_SOURCES = ("provider", "estimated")
@@ -48,6 +52,7 @@ class AiSettings(Base):
             f"max_output_tokens BETWEEN {MIN_OUTPUT_TOKENS} AND {MAX_OUTPUT_TOKENS}",
             name="max_output_tokens_range",
         ),
+        CheckConstraint("background_daily_eur > 0", name="background_daily_positive"),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(
@@ -59,6 +64,20 @@ class AiSettings(Base):
     # When true, requests that would exceed the monthly budget are refused.
     hard_limit_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     max_output_tokens: Mapped[int] = mapped_column(Integer)
+    # The model for work nobody is watching, and what it may spend a day (ADR 0012). Until the
+    # owner chooses one, there is no such work.
+    background_provider: Mapped[str | None] = mapped_column(String(32), default=None)
+    background_model: Mapped[str | None] = mapped_column(String(100), default=None)
+    background_daily_eur: Mapped[Decimal] = mapped_column(
+        Numeric(6, 2),
+        default=DEFAULT_BACKGROUND_DAILY_EUR,
+        server_default=str(DEFAULT_BACKGROUND_DAILY_EUR),
+    )
+    # The worst case of the reply being generated in the chat, until its cost is recorded.
+    chat_reserved_eur: Mapped[Decimal | None] = mapped_column(Numeric(12, 6), default=None)
+    chat_reserved_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
@@ -105,6 +124,8 @@ class UsageRecord(Base):
     pricing: Mapped[dict[str, Any]] = mapped_column(JSON)
     duration_ms: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(16))
+    # Spent while the owner was not asking for anything: it counts for the daily limit.
+    background: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -178,7 +199,7 @@ class Approval(Base):
     )
     tool: Mapped[str] = mapped_column(String(64))
     tier: Mapped[str] = mapped_column(String(2))
-    # "owner", or the external content the turn had read: "calendar".
+    # "owner", or the external content the turn had read: "calendar", "email" or both.
     provenance: Mapped[str] = mapped_column(String(16))
     # The name of the item it changes or deletes, as it was when asked; null when it is new.
     label: Mapped[str | None] = mapped_column(Text, default=None)

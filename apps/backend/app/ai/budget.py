@@ -8,11 +8,11 @@ and is not a guaranteed financial limit. Set a limit in the provider console as 
 
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, update
 from sqlalchemy.orm import Session
 
 from app.ai.errors import BudgetExceededError
@@ -20,7 +20,7 @@ from app.ai.models import AiSettings, UsageRecord
 from app.ai.pricing import CURRENCY, Catalog, ModelPrice
 from app.ai.providers.base import Usage
 from app.ai.schemas import BudgetOut, ModelUsageOut
-from app.core.time import utcnow
+from app.core.time import as_utc, utcnow
 from app.modules.users.models import User
 from app.modules.users.service import scope_to_owner
 
@@ -104,8 +104,58 @@ def summarize(
     )
 
 
+def lock(db: Session, settings: AiSettings) -> None:
+    """Wait for any other check of this user's budget, also in another process, to commit.
+
+    Without it, two requests could both count on the same money.
+    """
+    db.refresh(settings, with_for_update=True)
+
+
+def reserve_chat(settings: AiSettings, cost: Decimal, lasts: timedelta) -> None:
+    """Keep background work from using what the reply about to start may cost."""
+    settings.chat_reserved_eur = cost
+    settings.chat_reserved_until = utcnow() + lasts
+
+
+def release_chat(db: Session, user_id: uuid.UUID) -> None:
+    """In the transaction that records the real cost, so there is never a gap."""
+    db.execute(
+        update(AiSettings)
+        .where(AiSettings.user_id == user_id)
+        .values(chat_reserved_eur=None, chat_reserved_until=None)
+    )
+
+
+def check_background(
+    db: Session, user: User, settings: AiSettings, estimated_cost: Decimal
+) -> None:
+    """Refuse background work over the daily limit, which nothing turns off, or the month's.
+
+    The caller holds `lock`.
+    """
+    today = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)  # UTC, like the month
+    stmt = select(func.coalesce(func.sum(UsageRecord.cost), 0)).where(
+        UsageRecord.user_id == user.id, UsageRecord.background, UsageRecord.created_at >= today
+    )
+    limit = Decimal(settings.background_daily_eur)
+    if Decimal(str(db.scalar(stmt) or 0)) + estimated_cost > limit:
+        raise BudgetExceededError(f"The daily limit for background work (€{limit:.2f}) is used up.")
+    check_beside_chat(db, user, settings, estimated_cost)
+
+
+def check_beside_chat(
+    db: Session, user: User, settings: AiSettings, estimated_cost: Decimal
+) -> None:
+    """`check_request` for a call that can run while the chat answers."""
+    until = settings.chat_reserved_until
+    reserved = until is not None and as_utc(until) > utcnow()
+    chat = (settings.chat_reserved_eur if reserved else None) or _ZERO
+    check_request(db, user, settings, estimated_cost + chat)
+
+
 def check_request(db: Session, user: User, settings: AiSettings, estimated_cost: Decimal) -> None:
-    """Refuse a request that could take the month over budget.
+    """Refuse a request that could take the month over budget. The caller holds `lock`.
 
     `estimated_cost` is a worst case: the estimated input plus the full output limit.
     Without the hard limit nothing is refused; the user has opted out explicitly.
@@ -141,6 +191,7 @@ def record_usage(
     data: UsageInput,
     catalog: Catalog,
     price: ModelPrice,
+    background: bool = False,
 ) -> UsageRecord:
     snapshot: dict[str, Any] = catalog.snapshot(price)
     record = UsageRecord(
@@ -157,6 +208,7 @@ def record_usage(
         pricing=snapshot,
         duration_ms=data.duration_ms,
         status=data.status,
+        background=background,
     )
     db.add(record)
     db.flush()

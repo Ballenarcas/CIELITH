@@ -21,6 +21,7 @@ import uuid
 from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
+from datetime import timedelta
 from functools import lru_cache
 from typing import Any
 
@@ -63,6 +64,7 @@ from app.ai.tools import (
     MAX_TOOL_ROUNDS,
     RESULT_MAX_CHARS,
     calendar_enabled,
+    email_enabled,
     run_tools,
     tool_specs,
 )
@@ -107,6 +109,19 @@ def get_request_limiter() -> LoginRateLimiter:
     return LoginRateLimiter(get_settings().ai_requests_per_minute, 60)
 
 
+def check_request_rate(user_id: uuid.UUID) -> None:
+    wait = get_request_limiter().retry_after(f"ai:{user_id}")
+    if wait:
+        raise AiRateLimitedError(
+            "Too many requests to the assistant. Try again shortly.",
+            headers={"Retry-After": str(wait)},
+        )
+
+
+def count_request(user_id: uuid.UUID) -> None:
+    get_request_limiter().record_failure(f"ai:{user_id}")
+
+
 class _ActiveTurns:
     """At most one generation per user at a time (single process, like the limiter)."""
 
@@ -131,6 +146,11 @@ class _ActiveTurns:
 
 
 active_turns = _ActiveTurns()
+
+
+def longest_turn_seconds(config: Settings) -> float:
+    """After this, a turn that is still open was lost, not slow."""
+    return config.ai_request_timeout_seconds * 2 + 60
 
 
 # --- prepare ------------------------------------------------------------------------
@@ -161,6 +181,7 @@ def prepare_turn(
 ) -> PreparedTurn:
     conversation = conversations.get_conversation(db, user, conversation_id)
     settings = get_ai_settings(db, user, config, catalog)
+    budget.lock(db, settings)
 
     price = catalog.find(settings.provider, settings.model)
     if price is None:
@@ -176,14 +197,7 @@ def prepare_turn(
     except ProviderError as exc:
         raise not_configured(exc) from exc
 
-    limiter = get_request_limiter()
-    key = f"ai:{user.id}"
-    wait = limiter.retry_after(key)
-    if wait:
-        raise AiRateLimitedError(
-            "Too many requests to the assistant. Try again shortly.",
-            headers={"Retry-After": str(wait)},
-        )
+    check_request_rate(user.id)
 
     recent = db.scalars(
         select(Message)
@@ -204,17 +218,24 @@ def prepare_turn(
         raise NothingToAnswerError("There is no unanswered message to reply to.")
 
     calendar = calendar_enabled(user)
-    tools = tool_specs(calendar=calendar)
+    email = email_enabled(db, user)
+    tools = tool_specs(calendar=calendar, email=email)
     day, zone = local_date(get_settings_for(db, user.id).timezone)
     system = system_prompt(
-        user.display_name, memories, today=f"{day.isoformat()} ({zone})", calendar=calendar
+        user.display_name,
+        memories,
+        today=f"{day.isoformat()} ({zone})",
+        calendar=calendar,
+        email=email,
     )
     tools_text = json.dumps([(t.name, t.description, t.parameters) for t in tools])
     estimated_input = estimate_tokens(system + tools_text + "".join(m.content for m in context))
     worst_case = catalog.cost(price, _worst_case_usage(estimated_input, settings.max_output_tokens))
     budget.check_request(db, user, settings, worst_case)
+    # If the reply never starts, this runs out by itself.
+    budget.reserve_chat(settings, worst_case, timedelta(seconds=longest_turn_seconds(config)))
 
-    limiter.record_failure(key)  # counts this request in the sliding window
+    count_request(user.id)
     user_message = (
         conversations.add_message(db, conversation, role="user", content=content)
         if content is not None
@@ -394,6 +415,8 @@ def _finalize(
     before committing from one that failed afterwards.
     """
     with open_session() as db:
+        # First: `prepare_turn` also locks the settings before the conversation.
+        budget.release_chat(db, turn.user_id)
         conversation = db.get(Conversation, turn.conversation_id)
         message = (
             conversations.add_message(

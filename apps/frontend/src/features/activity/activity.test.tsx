@@ -15,10 +15,12 @@ describe('activity page', () => {
         activity({ seq: 7, actor: 'owner', action: 'delete_task', outcome: 'approved' }),
         activity({ seq: 6, action: 'delete_task', outcome: 'proposed', label: null }),
         activity({ seq: 5, actor: 'owner', outcome: 'denied', provenance: 'calendar' }),
-        activity({ seq: 4, actor: 'owner', outcome: 'expired' }),
+        activity({ seq: 4, actor: 'owner', outcome: 'expired', provenance: 'calendar+email' }),
         activity({ seq: 3, actor: 'owner', outcome: 'blocked' }),
         activity({ seq: 2, action: 'update_memory', outcome: 'failed', label: 'Likes tea' }),
         activity({ seq: 1, action: 'create_reminder', label: '<b>Stretch</b>' }),
+        activity({ seq: 0, action: 'send_email', label: 'Lunch' }),
+        activity({ seq: -1, action: 'send_email', outcome: 'unknown', label: 'Lunch' }),
       ],
     })
     renderApp('/activity')
@@ -33,9 +35,12 @@ describe('activity page', () => {
       'Stopped, because it was not what you were shown: create task “Buy milk”',
       'Approved, but it could not be done: update memory “Likes tea”',
       'Created reminder “<b>Stretch</b>”',
+      'Sent email “Lunch”',
+      'Approved, but nobody knows if it was done: send email “Lunch”',
     ])
     expect(screen.getAllByText('After reading your calendar')).toHaveLength(1)
     expect(rows[4]).toHaveTextContent('After reading your calendar')
+    expect(rows[5]).toHaveTextContent('After reading your calendar and email')
     expect(await screen.findByText(/^Log intact/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Show older' })).not.toBeInTheDocument()
   })

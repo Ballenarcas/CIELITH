@@ -3,9 +3,16 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.ai.models import MAX_BUDGET_EUR, MAX_OUTPUT_TOKENS, MIN_BUDGET_EUR, MIN_OUTPUT_TOKENS
+from app.ai.models import (
+    MAX_BACKGROUND_DAILY_EUR,
+    MAX_BUDGET_EUR,
+    MAX_OUTPUT_TOKENS,
+    MIN_BACKGROUND_DAILY_EUR,
+    MIN_BUDGET_EUR,
+    MIN_OUTPUT_TOKENS,
+)
 from app.core.schemas import UtcDatetime, reject_null
 
 
@@ -74,6 +81,10 @@ class AiSettingsOut(BaseModel):
     max_output_tokens: int
     monthly_budget_eur: float
     hard_limit_enabled: bool
+    # The model that works without the owner present; both null when it is off.
+    background_provider: str | None
+    background_model: str | None
+    background_daily_eur: float
     warning_thresholds: list[int]
     request_timeout_seconds: int
     providers: list[ProviderOut]
@@ -95,10 +106,28 @@ class AiSettingsUpdate(BaseModel):
     )
     hard_limit_enabled: bool | None = None
     max_output_tokens: int | None = Field(default=None, ge=MIN_OUTPUT_TOKENS, le=MAX_OUTPUT_TOKENS)
+    # Sent together: both null turn it off.
+    background_provider: str | None = Field(default=None, min_length=1, max_length=32)
+    background_model: str | None = Field(default=None, min_length=1, max_length=100)
+    background_daily_eur: Decimal | None = Field(
+        default=None, ge=MIN_BACKGROUND_DAILY_EUR, le=MAX_BACKGROUND_DAILY_EUR, decimal_places=2
+    )
 
     _required = field_validator(
-        "provider", "model", "monthly_budget_eur", "hard_limit_enabled", "max_output_tokens"
+        "provider",
+        "model",
+        "monthly_budget_eur",
+        "hard_limit_enabled",
+        "max_output_tokens",
+        "background_daily_eur",
     )(reject_null)
+
+    @model_validator(mode="after")
+    def _background_together(self) -> "AiSettingsUpdate":
+        sent = self.model_fields_set & {"background_provider", "background_model"}
+        if len(sent) == 1 or (self.background_provider is None) != (self.background_model is None):
+            raise ValueError("background_provider and background_model go together.")
+        return self
 
 
 class ModelUsageOut(BaseModel):
@@ -178,7 +207,7 @@ class ApprovalOut(BaseModel):
     tool: str
     tier: Literal["L0", "L1", "L2"]
     # What the turn had read before asking: only the owner's words, or external content.
-    provenance: Literal["owner", "calendar"]
+    provenance: Literal["owner", "calendar", "email", "calendar+email"]
     label: str | None
     args: dict[str, Any]
     args_hash: str

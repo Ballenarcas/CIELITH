@@ -125,7 +125,7 @@ const approvalSchema = z.object({
   action_id: z.string().nullable(),
   tool: z.string(),
   tier: z.enum(['L0', 'L1', 'L2']),
-  provenance: z.enum(['owner', 'calendar']),
+  provenance: z.enum(['owner', 'calendar', 'email', 'calendar+email']),
   label: z.string().nullable(),
   args: z.record(z.string(), z.unknown()),
   args_hash: z.string(),

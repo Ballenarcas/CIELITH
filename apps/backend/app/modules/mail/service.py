@@ -1,0 +1,337 @@
+import logging
+import uuid
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from datetime import timedelta
+from typing import NamedTuple
+
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.orm import Session, defer
+
+from app.core.time import utcnow
+from app.database.query import contains
+from app.modules.events.models import Job
+from app.modules.events.service import enqueue
+from app.modules.mail.errors import EmailNotFoundError, ReplyInProgressError
+from app.modules.mail.imap import Fetched, Inbox, MailError
+from app.modules.mail.models import Draft, DraftFile, Email, Mailbox, Reply
+from app.modules.mail.parsing import parse
+from app.modules.notifications.service import notify
+from app.modules.users.models import User
+from app.modules.users.service import normalize_email, scope_to_owner
+
+logger = logging.getLogger(__name__)
+
+SessionOpener = Callable[[], AbstractContextManager[Session]]
+
+NOTICE_KIND = "mail"
+JOB_KIND = "mail_notice"
+TEXT_KEPT = timedelta(days=30)
+# Older email is not sorted: a model chosen today must not announce last week's.
+SORTED_WITHIN = timedelta(days=2)
+
+
+class Position(NamedTuple):
+    mailbox_id: uuid.UUID
+    uid_validity: int | None
+    last_uid: int | None
+
+
+def get_owner(db: Session, email: str) -> User | None:
+    user: User | None = db.scalar(
+        select(User).where(User.email == normalize_email(email), User.is_active)
+    )
+    return user
+
+
+def _position(
+    db: Session, owner_email: str, account: str, send_from: str | None
+) -> Position | None:
+    """Where to continue reading; None if the owner's account does not exist."""
+    user = get_owner(db, owner_email)
+    if user is None:
+        return None
+    mailbox = db.scalar(
+        select(Mailbox).where(Mailbox.user_id == user.id, Mailbox.account == account)
+    )
+    if mailbox is None:
+        mailbox = Mailbox(user_id=user.id, account=account)
+        db.add(mailbox)
+    mailbox.send_from = send_from
+    db.flush()
+    return Position(mailbox.id, mailbox.uid_validity, mailbox.last_uid)
+
+
+def _locked(db: Session, mailbox_id: uuid.UUID) -> Mailbox:
+    return db.scalars(select(Mailbox).where(Mailbox.id == mailbox_id).with_for_update()).one()
+
+
+def _start(db: Session, mailbox_id: uuid.UUID, uid_validity: int, last_uid: int) -> None:
+    """Begin after the newest message: older email is not imported."""
+    mailbox = _locked(db, mailbox_id)
+    if mailbox.uid_validity not in (None, uid_validity):
+        text = (
+            "The mail server renumbered your inbox. Email that arrived since the last check "
+            "may be missing here: look at your mailbox."
+        )
+        notify(db, mailbox.user_id, kind=NOTICE_KIND, text=text)
+    mailbox.uid_validity = uid_validity
+    mailbox.last_uid = last_uid
+
+
+def store(
+    db: Session, mailbox_id: uuid.UUID, uid_validity: int, uid: int, fetched: Fetched | None
+) -> bool:
+    """Save one message and move past it, together. False if there was nothing to save."""
+    mailbox = _locked(db, mailbox_id)
+    if mailbox.uid_validity != uid_validity or (mailbox.last_uid or 0) >= uid:
+        return False  # another process got here first
+    mailbox.last_uid = uid
+    if fetched is None:
+        return False
+    parsed = parse(fetched.raw, truncated=fetched.truncated)
+    db.add(
+        Email(
+            user_id=mailbox.user_id,
+            mailbox_id=mailbox.id,
+            uid_validity=uid_validity,
+            uid=uid,
+            received_at=fetched.received_at,
+            from_name=parsed.from_name,
+            from_address=parsed.from_address,
+            reply_to=parsed.reply_to,
+            subject=parsed.subject,
+            message_id=parsed.message_id,
+            reference_ids=parsed.reference_ids,
+            text=parsed.text,
+            truncated=parsed.truncated,
+            attachments=list(parsed.attachments),
+            bulk=parsed.bulk,
+        )
+    )
+    db.flush()
+    return True
+
+
+def _finish(db: Session, mailbox_id: uuid.UUID, error: str | None) -> None:
+    mailbox = _locked(db, mailbox_id)
+    if error == "auth" and mailbox.last_error != "auth":
+        text = (
+            "Your mail server rejected the user name or the password, so no email is being "
+            "read. Check the MAIL_ variables in .env."
+        )
+        notify(db, mailbox.user_id, kind=NOTICE_KIND, text=text)
+    mailbox.last_error = error
+    if error is None:
+        mailbox.checked_at = utcnow()
+
+
+def check(
+    open_session: SessionOpener,
+    connect: Callable[[], AbstractContextManager[Inbox]],
+    *,
+    owner_email: str,
+    account: str,
+    send_from: str | None = None,
+) -> str | None:
+    """Store the messages that arrived since the last check. Returns `Mailbox.last_error`.
+
+    Each one is committed with the new position, so a crash neither loses nor repeats any.
+    """
+    with open_session() as db:
+        position = _position(db, owner_email, account, send_from)
+        db.commit()
+    if position is None:
+        logger.warning("Mail: there is no active account with the email in MAIL_USER_EMAIL")
+        return None
+    stored = 0
+    error: str | None = None
+    try:
+        with connect() as inbox:
+            if position.last_uid is None or position.uid_validity != inbox.uid_validity:
+                with open_session() as db:
+                    _start(db, position.mailbox_id, inbox.uid_validity, inbox.last_uid)
+                    db.commit()
+                logger.info("Mail: connected, reading what arrives from now on")
+            else:
+                for uid in inbox.new_uids(position.last_uid):
+                    fetched = inbox.fetch(uid)
+                    with open_session() as db:
+                        stored += store(db, position.mailbox_id, inbox.uid_validity, uid, fetched)
+                        db.commit()
+    except MailError as failure:
+        error = failure.kind
+        logger.warning("Mail: the inbox could not be read (%s)", error)
+    with open_session() as db:
+        _finish(db, position.mailbox_id, error)
+        db.commit()
+    if stored:
+        logger.info("Mail: %d new", stored)
+    return error
+
+
+def unsorted(db: Session, owner: User) -> list[uuid.UUID]:
+    """The recent emails that a model has to read, newest first."""
+    return list(
+        db.scalars(
+            scope_to_owner(select(Email.id), Email.user_id, owner)
+            .where(
+                Email.category.is_(None),
+                Email.bulk.is_(False),
+                Email.text.is_not(None),
+                Email.created_at > utcnow() - SORTED_WITHIN,
+            )
+            .order_by(Email.received_at.desc(), Email.id)
+        )
+    )
+
+
+def save_sorting(
+    db: Session, email_id: uuid.UUID, *, category: str, urgent: bool, summary: str
+) -> None:
+    """Store what the model said, once, and tell the owner if someone waits for an answer."""
+    email = db.scalar(select(Email).where(Email.id == email_id).with_for_update())
+    if email is None or email.category is not None:
+        return
+    email.category = category
+    email.urgent = urgent
+    email.summary = summary
+    if category == "reply":
+        owner = db.get_one(User, email.user_id)
+        # As a job, it waits for the end of the quiet hours. Never `urgent`: a stranger wrote
+        # the text that says so.
+        enqueue(db, owner, kind=JOB_KIND, payload={"email_id": str(email.id)})
+    db.flush()
+
+
+def deliver_notice(db: Session, job: Job) -> None:
+    """Job handler. The words are ours and the sender's, not the model's."""
+    email = db.scalar(
+        select(Email).where(
+            Email.id == uuid.UUID(job.payload["email_id"]), Email.user_id == job.user_id
+        )
+    )
+    if email is None:
+        return
+    needs = "An urgent email needs a reply" if email.urgent else "An email needs a reply"
+    sender = email.from_address[:150] or "an unknown sender"
+    text = f"{needs}. From {sender}: “{email.subject[:200] or '(no subject)'}”"
+    notify(db, email.user_id, kind=NOTICE_KIND, text=text)
+
+
+def current_mailbox(db: Session, user: User) -> Mailbox | None:
+    """The one being read. The account in `.env` can change, and its old row stays."""
+    last_used = func.coalesce(Mailbox.checked_at, Mailbox.created_at)
+    stmt = scope_to_owner(select(Mailbox), Mailbox.user_id, user).order_by(last_used.desc())
+    mailbox: Mailbox | None = db.scalar(stmt.limit(1))
+    return mailbox
+
+
+def sender_for(db: Session, user: User, email: Email) -> str | None:
+    """The address a reply would leave from; None if this mailbox cannot send."""
+    mailbox = current_mailbox(db, user)
+    if mailbox is None or mailbox.id != email.mailbox_id:
+        return None
+    return mailbox.send_from
+
+
+def list_emails(
+    db: Session,
+    user: User,
+    *,
+    search: str | None = None,
+    category: str | None = None,
+    bulk: bool | None = None,
+    limit: int,
+    offset: int,
+) -> tuple[list[Email], int]:
+    """One page of the user's email, newest first, and the total. Never searches the text."""
+    stmt = scope_to_owner(select(Email), Email.user_id, user)
+    if category is not None:
+        stmt = stmt.where(Email.category == category)
+    if bulk is not None:
+        stmt = stmt.where(Email.bulk.is_(bulk))
+    if search:
+        columns = (Email.subject, Email.from_name, Email.from_address)
+        stmt = stmt.where(or_(*(contains(column, search) for column in columns)))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    page = (
+        stmt.options(defer(Email.text))
+        .order_by(Email.received_at.desc(), Email.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return list(db.scalars(page)), total
+
+
+def get_email(db: Session, user: User, email_id: uuid.UUID) -> Email:
+    stmt = scope_to_owner(select(Email), Email.user_id, user).where(Email.id == email_id)
+    email: Email | None = db.scalar(stmt)
+    if email is None:
+        raise EmailNotFoundError()
+    return email
+
+
+def get_draft(db: Session, user: User, email_id: uuid.UUID) -> Draft | None:
+    draft: Draft | None = db.scalar(
+        scope_to_owner(select(Draft), Draft.user_id, user).where(Draft.email_id == email_id)
+    )
+    return draft
+
+
+def lock_email(db: Session, user: User, email_id: uuid.UUID) -> None:
+    """Its draft and its replies change one at a time, until the caller commits."""
+    db.refresh(get_email(db, user, email_id), with_for_update=True)
+
+
+def latest_reply(db: Session, email_id: uuid.UUID) -> Reply | None:
+    return db.scalar(
+        select(Reply)
+        .where(Reply.email_id == email_id)
+        .order_by(Reply.created_at.desc(), Reply.id)
+        .limit(1)
+        .execution_options(populate_existing=True)
+    )
+
+
+def check_not_sending(db: Session, email_id: uuid.UUID) -> None:
+    reply = latest_reply(db, email_id)
+    if reply is not None and reply.state[0] in ("approved", "sending"):
+        raise ReplyInProgressError()
+
+
+def save_draft(db: Session, user: User, email_id: uuid.UUID, text: str) -> Draft:
+    """Write the reply to an email, in place of the one there was."""
+    lock_email(db, user, email_id)  # two at once must not both create it
+    check_not_sending(db, email_id)
+    draft = get_draft(db, user, email_id)
+    if draft is None:
+        draft = Draft(user_id=user.id, email_id=email_id, text=text)
+        db.add(draft)
+    else:
+        draft.text = text
+        draft.updated_at = utcnow()
+    db.flush()
+    return draft
+
+
+def delete_draft(db: Session, user: User, email_id: uuid.UUID) -> None:
+    """With its files."""
+    lock_email(db, user, email_id)
+    check_not_sending(db, email_id)
+    draft = get_draft(db, user, email_id)
+    if draft is not None:
+        db.delete(draft)
+    db.execute(delete(DraftFile).where(DraftFile.email_id == email_id))
+    db.flush()
+
+
+def erase_old_content(db: Session) -> None:
+    """Texts and files. An approved reply whose files are gone is not sent (`replies.claim`)."""
+    db.execute(delete(DraftFile).where(DraftFile.created_at < utcnow() - TEXT_KEPT))
+    for model in (Email, Reply):
+        db.execute(
+            update(model)
+            .where(model.text.is_not(None), model.created_at < utcnow() - TEXT_KEPT)
+            .values(text=None)
+        )

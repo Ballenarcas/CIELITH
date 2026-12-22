@@ -81,7 +81,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Validate Compose configuration
         run: |
-          docker compose config --quiet
+          docker compose --profile mail config --quiet
           docker compose -f docker-compose.demo.yml config --quiet
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Build images
@@ -97,11 +97,12 @@ jobs:
               python -m app.cli simulate-event "Sent twice by CI" --id ci
           done
           python3 infra/scripts/smoke_demo.py http://localhost:5180 "Sent twice by CI"
-      - name: Stop the worker cleanly
+      - name: Stop the workers cleanly
         run: |
           docker stats --no-stream
-          docker compose -f docker-compose.demo.yml stop worker
+          docker compose -f docker-compose.demo.yml stop worker mail
           docker compose -f docker-compose.demo.yml logs worker | grep "Worker stopped"
+          docker compose -f docker-compose.demo.yml logs mail | grep "Mail worker stopped"
       - name: Demo logs
         if: failure()
         run: docker compose -f docker-compose.demo.yml logs

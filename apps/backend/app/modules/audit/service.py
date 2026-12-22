@@ -73,11 +73,12 @@ def record(
     entity: str | None = None,
     entity_id: uuid.UUID | None = None,
     args: Any = None,
+    args_hash: str | None = None,
     approval_id: uuid.UUID | None = None,
 ) -> AuditEntry:
     """Add an entry in the caller's transaction, so it commits with the decision it records.
 
-    `args` is hashed and never stored.
+    `args` is hashed and never stored; pass `args_hash` instead if it is already hashed.
     """
     lock(db)
     last = db.scalar(select(AuditEntry.hash).order_by(AuditEntry.seq.desc()).limit(1))
@@ -91,7 +92,7 @@ def record(
         outcome=outcome,
         entity=entity,
         entity_id=entity_id,
-        args_hash=None if args is None else digest(args),
+        args_hash=args_hash if args is None else digest(args),
         created_at=utcnow(),
         prev_hash=last or GENESIS,
     )
