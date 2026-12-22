@@ -9,7 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - An append-only audit log of the assistant's changes and of every undo, chained by hashes. `app.cli verify-audit` checks it. It keeps no message content.
 - Risk tiers. The assistant can no longer delete anything by itself, and once it reads the calendar in a turn, every change it makes in that turn waits too. The request keeps the exact arguments, works once and expires after 15 minutes. Each request is a card in the chat with everything that would run, whether the calendar was read, and Approve and Reject.
 - An Activity page with what the assistant did or asked to do, what you decided, and whether the audit log is intact.
-- The demo can ask to delete a task: `Delete task: book the dentist`.
+- A prompt-injection suite in CI: a model that obeys every order hidden in a calendar event never deletes or changes anything without approval.
+- The demo can ask to delete a task: `Delete task: book the dentist`. It also has an invented calendar, and one of its events tries to deceive the assistant: `What is on my calendar?`.
 
 ### Fixed
 

@@ -21,7 +21,7 @@ Only the backend and the worker, which share one image and code base, talk to th
 | `modules/` | Business logic, framework-independent (`health`, `users`, `auth`, `tasks`, `search`, `conversations`, `memories`, `events`, `notifications`, `reminders`, `audit`). Each module owns its `models`, `schemas` (Pydantic), `service` and `errors` |
 | `worker.py` | The background process: runs the jobs in `HANDLERS`. No model calls |
 | `cli.py` | Operator commands (`create-user`, `verify-provider`, `list-jobs`, `retry-job`, `verify-audit`; `seed-demo` and `simulate-event` for the demo) |
-| `demo.py` | Synthetic data and simulated events of the demo |
+| `demo.py` | Synthetic data, calendar (with an attack inside) and simulated events of the demo |
 | `core/` | Settings (pydantic-settings), logging (plain or JSON), error envelope, `utcnow` |
 | `database/` | SQLAlchemy engine, declarative `Base`, `get_db` session dependency |
 | `ai/` | AI layer: provider adapters (Anthropic, OpenAI), pricing catalog, budget, chat orchestration, assistant tools (lookups and writes, with the undoable action log in `ai/actions.py`); `ai/calendar.py` fetches and parses the optional iCal feed (`CALENDAR_ICS_URL`, `CALENDAR_ICS_USER_EMAIL`). See [AI_FOUNDATION.md](AI_FOUNDATION.md) |
