@@ -17,3 +17,4 @@ One file per decision: context, options, trade-offs, decision. An accepted ADR i
 | [0009](0009-voice-adapter.md) | Voice behind an adapter | v0.7.0 |
 | [0010](0010-raw-http-providers.md) | Replace provider SDKs with raw HTTP | v0.5.0 |
 | [0011](0011-v0-3-scope.md) | What v0.3.0 delivers of 0005 and 0006: isolation in v0.4.0, the insert-only role in v0.9.0 | v0.3.0 |
+| [0012](0012-email.md) | Email: IMAP and SMTP, a reader without tools, approved replies; the daily cap of 0007 moves here | v0.4.0 |

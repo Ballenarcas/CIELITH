@@ -4,6 +4,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Reading one inbox over IMAP, off by default (`MAIL_*` and `COMPOSE_PROFILES=mail` in `.env`). The new `mail` service checks it every 5 minutes, never changes it and stores new email once, as plain text that is erased after 30 days. No page or model uses it yet. Migration `0016` only adds tables.
+
 ## [0.3.0] - 2026-12-22
 
 The assistant asks before it does anything risky, and a log shows what it did and what you decided.

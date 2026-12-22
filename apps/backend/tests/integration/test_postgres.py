@@ -36,6 +36,9 @@ from app.modules.conversations.models import Conversation
 from app.modules.events import queue
 from app.modules.events.models import Job
 from app.modules.events.service import enqueue
+from app.modules.mail import service as mail
+from app.modules.mail.imap import Fetched
+from app.modules.mail.models import Email, Mailbox
 from app.modules.notifications.service import list_notifications, mark_read
 from app.modules.reminders.service import (
     create_reminder,
@@ -695,3 +698,48 @@ def test_approving_undoing_and_ending_a_reply_at_once_do_not_deadlock(pg: None) 
         page, total = approvals.list_approvals(db, owner, chat_id, limit=50, offset=0)
         assert total == 24 and {a.status for a in page} == {"approved"}
         assert audit.verify(db)[1] is None
+
+
+def _mailbox() -> uuid.UUID:
+    with Session(get_engine()) as db:
+        owner = create_initial_user(db, email="o@example.com", password=PASSWORD, display_name="O")
+        mailbox = Mailbox(user_id=owner.id, account="a", uid_validity=1, last_uid=0)
+        db.add(mailbox)
+        db.commit()
+        return mailbox.id
+
+
+def test_two_mail_readers_store_each_message_once(pg: None) -> None:
+    mailbox_id = _mailbox()
+    together = threading.Barrier(4)
+
+    def read(_: int) -> int:
+        stored = 0
+        for uid in range(1, 21):
+            together.wait(10)
+            with Session(get_engine()) as db:
+                fetched = Fetched(b"Subject: x\n\nHello", utcnow(), False)
+                stored += mail.store(db, mailbox_id, 1, uid, fetched)
+                db.commit()
+        return stored
+
+    with ThreadPoolExecutor(4) as pool:
+        assert sum(pool.map(read, range(4))) == 20
+    with Session(get_engine()) as db:
+        assert sorted(db.scalars(select(Email.uid))) == list(range(1, 21))
+
+
+def test_postgres_accepts_any_email(pg: None) -> None:
+    """One it refused would stop the reading for ever."""
+    hostile = (
+        b"From: \xff\x00 <a\x00@b.test>\nReply-To: \x00\xfe@c.test\nMessage-ID: <\x00\xff>\n"
+        b"References: \x00\xff\nSubject: =?utf-8?b?AO2ggP8=?= \x00\xff\n"
+        b"Content-Type: multipart/mixed; boundary=b\n\n"
+        b"--b\nContent-Type: text/plain; charset=utf-16-le\n\n\x00\xd8\x00\x00a\x00\n"
+        b'--b\nContent-Disposition: attachment; filename="\x00\xff"\n\nx\n--b--'
+    )
+    mailbox_id = _mailbox()
+    with Session(get_engine()) as db:
+        assert mail.store(db, mailbox_id, 1, 1, Fetched(hostile, utcnow(), False))
+        db.commit()
+        assert db.scalars(select(Email.uid)).one() == 1

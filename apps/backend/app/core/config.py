@@ -64,6 +64,16 @@ class Settings(BaseSettings):
     # The one account (by email) that may use the calendar tool; required with the link.
     calendar_ics_user_email: str = ""
 
+    # --- Email (ADR 0012) ---
+    # An app password: it opens the whole mailbox, so it is never stored, returned or logged.
+    # All empty = off.
+    mail_imap_host: str = ""
+    mail_imap_port: int = Field(default=993, ge=1, le=65_535)
+    mail_username: str = ""
+    mail_password: str = Field(default="", repr=False)
+    # The one account (by email) that the mailbox belongs to.
+    mail_user_email: str = ""
+
     # --- AI providers ---
     # API keys stay on the server: never stored in the database, returned by the API or logged.
     anthropic_api_key: str = Field(default="", repr=False)
@@ -125,9 +135,11 @@ class Settings(BaseSettings):
             links.append(f"https://{rest}")
         return " ".join(links)
 
-    @field_validator("calendar_ics_user_email")
+    @field_validator(
+        "calendar_ics_user_email", "mail_imap_host", "mail_username", "mail_user_email"
+    )
     @classmethod
-    def _strip_calendar_ics_user_email(cls, value: str) -> str:
+    def _strip(cls, value: str) -> str:
         return value.strip()
 
     @model_validator(mode="after")
@@ -140,9 +152,19 @@ class Settings(BaseSettings):
             raise ValueError("DEMO_MODE=true and AI_DEFAULT_PROVIDER=mock must be used together.")
         if self.calendar_ics_url and not self.calendar_ics_user_email:
             raise ValueError("CALENDAR_ICS_USER_EMAIL is required when CALENDAR_ICS_URL is set.")
+        mail = (self.mail_imap_host, self.mail_username, self.mail_password, self.mail_user_email)
+        if any(mail) and not all(mail):
+            raise ValueError(
+                "MAIL_IMAP_HOST, MAIL_USERNAME, MAIL_PASSWORD and MAIL_USER_EMAIL are required "
+                "together."
+            )
         parse_trusted_proxies(self.trusted_proxy_ips)  # fail fast on bad config
         _ = self.ai_warning_threshold_list
         return self
+
+    @property
+    def mail_enabled(self) -> bool:
+        return bool(self.mail_imap_host) and not self.demo_mode
 
     @property
     def trusted_proxies(self) -> list[Network]:

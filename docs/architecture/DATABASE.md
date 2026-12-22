@@ -186,8 +186,17 @@ docker compose exec backend python -m app.cli retry-job <id>   # five more attem
 
 Creating one also creates its job, `urgent` because the user chose the time: quiet hours do not move it. The job locks the reminder, sets `notified_at` and adds the notice in one transaction. It does nothing if the reminder was deleted or already delivered, so a deleted one needs no cleaning up and a restored one, which has two jobs, is delivered once.
 
+### `mailboxes` and `emails` (revision `0016`)
+The owner's inbox, read by the `mail` process ([ADR 0012](../adr/0012-email.md)). Both cascade with their user.
+
+`mailboxes`: `account` (user name and server; unique per user) · `uid_validity`, `last_uid`: how far it has been read, null until the first connection · `checked_at`: the last check that worked · `last_error`: `auth`, `connection` or null. The password is never stored.
+
+`emails`: `mailbox_id`, `uid_validity`, `uid`: unique together, the server's own number for the message, because a sender could repeat a `Message-ID` to hide an email · `received_at`: when the server received it, index `(user_id, received_at)` · `from_name`, `from_address`, `reply_to`, `subject`, `message_id`, `reference_ids`: at most 1,000 characters each (4,000 for the references) · `text`: plain text, at most 20,000 characters, erased 30 days after it was stored · `truncated` · `attachments`: names only, at most 50 · `bulk`: a newsletter or automatic notice, by its headers.
+
+Each email is committed together with the new `last_uid`, so a crash neither loses nor repeats one. If the server renumbers the inbox (`UIDVALIDITY` changes), reading starts again after its newest message and a notice says so. Tested on PostgreSQL with four readers at once.
+
 ### `notifications` (revision `0013`)
-`id` UUID PK · `user_id` FK to `users` (`CASCADE`) · `kind` varchar(32): `reminder`, `job_failed` or, in the demo, `simulated_event` · `text` varchar(500) · `created_at` timestamptz, index `(user_id, created_at)` · `read_at` timestamptz, null while unread. Nothing deletes old ones.
+`id` UUID PK · `user_id` FK to `users` (`CASCADE`) · `kind` varchar(32): `reminder`, `job_failed`, `mail` or, in the demo, `simulated_event` · `text` varchar(500) · `created_at` timestamptz, index `(user_id, created_at)` · `read_at` timestamptz, null while unread. Nothing deletes old ones.
 
 ### `audit_log` (revision `0014`)
 What the agent decided ([ADR 0006](../adr/0006-append-only-audit-log.md), [ADR 0011](../adr/0011-v0-3-scope.md)). Rows are only added: on PostgreSQL a trigger rejects `UPDATE`, `DELETE` and `TRUNCATE`.
