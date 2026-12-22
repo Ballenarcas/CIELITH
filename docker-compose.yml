@@ -105,7 +105,7 @@ services:
         condition: service_healthy
     networks: [internal]
 
-  # Reads the owner's inbox. Only with COMPOSE_PROFILES=mail, and the only service that gets
+  # Reads the owner's inbox and sends the replies they approve. Only with COMPOSE_PROFILES=mail, and the only service that gets
   # the mailbox password.
   mail:
     profiles: [mail]
@@ -113,6 +113,8 @@ services:
       context: ./apps/backend
       dockerfile: ../../infra/docker/backend.Dockerfile
     command: ["python", "-m", "app.mail_worker"]
+    # So one that is being sent can finish: cut short, nobody knows whether it left.
+    stop_grace_period: 1m
     restart: unless-stopped
     environment:
       ENVIRONMENT: development
@@ -125,6 +127,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       MAIL_IMAP_HOST: ${MAIL_IMAP_HOST:-}
       MAIL_IMAP_PORT: ${MAIL_IMAP_PORT:-993}
+      MAIL_SMTP_HOST: ${MAIL_SMTP_HOST:-}
+      MAIL_SMTP_PORT: ${MAIL_SMTP_PORT:-465}
       MAIL_USERNAME: ${MAIL_USERNAME:-}
       MAIL_PASSWORD: ${MAIL_PASSWORD:-}
       MAIL_USER_EMAIL: ${MAIL_USER_EMAIL:-}

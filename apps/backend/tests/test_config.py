@@ -148,3 +148,11 @@ def test_a_mailbox_needs_all_its_settings(missing: str) -> None:
         Settings(_env_file=None, **(MAIL | {missing: ""}))
     assert "are required together" in str(error.value)
     assert "mailbox-secret" not in str(error.value)
+
+
+def test_sending_needs_the_mailbox_and_its_address() -> None:
+    ready = Settings(_env_file=None, mail_smtp_host=" smtp.example.com ", **MAIL)
+    assert (ready.mail_smtp_host, ready.mail_smtp_port) == ("smtp.example.com", 465)
+    for mailbox in ({}, MAIL | {"mail_username": "me"}):
+        with pytest.raises(ValidationError, match="MAIL_SMTP_HOST needs"):
+            Settings(_env_file=None, mail_smtp_host="smtp.example.com", **mailbox)

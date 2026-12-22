@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import (
     JSON,
@@ -18,12 +18,17 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.time import utcnow
+from app.core.time import as_utc, utcnow
 from app.database.session import Base
 
 # `unsure` is also for what the model could not read: it is shown as such, never hidden.
 CATEGORIES = ("reply", "info", "noise", "unsure")
 SUMMARY_MAX_LENGTH = 300
+REPLY_STATUSES = ("approved", "sending", "sent", "failed", "review")
+# Not sent by then, it is not sent: the owner no longer expects it to leave.
+APPROVAL_TTL = timedelta(minutes=15)
+# Longer than any attempt takes: whoever was sending it has stopped.
+SENDING_MAX = timedelta(minutes=10)
 
 
 class Mailbox(Base):
@@ -43,6 +48,8 @@ class Mailbox(Base):
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # `auth` or `connection`; null after a check that worked.
     last_error: Mapped[str | None] = mapped_column(String(32), default=None)
+    # The address replies leave from; null if sending is not set up.
+    send_from: Mapped[str | None] = mapped_column(Text, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -91,7 +98,7 @@ class Email(Base):
 
 
 class Draft(Base):
-    """The reply the owner is preparing. One for each email, and nothing sends it yet."""
+    """The reply the owner is preparing. One for each email; sending it needs their approval."""
 
     __tablename__ = "email_drafts"
     __table_args__ = (UniqueConstraint("email_id"),)
@@ -103,3 +110,41 @@ class Draft(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
+
+
+class Reply(Base):
+    """A reply the owner approved, with exactly what they saw. See `replies`."""
+
+    __tablename__ = "email_replies"
+    __table_args__ = (
+        CheckConstraint(f"status IN ({', '.join(repr(s) for s in REPLY_STATUSES)})", name="status"),
+        Index("ix_email_replies_email_id", "email_id"),
+        Index("ix_email_replies_user_id", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"))
+    email_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("emails.id", ondelete="CASCADE"))
+    sender: Mapped[str] = mapped_column(Text)
+    recipient: Mapped[str] = mapped_column(Text)
+    subject: Mapped[str] = mapped_column(Text)
+    # Null once it is erased, like the text of the email.
+    text: Mapped[str | None] = mapped_column(Text)
+    args_hash: Mapped[str] = mapped_column(String(64))
+    message_id: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), default="approved")
+    # Why it was not sent: `auth`, `connection`, `rejected` or `expired`.
+    error: Mapped[str | None] = mapped_column(String(16), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # When `status` changed.
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    @property
+    def state(self) -> tuple[str, str | None]:
+        """Status and error, also right when no process is running to write them down."""
+        age = utcnow() - as_utc(self.updated_at)
+        if self.status == "approved" and age >= APPROVAL_TTL:
+            return "failed", "expired"
+        if self.status == "sending" and age >= SENDING_MAX:
+            return "review", None
+        return self.status, self.error

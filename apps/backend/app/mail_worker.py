@@ -1,4 +1,5 @@
-"""The process that reads the owner's inbox and sorts it: `python -m app.mail_worker`.
+"""The process that reads the owner's inbox, sorts it and sends the replies they approved:
+`python -m app.mail_worker`.
 
 See ADR 0012.
 
@@ -13,6 +14,7 @@ import threading
 import traceback
 from collections.abc import Callable
 from functools import partial
+from typing import Literal
 
 from app.ai.background import BackgroundModel
 from app.ai.mail_triage import sort_new
@@ -21,7 +23,7 @@ from app.api.deps import get_catalog
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.database.session import get_session_opener
-from app.modules.mail import service
+from app.modules.mail import replies, service, smtp
 from app.modules.mail.imap import open_inbox
 
 logger = logging.getLogger(__name__)
@@ -29,12 +31,19 @@ logger = logging.getLogger(__name__)
 CHECK_SECONDS = 300.0
 # A server may block an account that keeps sending a wrong password.
 REJECTED_SECONDS = 3600.0
+# How often to look for an approved reply: the owner is waiting to see it go.
+SEND_SECONDS = 2.0
+SEND_ERROR_SECONDS = 60.0
 
 
 def _log(what: str, failure: Exception) -> None:
     # Never the message: it can quote an email, which is untrusted and private.
     trace = "".join(traceback.format_tb(failure.__traceback__))
     logger.error("Mail: %s failed (%s)\n%s", what, type(failure).__name__, trace)
+
+
+def _account(settings: Settings) -> str:
+    return f"{settings.mail_username}@{settings.mail_imap_host}"
 
 
 def check_once(open_session: service.SessionOpener, settings: Settings) -> float:
@@ -54,7 +63,8 @@ def check_once(open_session: service.SessionOpener, settings: Settings) -> float
                 settings.mail_password,
             ),
             owner_email=settings.mail_user_email,
-            account=f"{settings.mail_username}@{settings.mail_imap_host}",
+            account=_account(settings),
+            send_from=settings.mail_username if settings.mail_smtp_host else None,
         )
     except Exception as failure:
         _log("check", failure)
@@ -74,6 +84,51 @@ def sort_once(
         _log("sorting", failure)
 
 
+def send_once(open_session: service.SessionOpener, settings: Settings) -> float:
+    """Send one approved reply. Returns how long to wait. Never raises."""
+    try:
+        with open_session() as db:
+            replies.close_overdue(db)
+            db.commit()
+            owner = service.get_owner(db, settings.mail_user_email)
+            claimed = owner and replies.claim(db, owner, _account(settings))
+            db.commit()  # from here on, nothing can start a second attempt
+        if not claimed:
+            return SEND_SECONDS
+        reply_id, message = claimed
+        status: Literal["sent", "failed", "review"] = "review"
+        error: str | None = None
+        try:
+            smtp.send(
+                settings.mail_smtp_host,
+                settings.mail_smtp_port,
+                settings.mail_username,
+                settings.mail_password,
+                message,
+            )
+            status = "sent"
+        except smtp.NotSentError as failure:
+            status, error = "failed", failure.kind
+        except Exception as failure:  # it may have left: only the owner can tell
+            _log("sending", failure)
+        logger.info("Mail: reply %s: %s", reply_id, error or status)
+        with open_session() as db:
+            replies.finish(db, reply_id, status, error)
+            db.commit()
+        return 0
+    except Exception as failure:
+        _log("the queue of replies", failure)
+        return SEND_ERROR_SECONDS
+
+
+def _keep_sending(
+    open_session: service.SessionOpener, settings: Settings, stopping: threading.Event
+) -> None:
+    """In its own thread, so a long check never delays a reply."""
+    while not stopping.is_set():
+        stopping.wait(send_once(open_session, settings))
+
+
 def main() -> int:
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_json)
@@ -89,12 +144,17 @@ def main() -> int:
         registry=ProviderRegistry(settings, max_retries=0),
         load_catalog=lambda: get_catalog(settings),
     )
+    sender = threading.Thread(target=_keep_sending, args=(open_session, settings, stopping))
+    if settings.mail_smtp_host:
+        sender.start()
     logger.info("Mail worker started")
     while not stopping.is_set():
         wait = check_once(open_session, settings)
         sort_once(open_session, settings, model, stopping.is_set)
         stopping.wait(wait)
     model.close()
+    if settings.mail_smtp_host:
+        sender.join()  # one that is being sent is finished first
     logger.info("Mail worker stopped")
     return 0
 

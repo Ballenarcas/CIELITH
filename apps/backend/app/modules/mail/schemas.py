@@ -56,9 +56,38 @@ class DraftOut(BaseModel):
     updated_at: UtcDatetime
 
 
+class ReplyPreviewOut(BaseModel):
+    """What approving sends, and the hash that approves exactly this."""
+
+    model_config = ConfigDict(from_attributes=True)
+    sender: str
+    recipient: str
+    subject: str
+    text: str
+    args_hash: str
+
+
+class ReplyConfirm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    args_hash: str = Field(min_length=64, max_length=64)
+
+
+class ReplyOut(BaseModel):
+    id: uuid.UUID
+    recipient: str
+    subject: str
+    text: str | None  # null once it has been erased
+    status: Literal["approved", "sending", "sent", "failed", "review"]
+    error: Literal["auth", "connection", "rejected", "expired"] | None
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+
+
 class EmailDetailOut(EmailOut):
     reply_to: str | None
     text: str | None  # null once it has been erased
     truncated: bool
     attachments: list[str]
     draft: DraftOut | None = None
+    can_send: bool = False
+    replies: list[ReplyOut] = []

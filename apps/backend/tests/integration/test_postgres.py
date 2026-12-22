@@ -36,14 +36,17 @@ from app.core.config import get_settings
 from app.core.time import utcnow
 from app.database.session import get_engine, get_session_opener
 from app.modules.audit import service as audit
+from app.modules.audit.models import AuditEntry
 from app.modules.conversations import service as conversations
 from app.modules.conversations.models import Conversation
 from app.modules.events import queue
 from app.modules.events.models import Job
 from app.modules.events.service import enqueue
+from app.modules.mail import replies
 from app.modules.mail import service as mail
+from app.modules.mail.errors import ReplyInProgressError
 from app.modules.mail.imap import Fetched
-from app.modules.mail.models import Draft, Email, Mailbox
+from app.modules.mail.models import Draft, Email, Mailbox, Reply
 from app.modules.notifications.service import list_notifications, mark_read
 from app.modules.reminders.service import (
     create_reminder,
@@ -770,6 +773,64 @@ def test_saving_a_draft_twice_at_once_keeps_one(pg: None) -> None:
         list(pool.map(save, range(4)))
     with Session(get_engine()) as db:
         assert db.scalars(select(Draft.text)).one().startswith("Draft ")
+
+
+def test_a_reply_approved_and_claimed_many_times_at_once_leaves_once(pg: None) -> None:
+    mailbox_id = _mailbox()
+    raw = b"From: a@example.com\nSubject: x\n\nHello"
+    with Session(get_engine()) as db:
+        mail.store(db, mailbox_id, 1, 1, Fetched(raw, utcnow(), False))
+        mailbox = db.get_one(Mailbox, mailbox_id)
+        mailbox.send_from = "me@example.com"
+        email = db.scalars(select(Email)).one()
+        owner = db.get_one(User, email.user_id)
+        mail.save_draft(db, owner, email.id, "Hi")
+        seen = replies.preview(db, owner, email.id).args_hash
+        email_id, user_id, account = email.id, owner.id, mailbox.account
+        db.commit()
+    together = threading.Barrier(4)
+
+    def approve(_: int) -> int:
+        with Session(get_engine()) as db:
+            owner = db.get_one(User, user_id)
+            together.wait(10)
+            try:
+                replies.approve(db, owner, email_id, seen)
+            except ReplyInProgressError:
+                return 0
+            time.sleep(0.1)
+            db.commit()
+            return 1
+
+    def claim(_: int) -> uuid.UUID | None:
+        with Session(get_engine()) as db:
+            owner = db.get_one(User, user_id)
+            together.wait(10)
+            claimed = replies.claim(db, owner, account)
+            time.sleep(0.1)
+            db.commit()
+            return claimed[0] if claimed else None
+
+    def finish(number: int) -> None:
+        with Session(get_engine()) as db:
+            together.wait(10)
+            if number % 2:
+                replies.finish(db, reply_id, "sent")
+            else:  # the page asks for the draft meanwhile
+                try:
+                    mail.save_draft(db, db.get_one(User, user_id), email_id, "Hi")
+                except ReplyInProgressError:
+                    return
+            db.commit()
+
+    with ThreadPoolExecutor(4) as pool:
+        assert sum(pool.map(approve, range(4))) == 1
+        (reply_id,) = [found for found in pool.map(claim, range(4)) if found]
+        list(pool.map(finish, range(4)))
+    with Session(get_engine()) as db:
+        assert db.scalars(select(Reply.status)).one() == "sent"
+        logged = db.scalars(select(AuditEntry.outcome).order_by(AuditEntry.seq)).all()
+        assert logged[-2:] == ["approved", "executed"]
 
 
 def _spender(daily: str, monthly: str) -> uuid.UUID:

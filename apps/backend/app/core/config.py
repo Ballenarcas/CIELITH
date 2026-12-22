@@ -73,6 +73,10 @@ class Settings(BaseSettings):
     mail_password: str = Field(default="", repr=False)
     # The one account (by email) that the mailbox belongs to.
     mail_user_email: str = ""
+    # Sends the replies the owner approves, with the same user name and password. Empty = off.
+    mail_smtp_host: str = ""
+    # 465 starts encrypted; any other port must offer STARTTLS.
+    mail_smtp_port: int = Field(default=465, ge=1, le=65_535)
 
     # --- AI providers ---
     # API keys stay on the server: never stored in the database, returned by the API or logged.
@@ -136,7 +140,11 @@ class Settings(BaseSettings):
         return " ".join(links)
 
     @field_validator(
-        "calendar_ics_user_email", "mail_imap_host", "mail_username", "mail_user_email"
+        "calendar_ics_user_email",
+        "mail_imap_host",
+        "mail_smtp_host",
+        "mail_username",
+        "mail_user_email",
     )
     @classmethod
     def _strip(cls, value: str) -> str:
@@ -157,6 +165,11 @@ class Settings(BaseSettings):
             raise ValueError(
                 "MAIL_IMAP_HOST, MAIL_USERNAME, MAIL_PASSWORD and MAIL_USER_EMAIL are required "
                 "together."
+            )
+        if self.mail_smtp_host and "@" not in self.mail_username:
+            raise ValueError(
+                "MAIL_SMTP_HOST needs the other MAIL_ variables, with your whole email address "
+                "as MAIL_USERNAME."
             )
         parse_trusted_proxies(self.trusted_proxy_ips)  # fail fast on bad config
         _ = self.ai_warning_threshold_list

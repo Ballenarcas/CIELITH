@@ -46,6 +46,7 @@ Instructions from {name}:
 
 def _prompt(db: Session, user: User, email_id: uuid.UUID, instructions: str) -> tuple[str, str]:
     email = mail.get_email(db, user, email_id)
+    mail.check_not_sending(db, email_id)  # before spending: it could not be saved
     if email.text is None:
         raise EmailTextErasedError()
     prompt = system_prompt(user.display_name, instructions), as_text(email, TEXT_MAX_CHARS)

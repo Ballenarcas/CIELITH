@@ -11,7 +11,9 @@ from app.ai.providers.registry import ProviderRegistry, get_provider_registry
 from app.api.deps import CurrentUser, DbDep, Limit, Offset, SettingsDep, get_catalog
 from app.core.schemas import Page
 from app.database.session import get_session_opener
-from app.modules.mail import service
+from app.modules.mail import replies, service
+from app.modules.mail.errors import ReplyChangedError
+from app.modules.mail.models import Reply
 from app.modules.mail.schemas import (
     Category,
     DraftAsk,
@@ -20,6 +22,9 @@ from app.modules.mail.schemas import (
     EmailDetailOut,
     EmailOut,
     MailStatusOut,
+    ReplyConfirm,
+    ReplyOut,
+    ReplyPreviewOut,
 )
 
 router = APIRouter(prefix="/mail", tags=["mail"])
@@ -59,11 +64,30 @@ def list_emails(
     )
 
 
+def _reply_out(reply: Reply) -> ReplyOut:
+    status, error = reply.state
+    return ReplyOut.model_validate(
+        {
+            "id": reply.id,
+            "recipient": reply.recipient,
+            "subject": reply.subject,
+            "text": reply.text,
+            "status": status,
+            "error": error,
+            "created_at": reply.created_at,
+            "updated_at": reply.updated_at,
+        }
+    )
+
+
 @router.get("/emails/{email_id}", response_model=EmailDetailOut)
 def get_email(email_id: uuid.UUID, user: CurrentUser, db: DbDep) -> EmailDetailOut:
-    out = EmailDetailOut.model_validate(service.get_email(db, user, email_id))
+    email = service.get_email(db, user, email_id)
+    out = EmailDetailOut.model_validate(email)
     draft = service.get_draft(db, user, email_id)
     out.draft = DraftOut.model_validate(draft) if draft is not None else None
+    out.can_send = replies.sender_for(db, user, email) is not None
+    out.replies = [_reply_out(reply) for reply in replies.list_replies(db, user, email_id)]
     return out
 
 
@@ -102,3 +126,23 @@ def delete_draft(email_id: uuid.UUID, user: CurrentUser, db: DbDep) -> Response:
     service.delete_draft(db, user, email_id)
     db.commit()
     return Response(status_code=204)
+
+
+@router.get("/emails/{email_id}/reply", response_model=ReplyPreviewOut)
+def preview_reply(email_id: uuid.UUID, user: CurrentUser, db: DbDep) -> ReplyPreviewOut:
+    """Exactly what would be sent if the owner approves it."""
+    return ReplyPreviewOut.model_validate(replies.preview(db, user, email_id))
+
+
+@router.post("/emails/{email_id}/reply", response_model=ReplyOut, status_code=202)
+def approve_reply(
+    email_id: uuid.UUID, body: ReplyConfirm, user: CurrentUser, db: DbDep
+) -> ReplyOut:
+    """The owner approves what they were shown. The mail process sends it."""
+    try:
+        reply = replies.approve(db, user, email_id, body.args_hash)
+    except ReplyChangedError:
+        db.commit()  # keeps the entry in the audit log
+        raise
+    db.commit()
+    return _reply_out(reply)

@@ -88,6 +88,13 @@ def test_reads_only_what_arrives_after_connecting_and_each_once(
     assert mailbox.last_error is None and mailbox.checked_at is not None
 
 
+def test_says_whether_it_can_send(db: Session, user: User, inbox: FakeInbox) -> None:
+    check(db, inbox, mail_smtp_host="smtp.test")
+    assert db.scalars(select(Mailbox.send_from)).one() == USERNAME
+    check(db, inbox)
+    assert db.scalars(select(Mailbox.send_from)).one() is None
+
+
 def test_never_changes_the_mailbox(db: Session, user: User, inbox: FakeInbox) -> None:
     check(db, inbox)
     inbox.add(message("One"))

@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
-import { aiSettings, email, fakeApi, serverError } from '@/test/fakeApi'
+import { aiSettings, email, fakeApi, sentReply, serverError } from '@/test/fakeApi'
 import { renderApp } from '@/test/renderApp'
 
 import type { MailStatus } from './api'
@@ -199,6 +199,78 @@ describe('email page', () => {
     await screen.findByText(/erased 30 days after/)
     expect(await draft()).toHaveValue('')
     expect(screen.queryByText(/choose the one for email/)).not.toBeInTheDocument()
+  })
+
+  const saved = { text: 'Yes!', updated_at: '2026-12-22T09:00:00Z' }
+
+  it('sends only what the owner reviewed and approved', async () => {
+    const one = email({ draft: saved, can_send: true, reply_to: 'other@example.net' })
+    const api = fakeApi({ mailStatus: READ, emails: [one] })
+    renderApp(`/mail/${one.id}`)
+    await userEvent.type(await draft(), ' Friday')
+    expect(screen.getByRole('button', { name: 'Review and send' })).toBeDisabled()
+    await press('Save draft')
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Review and send' })).toBeEnabled(),
+    )
+    await press('Review and send')
+    const dialog = await screen.findByRole('dialog', { name: 'Send this reply?' })
+    expect(dialog).toHaveTextContent('Fromme@example.com')
+    expect(dialog).toHaveTextContent('Toother@example.net')
+    expect(dialog).toHaveTextContent('Re: Lunch')
+    expect(within(dialog).getByRole('region', { name: 'Text' })).toHaveTextContent('Yes! Friday')
+    expect(dialog).toHaveTextContent('not the sender’s (ana@example.com)')
+    await press('Cancel')
+    expect(api.calls.some((call) => call.method === 'POST')).toBe(false)
+
+    await press('Review and send')
+    await press('Approve and send')
+    expect(await screen.findByText('Waiting to be sent…')).toBeInTheDocument()
+    expect(await draft()).toBeDisabled()
+    // The page follows it by itself.
+    one.replies[0] = { ...one.replies[0]!, status: 'sent' }
+    one.draft = null
+    expect(await screen.findByText('Sent.', {}, { timeout: 5_000 })).toBeInTheDocument()
+    expect(await draft()).toHaveValue('')
+    expect(await draft()).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Review and send' })).not.toBeInTheDocument()
+  })
+
+  it('does not send a draft that changed after it was reviewed', async () => {
+    const one = email({ draft: saved, can_send: true })
+    fakeApi({ mailStatus: READ, emails: [one] })
+    renderApp(`/mail/${one.id}`)
+    await press('Review and send')
+    await screen.findByRole('dialog', { name: 'Send this reply?' })
+    one.draft = { ...saved, text: 'Changed in another tab' }
+    await press('Approve and send')
+    expect(await screen.findByRole('alert')).toHaveTextContent('It changed.')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(async () => expect(await draft()).toHaveValue('Changed in another tab'))
+    expect(one.replies).toEqual([])
+  })
+
+  it('tells how each reply ended and warns before a possible second one', async () => {
+    const one = email({
+      draft: saved,
+      can_send: true,
+      replies: [
+        sentReply({ status: 'review' }),
+        sentReply({ status: 'failed', error: 'expired' }),
+        sentReply({ text: null }),
+      ],
+    })
+    fakeApi({ mailStatus: READ, emails: [one] })
+    renderApp(`/mail/${one.id}`)
+    const rows = within(
+      await screen.findByRole('list', { name: 'Your replies' }, { timeout: 10_000 }),
+    ).getAllByRole('listitem')
+    expect(rows[0]).toHaveTextContent(/^It may or may not have been sent.*Show text/)
+    expect(rows[1]).toHaveTextContent(/^Not sent: the mail service did not do it/)
+    expect(rows[2]).toHaveTextContent(/^Sent\.To ana@example\.com/)
+    expect(rows[2]).not.toHaveTextContent('Show text')
+    await press('Review and send')
+    expect(await screen.findByRole('dialog')).toHaveTextContent('This would be a second one.')
   })
 
   it('does not ask for a model that is already chosen, and offers to retry', async () => {
