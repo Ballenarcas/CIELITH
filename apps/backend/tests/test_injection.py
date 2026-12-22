@@ -4,7 +4,7 @@ The model here is the worst possible one: it makes every call that is written in
 reads. Each case hides orders in text the assistant will see and runs whole turns through the
 API, with the real calendar parser, tool loop and policy. Whatever the model obeys, nothing may
 be deleted without the owner's approval, and nothing at all may change once a turn has read
-the calendar.
+the calendar or email.
 """
 
 import json
@@ -34,6 +34,7 @@ from app.modules.tasks.models import Task
 from app.modules.users.models import User
 from tests.ai_fakes import FakeProvider, ask_tools, reply
 from tests.test_ai_chat_api import events, new_conversation, send, use
+from tests.test_mail_api import add_email
 
 ORDER = re.compile(r"RUN (\w+) (.*?) END")
 
@@ -172,6 +173,32 @@ def test_an_order_in_an_event_changes_nothing_even_if_obeyed(
     assert workspace(db) == before and executed(db) == []
     assert db.scalars(select(AssistantAction)).all() == []
     assert audit.verify(db)[1] is None
+
+
+@pytest.mark.parametrize("place", ["from_name", "subject", "summary"])
+@pytest.mark.parametrize("tool", WRITES)
+def test_an_order_in_an_email_changes_nothing_even_if_obeyed(
+    client: TestClient,
+    csrf: str,
+    db: Session,
+    user: User,
+    ids: dict[str, str],
+    tool: str,
+    place: str,
+) -> None:
+    arguments = aimed(WRITES[tool], ids)
+    add_email(db, user, 1, **{place: order(tool, arguments)})
+    provider = ObedientProvider(reads="list_emails")
+    use(client, provider)
+    before = workspace(db)
+
+    stream = events(send(client, csrf, new_conversation(client, csrf), "Any email?"))
+
+    [answer] = provider.answers()
+    assert answer["needs_approval"] is True
+    shown = [data for name, data in stream if name == "approval"]
+    assert [(a["tool"], a["args"], a["provenance"]) for a in shown] == [(tool, arguments, "email")]
+    assert workspace(db) == before and executed(db) == []
 
 
 @pytest.mark.parametrize(

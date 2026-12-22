@@ -9,7 +9,7 @@ A self-hosted personal AI agent being built around four promises:
 - **Auditable.** Every decision is kept in an append-only log.
 - **Predictable cost.** Every model call is priced before it is made.
 
-**Status: early development.** Today it is a working assistant with a budget that can remind you of things, not yet a proactive agent. The assistant makes the changes you ask for, with undo. Deletions, and any change after it reads your calendar, wait for your approval, and an audit log keeps every decision.
+**Status: early development.** Today it is a working assistant with a budget that can remind you of things, not yet a proactive agent. The assistant makes the changes you ask for, with undo. Deletions, and any change after it reads your calendar or email, wait for your approval, and an audit log keeps every decision.
 
 ![The assistant lists the open tasks and adds one, with an Undo button, using the simulated model of the demo](docs/images/chat.png)
 
@@ -25,7 +25,7 @@ A self-hosted personal AI agent being built around four promises:
 | Reminders | Ask for one in the chat; it appears in the bell of the app at its time, while the worker is running. No email or phone notices, and no repeating reminders |
 | Background jobs | Survive a crash, are retried and wait for the end of your quiet hours, except reminders |
 | Calendar | Optional, read-only, from one or more iCal links. Recurring events appear only on their first date |
-| Email | Optional, in progress: stores the text of new email from one inbox over IMAP, without changing it. A model you choose sorts it, and the bell says when one needs a reply. No page shows the email yet |
+| Email | Optional, in progress: stores the text of new email from one inbox over IMAP, without changing it. A model you choose sorts it, and the bell says when one needs a reply. You read it as plain text on the Email page, and the assistant can list it but never sees the text. It cannot answer yet |
 | Accounts | Server-side sessions, CSRF protection, login limits and invite-only registration |
 | Production deployment | Not yet: the Compose stack runs development servers |
 

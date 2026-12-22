@@ -7,7 +7,7 @@ update, never delete, for memories; create and delete for reminders) change data
 each change is recorded in `assistant_actions` with before and after snapshots so the user
 can undo it (see `app/ai/actions.py`). A tool round is the caller of the services: each write
 runs in its own savepoint and the round commits once.
-Nothing else can be written: no settings, calendar, files or shell.
+Nothing else can be written: no settings, calendar, email, files or shell.
 
 Arguments come from the model and are never trusted: they are parsed and validated here, and
 a bad call becomes an error string the model can read and correct, never an exception.
@@ -21,7 +21,7 @@ from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
-from typing import Annotated, Any, NamedTuple, Self
+from typing import Annotated, Any, NamedTuple, Self, get_args
 
 from pydantic import (
     BaseModel,
@@ -41,8 +41,11 @@ from app.ai.models import Approval, AssistantAction
 from app.ai.providers.base import ToolCall, ToolResult, ToolSpec
 from app.ai.schemas import ActionOut, ApprovalOut
 from app.core.config import get_settings
-from app.core.time import user_zone, utcnow
+from app.core.time import as_utc, user_zone, utcnow
 from app.modules.audit import service as audit
+from app.modules.mail import service as mail
+from app.modules.mail.models import Email
+from app.modules.mail.schemas import Category
 from app.modules.memories import service as memories
 from app.modules.memories.errors import MemoryNotFoundError
 from app.modules.memories.models import Memory
@@ -69,6 +72,7 @@ _DESCRIPTION_CHARS = 300
 _CALENDAR_DEFAULT_DAYS = 14
 _CALENDAR_MAX_DAYS = 92
 _CALENDAR_TOOL = "list_calendar_events"
+_EMAIL_TOOL = "list_emails"
 
 SessionOpener = Callable[[], AbstractContextManager[Session]]
 
@@ -188,6 +192,38 @@ def _list_calendar_events(db: Session, user: User, args: ListCalendarArgs) -> st
     found.sort(key=lambda item: item[0])
     extra = {"unreadable_calendars": unreadable} if unreadable else {}
     return _fit("events", [row for _, row in found[: args.limit]], total=len(found), **extra)
+
+
+class ListEmailsArgs(_ListArgs):
+    category: Category | None = None
+    include_bulk: bool = False
+
+
+def _email(email: Email, zone: tzinfo) -> dict[str, Any]:
+    """Never the text: a stranger wrote it, and it is where an attack has room."""
+    return {
+        "received": f"{as_utc(email.received_at).astimezone(zone):%Y-%m-%dT%H:%M}",
+        "from_name": _short(email.from_name),
+        "from_address": _short(email.from_address),
+        "subject": _short(email.subject),
+        "category": "bulk" if email.bulk else email.category or "unsorted",
+        "urgent": email.urgent,
+        "summary": email.summary,
+    }
+
+
+def _list_emails(db: Session, user: User, args: ListEmailsArgs) -> str:
+    zone, _ = user_zone(get_settings_for(db, user.id).timezone)
+    items, total = mail.list_emails(
+        db,
+        user,
+        search=args.q,
+        category=args.category,
+        bulk=None if args.include_bulk else False,
+        limit=args.limit,
+        offset=0,
+    )
+    return _fit("emails", [_email(e, zone) for e in items], total)
 
 
 class CreateTaskArgs(TaskCreate):
@@ -695,13 +731,57 @@ def calendar_enabled(user: User) -> bool:
     )
 
 
-def _tools_for(user: User) -> dict[str, _Tool]:
-    return {**_TOOLS, _CALENDAR_TOOL: _CALENDAR_SPEC} if calendar_enabled(user) else _TOOLS
+_EMAIL_SPEC = _Tool(
+    ToolSpec(
+        name=_EMAIL_TOOL,
+        description=(
+            "List the user's received email, newest first. Read-only. Gives the sender, the "
+            "subject and what another model said about it: a category (reply: someone expects "
+            "an answer; info; noise; unsure; unsorted: not read by it), whether it is urgent "
+            "and a summary, which can be wrong. The text is not available: the user reads it "
+            "on the Email page. Newsletters and automatic notices are left out unless "
+            "include_bulk is true. Times are in the user's time zone."
+        ),
+        parameters=_schema(
+            {
+                "q": {
+                    "type": "string",
+                    "description": "Case-insensitive text to look for in the sender or subject.",
+                },
+                "category": {"type": "string", "enum": list(get_args(Category))},
+                "include_bulk": {"type": "boolean"},
+                "limit": _LIMIT,
+            }
+        ),
+    ),
+    ListEmailsArgs,
+    _list_emails,
+    tier="L0",
+    external="email",
+)
 
 
-def tool_specs(*, calendar: bool = False) -> tuple[ToolSpec, ...]:
-    specs = tuple(tool.spec for tool in _TOOLS.values())
-    return (*specs, _CALENDAR_SPEC.spec) if calendar else specs
+def email_enabled(db: Session, user: User) -> bool:
+    """Only the `mail` process knows the settings of the mailbox: what it stored tells."""
+    return mail.current_mailbox(db, user) is not None
+
+
+def _tools_for(db: Session, user: User) -> dict[str, _Tool]:
+    available = dict(_TOOLS)
+    if calendar_enabled(user):
+        available[_CALENDAR_TOOL] = _CALENDAR_SPEC
+    if email_enabled(db, user):
+        available[_EMAIL_TOOL] = _EMAIL_SPEC
+    return available
+
+
+def tool_specs(*, calendar: bool = False, email: bool = False) -> tuple[ToolSpec, ...]:
+    specs = [tool.spec for tool in _TOOLS.values()]
+    if calendar:
+        specs.append(_CALENDAR_SPEC.spec)
+    if email:
+        specs.append(_EMAIL_SPEC.spec)
+    return tuple(specs)
 
 
 def _error(message: str) -> str:
@@ -730,6 +810,11 @@ class Round:
     provenance: str = "owner"  # or the external content it read; nothing sets it back
     actions: list[AssistantAction] = field(default_factory=list)
     approvals: list[Approval] = field(default_factory=list)
+
+    def has_read(self, external: str) -> None:
+        """`calendar`, `email` or, if it read both, `calendar+email`."""
+        read = {*self.provenance.split("+"), external} - {"owner"}
+        self.provenance = "+".join(sorted(read))
 
 
 def _sent(args: BaseModel) -> dict[str, Any]:
@@ -846,7 +931,7 @@ def approve(
     approval = approvals.claim(db, user, approval_id, args_hash)
     approvals.log(db, approval, actor="owner", outcome="approved")
     try:
-        tool = _tools_for(user).get(approval.tool)
+        tool = _tools_for(db, user).get(approval.tool)
         if tool is None or not tool.write:
             raise _ToolError("The assistant can no longer do this.")
         try:
@@ -879,7 +964,7 @@ def run_tool(
     for approval, is added to `done`. It does not commit: `run_tools` does, once per round.
     """
     done = done if done is not None else Round()
-    available = _tools_for(user)
+    available = _tools_for(db, user)
     tool = available.get(call.name)
     if tool is None:
         return _error("Unknown tool. Available: " + ", ".join(available) + ".")
@@ -894,7 +979,7 @@ def run_tool(
     except ValidationError as exc:
         return _error("Invalid arguments: " + _problems(exc))
     if tool.external is not None:
-        done.provenance = tool.external  # before it runs: a failure may carry text too
+        done.has_read(tool.external)  # before it runs: a failure may carry text too
     try:
         if tool.write:
             return _run_write(db, user, tool, args, conversation_id, done)

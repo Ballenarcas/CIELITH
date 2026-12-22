@@ -7,7 +7,6 @@ reads, so the most a deceived model can do is put one email in the wrong place.
 import logging
 import uuid
 from collections.abc import Callable
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -19,6 +18,7 @@ from app.core.errors import AppError
 from app.modules.mail import service as mail
 from app.modules.mail.models import SUMMARY_MAX_LENGTH, Email
 from app.modules.mail.parsing import one_line
+from app.modules.mail.schemas import Category
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ language of the email."""
 
 class Sorting(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    category: Literal["reply", "info", "noise", "unsure"]
+    category: Category
     urgent: bool
     summary: str
 

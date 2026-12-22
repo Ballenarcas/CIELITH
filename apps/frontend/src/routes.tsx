@@ -10,6 +10,7 @@ import { RouteErrorPage } from '@/pages/RouteErrorPage'
 
 // Feature pages load on demand; the shell, sign-in and overview stay in the main bundle.
 const TasksPage = lazy(() => import('@/pages/TasksPage').then((m) => ({ default: m.TasksPage })))
+const MailPage = lazy(() => import('@/pages/MailPage').then((m) => ({ default: m.MailPage })))
 const MemoryPage = lazy(() => import('@/pages/MemoryPage').then((m) => ({ default: m.MemoryPage })))
 const ActivityPage = lazy(() =>
   import('@/pages/ActivityPage').then((m) => ({ default: m.ActivityPage })),
@@ -36,6 +37,7 @@ export const routes: RouteObject[] = [
             children: [
               { index: true, element: <OverviewPage /> },
               { path: 'tasks', element: <TasksPage /> },
+              { path: 'mail/:emailId?', element: <MailPage /> },
               // One route for the list, a new chat and an open chat, so a reply that is
               // streaming survives the move from /assistant/new to /assistant/<id>.
               { path: 'assistant/:conversationId?', element: <AssistantPage /> },

@@ -37,7 +37,7 @@ To let the assistant read your calendar: copy its private iCal subscription link
 
 ### Email (optional)
 
-CIELITH can read one inbox over IMAP, without changing it. It stores what arrives from then on; no page shows it yet.
+CIELITH can read one inbox over IMAP, without changing it. It stores what arrives from then on and shows it on the Email page.
 
 1. Create an app password at your mail provider. Gmail needs 2-Step Verification for it, and a work or school account may not allow it. Outlook.com does not accept passwords. The password opens the whole mailbox, so a separate account is safer.
 2. In `.env`, set `MAIL_IMAP_HOST` (for Gmail, `imap.gmail.com`), `MAIL_USERNAME`, `MAIL_PASSWORD` (without spaces), `MAIL_USER_EMAIL` (your CIELITH account) and `COMPOSE_PROFILES=mail`.

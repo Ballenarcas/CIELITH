@@ -5,12 +5,14 @@ from contextlib import AbstractContextManager
 from datetime import timedelta
 from typing import NamedTuple
 
-from sqlalchemy import select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.orm import Session, defer
 
 from app.core.time import utcnow
+from app.database.query import contains
 from app.modules.events.models import Job
 from app.modules.events.service import enqueue
+from app.modules.mail.errors import EmailNotFoundError
 from app.modules.mail.imap import Fetched, Inbox, MailError
 from app.modules.mail.models import Email, Mailbox
 from app.modules.mail.parsing import parse
@@ -211,6 +213,51 @@ def deliver_notice(db: Session, job: Job) -> None:
     sender = email.from_address[:150] or "an unknown sender"
     text = f"{needs}. From {sender}: “{email.subject[:200] or '(no subject)'}”"
     notify(db, email.user_id, kind=NOTICE_KIND, text=text)
+
+
+def current_mailbox(db: Session, user: User) -> Mailbox | None:
+    """The one being read. The account in `.env` can change, and its old row stays."""
+    last_used = func.coalesce(Mailbox.checked_at, Mailbox.created_at)
+    stmt = scope_to_owner(select(Mailbox), Mailbox.user_id, user).order_by(last_used.desc())
+    mailbox: Mailbox | None = db.scalar(stmt.limit(1))
+    return mailbox
+
+
+def list_emails(
+    db: Session,
+    user: User,
+    *,
+    search: str | None = None,
+    category: str | None = None,
+    bulk: bool | None = None,
+    limit: int,
+    offset: int,
+) -> tuple[list[Email], int]:
+    """One page of the user's email, newest first, and the total. Never searches the text."""
+    stmt = scope_to_owner(select(Email), Email.user_id, user)
+    if category is not None:
+        stmt = stmt.where(Email.category == category)
+    if bulk is not None:
+        stmt = stmt.where(Email.bulk.is_(bulk))
+    if search:
+        columns = (Email.subject, Email.from_name, Email.from_address)
+        stmt = stmt.where(or_(*(contains(column, search) for column in columns)))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    page = (
+        stmt.options(defer(Email.text))
+        .order_by(Email.received_at.desc(), Email.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return list(db.scalars(page)), total
+
+
+def get_email(db: Session, user: User, email_id: uuid.UUID) -> Email:
+    stmt = scope_to_owner(select(Email), Email.user_id, user).where(Email.id == email_id)
+    email: Email | None = db.scalar(stmt)
+    if email is None:
+        raise EmailNotFoundError()
+    return email
 
 
 def erase_old_text(db: Session) -> None:

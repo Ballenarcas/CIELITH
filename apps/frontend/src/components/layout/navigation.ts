@@ -3,6 +3,7 @@ import {
   History,
   LayoutDashboard,
   ListTodo,
+  Mail,
   MessageSquare,
   Plug,
   Settings,
@@ -28,6 +29,7 @@ export const navigationSections: NavigationSection[] = [
     items: [
       { label: 'Overview', icon: LayoutDashboard, to: '/' },
       { label: 'Tasks', icon: ListTodo, to: '/tasks' },
+      { label: 'Email', icon: Mail, to: '/mail' },
     ],
   },
   {

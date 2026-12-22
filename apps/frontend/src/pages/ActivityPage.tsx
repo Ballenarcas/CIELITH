@@ -81,9 +81,9 @@ export function ActivityPage() {
                   <span className="min-w-0 flex-1 text-sm break-words text-foreground">
                     {describe(item)}
                   </span>
-                  {item.provenance === 'calendar' && (
+                  {item.provenance !== 'owner' && (
                     <Badge variant="warning" className="self-start">
-                      After reading your calendar
+                      After reading your {item.provenance.replace('+', ' and ')}
                     </Badge>
                   )}
                   <time dateTime={item.created_at} className="shrink-0 text-xs text-subtle">
