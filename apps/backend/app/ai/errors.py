@@ -52,6 +52,13 @@ class NothingToAnswerError(AppError):
     code = "nothing_to_answer"
 
 
+class DraftFailedError(AppError):
+    """The model gave no usable text. The draft there was is still there."""
+
+    status_code = 502
+    code = "draft_failed"
+
+
 class AiRateLimitedError(AppError):
     status_code = 429
     code = "rate_limited"

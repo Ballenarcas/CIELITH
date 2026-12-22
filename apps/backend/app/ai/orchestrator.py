@@ -109,6 +109,19 @@ def get_request_limiter() -> LoginRateLimiter:
     return LoginRateLimiter(get_settings().ai_requests_per_minute, 60)
 
 
+def check_request_rate(user_id: uuid.UUID) -> None:
+    wait = get_request_limiter().retry_after(f"ai:{user_id}")
+    if wait:
+        raise AiRateLimitedError(
+            "Too many requests to the assistant. Try again shortly.",
+            headers={"Retry-After": str(wait)},
+        )
+
+
+def count_request(user_id: uuid.UUID) -> None:
+    get_request_limiter().record_failure(f"ai:{user_id}")
+
+
 class _ActiveTurns:
     """At most one generation per user at a time (single process, like the limiter)."""
 
@@ -184,14 +197,7 @@ def prepare_turn(
     except ProviderError as exc:
         raise not_configured(exc) from exc
 
-    limiter = get_request_limiter()
-    key = f"ai:{user.id}"
-    wait = limiter.retry_after(key)
-    if wait:
-        raise AiRateLimitedError(
-            "Too many requests to the assistant. Try again shortly.",
-            headers={"Retry-After": str(wait)},
-        )
+    check_request_rate(user.id)
 
     recent = db.scalars(
         select(Message)
@@ -229,7 +235,7 @@ def prepare_turn(
     # If the reply never starts, this runs out by itself.
     budget.reserve_chat(settings, worst_case, timedelta(seconds=longest_turn_seconds(config)))
 
-    limiter.record_failure(key)  # counts this request in the sliding window
+    count_request(user.id)
     user_message = (
         conversations.add_message(db, conversation, role="user", content=content)
         if content is not None

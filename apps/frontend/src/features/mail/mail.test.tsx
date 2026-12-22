@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { aiSettings, email, fakeApi, serverError } from '@/test/fakeApi'
@@ -77,7 +77,8 @@ describe('email page', () => {
     expect(article).toHaveTextContent('Replies would go to another address: eve@evil.example')
     expect(article).toHaveTextContent('<i>invoice</i>.exe')
     expect(article).toHaveTextContent('longer than what is shown')
-    expect(article.querySelectorAll('a, img, b, i, strong')).toHaveLength(0)
+    // The only link is the page's own.
+    expect(article.querySelectorAll('a[href^="http"], img, b, i, strong')).toHaveLength(0)
   })
 
   it('says when the text was erased and does not warn about the same address', async () => {
@@ -106,6 +107,98 @@ describe('email page', () => {
       'href',
       '/settings',
     )
+  })
+
+  const withModel = aiSettings({
+    background_provider: 'openai',
+    background_model: 'gpt-6-luna',
+  })
+  const draft = () => screen.findByRole('textbox', { name: 'Draft' }, { timeout: 10_000 })
+  const press = async (name: string) => userEvent.click(await screen.findByRole('button', { name }))
+
+  it('asks a model for a draft, lets the owner edit it and asks before replacing it', async () => {
+    const one = email()
+    const api = fakeApi({ mailStatus: READ, emails: [one], aiSettings: withModel })
+    renderApp(`/mail/${one.id}`)
+    expect(await draft()).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled()
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: 'What should it say?' }),
+      ' Say yes ',
+    )
+    expect(screen.getByText(/are sent to OpenAI/)).toBeInTheDocument()
+    await press('Write a draft')
+    await waitFor(async () => expect(await draft()).toHaveValue('Written: Say yes'))
+    expect(screen.getByText('Saved')).toBeInTheDocument()
+
+    await userEvent.type(await draft(), '!')
+    expect(screen.getByText('Not saved')).toBeInTheDocument()
+    await press('Save draft')
+    await waitFor(() => expect(one.draft?.text).toBe('Written: Say yes!'))
+
+    await press('Write it again')
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Replace your draft?')
+    await press('Cancel')
+    expect(await draft()).toHaveValue('Written: Say yes!')
+    expect(api.calls.filter((call) => call.method === 'POST')).toHaveLength(1)
+
+    await press('Delete draft')
+    await userEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete draft' }),
+    )
+    await waitFor(async () => expect(await draft()).toHaveValue(''))
+    expect(one.draft).toBeNull()
+  })
+
+  it('does not lose what was not saved, by leaving or by a failure', async () => {
+    const one = email({ draft: { text: 'Mine', updated_at: '2026-12-22T09:00:00Z' } })
+    const path = `/mail/emails/${one.id}/draft`
+    fakeApi(
+      { mailStatus: READ, emails: [one], aiSettings: withModel },
+      { [`POST ${path}`]: serverError, [`PUT ${path}`]: serverError },
+    )
+    const router = renderApp(`/mail/${one.id}`)
+    await userEvent.type(await draft(), ' and more')
+    await press('Save draft')
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(await draft()).toHaveValue('Mine and more')
+
+    await press('Write it again')
+    await press('Replace draft')
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    await waitFor(async () => expect(await draft()).toBeEnabled())
+    expect(await draft()).toHaveValue('Mine and more')
+
+    await userEvent.click(screen.getByRole('link', { name: 'All email' }))
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Leave without saving?')
+    await press('Cancel')
+    expect(router.state.location.pathname).toBe(`/mail/${one.id}`)
+    await userEvent.click(screen.getByRole('link', { name: 'All email' }))
+    await press('Leave')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/mail'))
+  })
+
+  it('can be written by hand without a model or once the text was erased', async () => {
+    const one = email()
+    const old = email({ text: null })
+    fakeApi({ mailStatus: READ, emails: [one, old] })
+    const router = renderApp(`/mail/${one.id}`)
+    expect(
+      await screen.findByRole(
+        'link',
+        { name: 'choose the one for email in Settings' },
+        { timeout: 10_000 },
+      ),
+    ).toBeInTheDocument()
+    await userEvent.type(await draft(), 'By hand')
+    await press('Save draft')
+    await waitFor(() => expect(one.draft?.text).toBe('By hand'))
+    await waitFor(() => expect(screen.getByText('Saved')).toBeInTheDocument())
+
+    await act(() => router.navigate(`/mail/${old.id}`))
+    await screen.findByText(/erased 30 days after/)
+    expect(await draft()).toHaveValue('')
+    expect(screen.queryByText(/choose the one for email/)).not.toBeInTheDocument()
   })
 
   it('does not ask for a model that is already chosen, and offers to retry', async () => {

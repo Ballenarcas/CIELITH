@@ -88,3 +88,18 @@ class Email(Base):
     summary: Mapped[str | None] = mapped_column(String(SUMMARY_MAX_LENGTH), default=None)
     triage_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Draft(Base):
+    """The reply the owner is preparing. One for each email, and nothing sends it yet."""
+
+    __tablename__ = "email_drafts"
+    __table_args__ = (UniqueConstraint("email_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"))
+    email_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("emails.id", ondelete="CASCADE"))
+    text: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )

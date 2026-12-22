@@ -196,6 +196,9 @@ The owner's inbox, read by the `mail` process ([ADR 0012](../adr/0012-email.md))
 
 Each email is committed together with the new `last_uid`, so a crash neither loses nor repeats one. If the server renumbers the inbox (`UIDVALIDITY` changes), reading starts again after its newest message and a notice says so. Tested on PostgreSQL with four readers at once.
 
+### `email_drafts` (revision `0019`)
+The reply the owner is preparing, written by hand or by a model: at most one for each email. `id` UUID PK · `user_id` FK to `users` and `email_id` FK to `emails`, unique (both `CASCADE`) · `text`: plain text, at most 20,000 characters · `updated_at`. It stays until the owner deletes it, also after the text of the email is erased.
+
 ### `notifications` (revision `0013`)
 `id` UUID PK · `user_id` FK to `users` (`CASCADE`) · `kind` varchar(32): `reminder`, `job_failed`, `mail` or, in the demo, `simulated_event` · `text` varchar(500) · `created_at` timestamptz, index `(user_id, created_at)` · `read_at` timestamptz, null while unread. Nothing deletes old ones.
 

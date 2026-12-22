@@ -141,6 +141,13 @@ def check_background(
     limit = Decimal(settings.background_daily_eur)
     if Decimal(str(db.scalar(stmt) or 0)) + estimated_cost > limit:
         raise BudgetExceededError(f"The daily limit for background work (€{limit:.2f}) is used up.")
+    check_beside_chat(db, user, settings, estimated_cost)
+
+
+def check_beside_chat(
+    db: Session, user: User, settings: AiSettings, estimated_cost: Decimal
+) -> None:
+    """`check_request` for a call that can run while the chat answers."""
     until = settings.chat_reserved_until
     reserved = until is not None and as_utc(until) > utcnow()
     chat = (settings.chat_reserved_eur if reserved else None) or _ZERO

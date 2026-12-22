@@ -128,6 +128,7 @@ export function email(overrides: Partial<EmailDetail> = {}): EmailDetail {
     text: 'Are you free on Friday?',
     truncated: false,
     attachments: [],
+    draft: null,
     ...overrides,
   }
 }
@@ -393,12 +394,23 @@ export function fakeApi(
   }
   const has = (text: string, q: string | null) => !q || text.toLowerCase().includes(q.toLowerCase())
 
-  function mail(url: URL): Response {
-    const id = url.pathname.split('/mail/emails/')[1]
+  function mail({ url, method, body }: Call): Response {
+    const [id, sub] = url.pathname.split('/mail/emails/')[1]?.split('/') ?? []
     const emails = seed.emails ?? []
     if (id) {
       const found = emails.find((e) => e.id === id)
-      return found ? json(found) : notFound()
+      if (!found) return notFound()
+      if (sub !== 'draft') return json(found)
+      if (method === 'DELETE') {
+        found.draft = null
+        return new Response(null, { status: 204 })
+      }
+      const { text, instructions } = body as { text?: string; instructions?: string }
+      found.draft = {
+        text: text?.trim() ?? `Written: ${instructions}`,
+        updated_at: STAMP.updated_at,
+      }
+      return json(found.draft)
     }
     const [q, category, bulk] = ['q', 'category', 'bulk'].map((k) => url.searchParams.get(k))
     return page(
@@ -639,7 +651,7 @@ export function fakeApi(
         json(seed.mailStatus ?? { set_up: false, checked_at: null, last_error: null }),
       )
     }
-    if (call.path.startsWith('/mail/emails')) return Promise.resolve(mail(url))
+    if (call.path.startsWith('/mail/emails')) return Promise.resolve(mail(call))
     if (call.path === '/ai/activity/check') {
       return Promise.resolve(json({ intact: seed.logIntact ?? true }))
     }

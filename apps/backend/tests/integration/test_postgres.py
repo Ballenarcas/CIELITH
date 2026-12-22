@@ -43,7 +43,7 @@ from app.modules.events.models import Job
 from app.modules.events.service import enqueue
 from app.modules.mail import service as mail
 from app.modules.mail.imap import Fetched
-from app.modules.mail.models import Email, Mailbox
+from app.modules.mail.models import Draft, Email, Mailbox
 from app.modules.notifications.service import list_notifications, mark_read
 from app.modules.reminders.service import (
     create_reminder,
@@ -747,6 +747,29 @@ def test_postgres_accepts_any_email(pg: None) -> None:
         assert mail.store(db, mailbox_id, 1, 1, Fetched(hostile, utcnow(), False))
         db.commit()
         assert db.scalars(select(Email.uid)).one() == 1
+
+
+def test_saving_a_draft_twice_at_once_keeps_one(pg: None) -> None:
+    mailbox_id = _mailbox()
+    with Session(get_engine()) as db:
+        mail.store(db, mailbox_id, 1, 1, Fetched(b"Subject: x\n\nHello", utcnow(), False))
+        db.commit()
+        email = db.scalars(select(Email)).one()
+        email_id, user_id = email.id, email.user_id
+    together = threading.Barrier(4)
+
+    def save(number: int) -> None:
+        with Session(get_engine()) as db:
+            owner = db.get_one(User, user_id)
+            together.wait(10)
+            mail.save_draft(db, owner, email_id, f"Draft {number}")
+            time.sleep(0.1)  # before it commits, where the others could slip in
+            db.commit()
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(save, range(4)))
+    with Session(get_engine()) as db:
+        assert db.scalars(select(Draft.text)).one().startswith("Draft ")
 
 
 def _spender(daily: str, monthly: str) -> uuid.UUID:

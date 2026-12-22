@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/Input'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { useAiSettings } from '@/features/ai/useAi'
 import { useCurrentUser } from '@/features/auth/useAuth'
+import { ReplyDraft } from '@/features/mail/ReplyDraft'
 import type { Email, EmailDetail, EmailListParams, MailStatus } from '@/features/mail/api'
 import { useEmail, useEmails, useMailStatus } from '@/features/mail/useMail'
 import { formatDateTime } from '@/lib/dates'
@@ -364,6 +365,8 @@ function EmailContent({ email }: { email: EmailDetail }) {
           </ul>
         </section>
       )}
+
+      <ReplyDraft email={email} />
     </article>
   )
 }

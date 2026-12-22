@@ -1,9 +1,10 @@
 import uuid
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from app.core.schemas import UtcDatetime
+from app.modules.mail.parsing import TEXT_MAX_CHARS, clean
 
 # The same as `models.CATEGORIES`.
 Category = Literal["reply", "info", "noise", "unsure"]
@@ -32,8 +33,32 @@ class EmailOut(BaseModel):
     summary: str | None
 
 
+def _draft_text(text: str) -> str:
+    text = clean(text).strip()
+    if not text:
+        raise ValueError("empty")
+    return text
+
+
+class DraftIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: Annotated[str, Field(max_length=TEXT_MAX_CHARS), AfterValidator(_draft_text)]
+
+
+class DraftAsk(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    instructions: Annotated[str, Field(max_length=2_000), AfterValidator(str.strip)] = ""
+
+
+class DraftOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    text: str
+    updated_at: UtcDatetime
+
+
 class EmailDetailOut(EmailOut):
     reply_to: str | None
     text: str | None  # null once it has been erased
     truncated: bool
     attachments: list[str]
+    draft: DraftOut | None = None
