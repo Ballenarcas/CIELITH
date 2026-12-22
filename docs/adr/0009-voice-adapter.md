@@ -2,6 +2,7 @@
 
 - **Status:** accepted, 2026-12-16
 - **Delivered in:** v0.7.0 (mock and browser), v0.8.0 (telephony)
+- **Amended by:** [0013](0013-installable-app.md) (the mock and the browser arrive in v0.8.0)
 
 ## Context
 
