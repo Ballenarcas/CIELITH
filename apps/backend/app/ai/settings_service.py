@@ -9,6 +9,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Literal
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.ai.errors import ModelNotVerifiedError, ProviderNotConfiguredError, UnknownModelError
@@ -121,8 +122,16 @@ def get_ai_settings(db: Session, user: User, config: Settings, catalog: Catalog)
                 max(config.ai_max_output_tokens, MIN_OUTPUT_TOKENS), MAX_OUTPUT_TOKENS
             ),
         )
-        db.add(settings)
-        db.flush()
+        try:
+            # The page opens with several requests at once: the primary key decides which one
+            # creates the row, and the savepoint keeps the transaction of the others usable.
+            with db.begin_nested():
+                db.add(settings)
+        except IntegrityError:
+            stored = db.get(AiSettings, user.id)
+            if stored is None:  # refused for another reason than being a repeat
+                raise
+            return stored
     return settings
 
 

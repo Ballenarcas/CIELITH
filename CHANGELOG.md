@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Risk tiers. The assistant can no longer delete anything by itself, and once it reads the calendar in a turn, every change it makes in that turn waits too. The request keeps the exact arguments, works once and expires after 15 minutes. Each request is a card in the chat with everything that would run, whether the calendar was read, and Approve and Reject.
 - The demo can ask to delete a task: `Delete task: book the dentist`.
 
+### Fixed
+
+- The first visit to the assistant after creating an account could answer one request with an error 500.
+
 ## [0.2.0] - 2026-12-20
 
 The first proactive part: things can happen without a message from you, and the app tells you.

@@ -24,7 +24,10 @@ from alembic import command
 from app.ai import actions, approvals, tools
 from app.ai.errors import ApprovalAlreadyDecidedError
 from app.ai.models import Approval, AssistantAction
+from app.ai.pricing import load_catalog
 from app.ai.providers.base import ToolCall
+from app.ai.settings_service import get_ai_settings
+from app.core.config import get_settings
 from app.core.time import utcnow
 from app.database.session import get_engine, get_session_opener
 from app.modules.audit import service as audit
@@ -428,6 +431,29 @@ def test_simultaneous_deliveries_store_one_event_and_one_job(pg: None) -> None:
         db.delete(db.get_one(User, user_id))
         db.commit()
         assert db.scalar(text("SELECT count(*) FROM jobs")) == 0
+
+
+def test_first_requests_together_create_the_ai_settings_once(pg: None) -> None:
+    n = 8
+    config = get_settings()
+    catalog = load_catalog(config.ai_pricing_file)
+    with Session(get_engine()) as db:
+        user_id = create_initial_user(
+            db, email="settings@example.com", password=PASSWORD, display_name="S"
+        ).id
+        db.commit()
+    barrier = threading.Barrier(n)
+
+    def first_visit(_: int) -> str:
+        with Session(get_engine()) as db:
+            user = db.get_one(User, user_id)
+            barrier.wait(timeout=30)
+            model = get_ai_settings(db, user, config, catalog).model
+            db.commit()
+            return model
+
+    with ThreadPoolExecutor(n) as pool:
+        assert len(set(pool.map(first_visit, range(n)))) == 1
 
 
 def add_jobs(count: int) -> None:
