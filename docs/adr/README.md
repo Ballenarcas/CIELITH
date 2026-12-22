@@ -14,7 +14,8 @@ One file per decision: context, options, trade-offs, decision. An accepted ADR i
 | [0006](0006-append-only-audit-log.md) | Append-only, hash-chained audit log | v0.3.0 |
 | [0007](0007-model-routing-and-budgets.md) | Model routing and autonomous budgets | v0.5.0 |
 | [0008](0008-hybrid-memory.md) | Hybrid memory on PostgreSQL | v0.6.0 |
-| [0009](0009-voice-adapter.md) | Voice behind an adapter | v0.7.0 |
+| [0009](0009-voice-adapter.md) | Voice behind an adapter | v0.8.0 |
 | [0010](0010-raw-http-providers.md) | Replace provider SDKs with raw HTTP | v0.5.0 |
 | [0011](0011-v0-3-scope.md) | What v0.3.0 delivers of 0005 and 0006: isolation in v0.4.0, the insert-only role in v0.9.0 | v0.3.0 |
 | [0012](0012-email.md) | Email: IMAP and SMTP, a reader without tools, approved replies; the daily cap of 0007 moves here | v0.4.0 |
+| [0013](0013-installable-app.md) | One installable web app for desktop and phone, with notifications; browser voice of 0009 moves to v0.8.0 | v0.7.0 |
