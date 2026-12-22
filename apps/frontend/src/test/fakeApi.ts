@@ -1,6 +1,7 @@
 import { vi } from 'vitest'
 
 import type { AiModel, AiSettings, Budget } from '@/features/ai/api'
+import type { Activity } from '@/features/activity/api'
 import type { Action, Approval, Conversation, Message } from '@/features/chat/api'
 import type { Memory } from '@/features/memory/api'
 import type { Notification } from '@/features/notifications/api'
@@ -107,6 +108,19 @@ export function chatApproval(overrides: Partial<Approval> & { conversation_id: s
     created_at: new Date().toISOString(),
     expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
     decided_at: null,
+    ...overrides,
+  }
+}
+
+export function activity(overrides: Partial<Activity> & { seq: number }): Activity {
+  return {
+    actor: 'assistant',
+    action: 'create_task',
+    outcome: 'executed',
+    provenance: 'owner',
+    entity: 'task',
+    label: 'Buy milk',
+    created_at: STAMP.created_at,
     ...overrides,
   }
 }
@@ -270,6 +284,9 @@ interface Seed {
   conversations?: Conversation[]
   messages?: Message[]
   actions?: Action[]
+  /** Newest first, like the server. */
+  activity?: Activity[]
+  logIntact?: boolean
   approvals?: Approval[]
   /** Changes the next reply asks for, streamed before its text. */
   replyApprovals?: Partial<Approval>[]
@@ -569,6 +586,10 @@ export function fakeApi(
     }
     if (call.path === '/health') return Promise.resolve(json({ status: 'ok', database: 'up' }))
     if (call.path === '/search') return Promise.resolve(search(url.searchParams.get('q') ?? ''))
+    if (call.path === '/ai/activity') return Promise.resolve(page(seed.activity ?? [], url))
+    if (call.path === '/ai/activity/check') {
+      return Promise.resolve(json({ intact: seed.logIntact ?? true }))
+    }
     if (call.path.startsWith('/ai/approvals')) return Promise.resolve(approvals(call))
     if (call.path.startsWith('/ai/actions')) return Promise.resolve(actions(call))
     if (call.path === '/ai/usage') return Promise.resolve(json(db.budget))
