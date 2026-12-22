@@ -3,7 +3,7 @@ import { Dialog } from '@/components/ui/Dialog'
 import { useCurrentUser } from '@/features/auth/useAuth'
 import { formatDateTime } from '@/lib/dates'
 
-import { isLeaving, type EmailDetail, type Reply } from './api'
+import { formatSize, isLeaving, type EmailDetail, type Reply } from './api'
 import { useApproveReply, usePreviewReply } from './useMail'
 
 const NOT_SENT: Record<NonNullable<Reply['error']>, string> = {
@@ -11,6 +11,7 @@ const NOT_SENT: Record<NonNullable<Reply['error']>, string> = {
   connection: 'Not sent: your mail server could not be reached.',
   rejected: 'Not sent: your mail server refused it.',
   expired: 'Not sent: the mail service did not do it within 15 minutes. Check that it is running.',
+  files: 'Not sent: the attached files are no longer here. Attach them again.',
 }
 
 function outcome({ status, error }: Reply): { text: string; className: string } {
@@ -28,6 +29,18 @@ function outcome({ status, error }: Reply): { text: string; className: string } 
     text: status === 'approved' ? 'Waiting to be sent…' : 'Sending…',
     className: 'text-muted',
   }
+}
+
+function FileList({ files }: Pick<Reply, 'files'>) {
+  return (
+    <ul>
+      {files.map(({ name, size }, index) => (
+        <li key={index}>
+          {name} <span className="text-xs text-subtle">({formatSize(size)})</span>
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 /** Shows exactly what would leave; only approving that sends it. */
@@ -81,6 +94,14 @@ export function SendReply({ email, disabled }: { email: EmailDetail; disabled: b
               <dd className="font-medium break-words text-foreground">{seen.recipient}</dd>
               <dt className="text-subtle">Subject</dt>
               <dd className="break-words text-foreground">{seen.subject}</dd>
+              {seen.files.length > 0 && (
+                <>
+                  <dt className="text-subtle">Files</dt>
+                  <dd className="break-words text-foreground">
+                    <FileList files={seen.files} />
+                  </dd>
+                </>
+              )}
             </dl>
             <div
               role="region"
@@ -130,6 +151,11 @@ export function ReplyHistory({ replies }: { replies: Reply[] }) {
                 {formatDateTime(reply.updated_at, auth?.settings.locale, auth?.settings.timezone)}
               </time>
             </p>
+            {reply.files.length > 0 && (
+              <div className="mt-1 text-xs break-words text-muted">
+                <FileList files={reply.files} />
+              </div>
+            )}
             {!isLeaving(reply) && reply.text !== null && (
               <details className="mt-1.5">
                 <summary className="cursor-pointer text-xs text-muted hover:text-foreground">

@@ -10,6 +10,31 @@ class EmailNotFoundError(AppError):
         super().__init__("Email not found.")
 
 
+class DraftFileNotFoundError(AppError):
+    status_code = 404
+    code = "not_found"
+
+    def __init__(self) -> None:
+        super().__init__("File not found.")
+
+
+class FilesTooLargeError(AppError):
+    status_code = 413
+    code = "files_too_large"
+
+    def __init__(self, max_bytes: int) -> None:
+        limit = max_bytes // 1_000_000
+        super().__init__(f"The files of a reply can take up to {limit} MB together.")
+
+
+class TooManyFilesError(AppError):
+    status_code = 409
+    code = "too_many_files"
+
+    def __init__(self, max_files: int) -> None:
+        super().__init__(f"A reply can have up to {max_files} files.")
+
+
 class EmailTextErasedError(AppError):
     status_code = 409
     code = "email_text_erased"

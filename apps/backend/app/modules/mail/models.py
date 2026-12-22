@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime, timedelta
+from typing import Any
 
 from sqlalchemy import (
     JSON,
@@ -10,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -27,7 +29,7 @@ SUMMARY_MAX_LENGTH = 300
 REPLY_STATUSES = ("approved", "sending", "sent", "failed", "review")
 # Not sent by then, it is not sent: the owner no longer expects it to leave.
 APPROVAL_TTL = timedelta(minutes=15)
-# Longer than any attempt takes: whoever was sending it has stopped.
+# Longer than an attempt should take. If one still ends later, `replies.finish` corrects it.
 SENDING_MAX = timedelta(minutes=10)
 
 
@@ -112,6 +114,26 @@ class Draft(Base):
     )
 
 
+class DraftFile(Base):
+    """A file the owner adds to a reply. See `files`."""
+
+    __tablename__ = "email_draft_files"
+    __table_args__ = (
+        Index("ix_email_draft_files_email_id", "email_id"),
+        Index("ix_email_draft_files_user_id", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"))
+    email_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("emails.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(Text)
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    # Megabytes: loaded only when something reads it.
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Reply(Base):
     """A reply the owner approved, with exactly what they saw. See `replies`."""
 
@@ -130,10 +152,12 @@ class Reply(Base):
     subject: Mapped[str] = mapped_column(Text)
     # Null once it is erased, like the text of the email.
     text: Mapped[str | None] = mapped_column(Text)
+    # `id`, `name`, `size` and `sha256` of each file; the content is not kept after sending.
+    files: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, server_default="[]")
     args_hash: Mapped[str] = mapped_column(String(64))
     message_id: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(16), default="approved")
-    # Why it was not sent: `auth`, `connection`, `rejected` or `expired`.
+    # Why it was not sent: `auth`, `connection`, `rejected`, `expired` or `files`.
     error: Mapped[str | None] = mapped_column(String(16), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # When `status` changed.

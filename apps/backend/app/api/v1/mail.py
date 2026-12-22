@@ -1,7 +1,9 @@
 import uuid
 from typing import Annotated
+from urllib.parse import unquote
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from starlette.concurrency import run_in_threadpool
 
 from app.ai.background import BackgroundModel
 from app.ai.mail_writer import write_draft
@@ -11,12 +13,13 @@ from app.ai.providers.registry import ProviderRegistry, get_provider_registry
 from app.api.deps import CurrentUser, DbDep, Limit, Offset, SettingsDep, get_catalog
 from app.core.schemas import Page
 from app.database.session import get_session_opener
-from app.modules.mail import replies, service
-from app.modules.mail.errors import ReplyChangedError
+from app.modules.mail import files, replies, service
+from app.modules.mail.errors import FilesTooLargeError, ReplyChangedError
 from app.modules.mail.models import Reply
 from app.modules.mail.schemas import (
     Category,
     DraftAsk,
+    DraftFileOut,
     DraftIn,
     DraftOut,
     EmailDetailOut,
@@ -72,6 +75,7 @@ def _reply_out(reply: Reply) -> ReplyOut:
             "recipient": reply.recipient,
             "subject": reply.subject,
             "text": reply.text,
+            "files": reply.files,
             "status": status,
             "error": error,
             "created_at": reply.created_at,
@@ -86,7 +90,8 @@ def get_email(email_id: uuid.UUID, user: CurrentUser, db: DbDep) -> EmailDetailO
     out = EmailDetailOut.model_validate(email)
     draft = service.get_draft(db, user, email_id)
     out.draft = DraftOut.model_validate(draft) if draft is not None else None
-    out.can_send = replies.sender_for(db, user, email) is not None
+    out.files = [DraftFileOut.model_validate(f) for f in files.list_files(db, user, email_id)]
+    out.can_send = service.sender_for(db, user, email) is not None
     out.replies = [_reply_out(reply) for reply in replies.list_replies(db, user, email_id)]
     return out
 
@@ -124,6 +129,37 @@ def save_draft(email_id: uuid.UUID, body: DraftIn, user: CurrentUser, db: DbDep)
 @router.delete("/emails/{email_id}/draft", status_code=204)
 def delete_draft(email_id: uuid.UUID, user: CurrentUser, db: DbDep) -> Response:
     service.delete_draft(db, user, email_id)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/emails/{email_id}/files", response_model=DraftFileOut, status_code=201)
+async def add_file(
+    email_id: uuid.UUID,
+    request: Request,
+    user: CurrentUser,
+    db: DbDep,
+    x_file_name: Annotated[str, Header(max_length=3_000)],
+) -> DraftFileOut:
+    """Attach a file to the reply. The body is its content and the header its name, encoded
+    like in a URL. It is not in the URL because those are written to the access log."""
+    content = bytearray()
+    async for chunk in request.stream():
+        content += chunk
+        if len(content) > files.MAX_BYTES:
+            raise FilesTooLargeError(files.MAX_BYTES)
+
+    def save() -> DraftFileOut:
+        file = files.add_file(db, user, email_id, unquote(x_file_name), bytes(content))
+        db.commit()
+        return DraftFileOut.model_validate(file)
+
+    return await run_in_threadpool(save)
+
+
+@router.delete("/emails/{email_id}/files/{file_id}", status_code=204)
+def remove_file(email_id: uuid.UUID, file_id: uuid.UUID, user: CurrentUser, db: DbDep) -> Response:
+    files.remove_file(db, user, email_id, file_id)
     db.commit()
     return Response(status_code=204)
 

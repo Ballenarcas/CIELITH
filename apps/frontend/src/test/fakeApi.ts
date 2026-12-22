@@ -62,6 +62,7 @@ export interface Call {
   path: string
   body: unknown
   csrf: string | undefined
+  fileName: string | undefined
 }
 
 export function conversation(overrides: Partial<Conversation> = {}): Conversation {
@@ -129,6 +130,7 @@ export function email(overrides: Partial<EmailDetail> = {}): EmailDetail {
     truncated: false,
     attachments: [],
     draft: null,
+    files: [],
     can_send: false,
     replies: [],
     ...overrides,
@@ -141,6 +143,7 @@ export function sentReply(overrides: Partial<Reply> = {}): Reply {
     recipient: 'ana@example.com',
     subject: 'Re: Lunch',
     text: 'Yes!',
+    files: [],
     status: 'sent',
     error: null,
     ...STAMP,
@@ -409,15 +412,16 @@ export function fakeApi(
   }
   const has = (text: string, q: string | null) => !q || text.toLowerCase().includes(q.toLowerCase())
 
-  function mail({ url, method, body }: Call): Response {
-    const [id, sub] = url.pathname.split('/mail/emails/')[1]?.split('/') ?? []
+  function mail({ url, method, body, fileName }: Call): Response {
+    const [id, sub, fileId] = url.pathname.split('/mail/emails/')[1]?.split('/') ?? []
     const emails = seed.emails ?? []
     if (id) {
       const found = emails.find((e) => e.id === id)
       if (!found) return notFound()
       if (sub === 'reply') {
         const text = found.draft?.text ?? ''
-        const args_hash = `hash of ${text}`
+        const files = found.files.map(({ name, size }) => ({ name, size }))
+        const args_hash = `hash of ${text} ${JSON.stringify(files)}`
         if (method === 'GET') {
           const recipient = found.reply_to ?? found.from_address
           return json({
@@ -425,18 +429,30 @@ export function fakeApi(
             recipient,
             subject: `Re: ${found.subject}`,
             text,
+            files,
             args_hash,
           })
         }
         if ((body as { args_hash: string }).args_hash !== args_hash) {
           return json({ error: { code: 'reply_changed', message: 'It changed.' } }, 409)
         }
-        found.replies = [sentReply({ text, status: 'approved' }), ...found.replies]
+        found.replies = [sentReply({ text, files, status: 'approved' }), ...found.replies]
         return json(found.replies[0], 202)
+      }
+      if (sub === 'files') {
+        if (method === 'DELETE') {
+          found.files = found.files.filter((file) => file.id !== fileId)
+          return new Response(null, { status: 204 })
+        }
+        const name = decodeURIComponent(fileName ?? '')
+        const file = { id: crypto.randomUUID(), name, size: (body as File).size }
+        found.files = [...found.files, file]
+        return json(file, 201)
       }
       if (sub !== 'draft') return json(found)
       if (method === 'DELETE') {
         found.draft = null
+        found.files = []
         return new Response(null, { status: 204 })
       }
       const { text, instructions } = body as { text?: string; instructions?: string }
@@ -647,12 +663,14 @@ export function fakeApi(
 
   const fn = vi.fn((input: string, init?: RequestInit) => {
     const url = new URL(input, 'http://test')
+    const headers = init?.headers as Record<string, string> | undefined
     const call: Call = {
       method: init?.method ?? 'GET',
       url,
       path: url.pathname.replace('/api/v1', ''),
-      body: init?.body ? JSON.parse(init.body as string) : undefined,
-      csrf: (init?.headers as Record<string, string> | undefined)?.['X-CSRF-Token'],
+      body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body,
+      csrf: headers?.['X-CSRF-Token'],
+      fileName: headers?.['X-File-Name'],
     }
     calls.push(call)
 

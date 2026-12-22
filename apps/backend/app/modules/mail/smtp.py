@@ -1,5 +1,6 @@
 """Write a reply and hand it to the mail server, once. Standard library only."""
 
+import mimetypes
 import re
 import smtplib
 import ssl
@@ -13,6 +14,8 @@ from email.utils import format_datetime
 from typing import Literal
 
 TIMEOUT_SECONDS = 30.0
+# Python limits the time to send the whole message, so a large one needs more.
+SLOWEST_BYTES_PER_SECOND = 100_000
 # On this port the connection starts encrypted; on any other, STARTTLS is required.
 TLS_PORT = 465
 
@@ -45,6 +48,15 @@ def is_address(text: str) -> bool:
     return len(text) <= 254 and _ADDRESS.fullmatch(text) is not None
 
 
+def _type(name: str) -> tuple[str, str]:
+    """From the name alone: the content is never opened."""
+    guessed, encoding = mimetypes.guess_type(name)
+    main, _, sub = (guessed or "").partition("/")
+    if encoding or main not in ("application", "audio", "image", "video"):
+        return "application", "octet-stream"
+    return main, sub
+
+
 def compose(
     *,
     sender: str,
@@ -55,8 +67,10 @@ def compose(
     message_id: str,
     date: datetime,
     answered: Sequence[str],
+    files: Sequence[tuple[str, bytes]] = (),
 ) -> EmailMessage:
-    """`answered`: the identifiers of the thread, the email being answered last."""
+    """`answered`: the identifiers of the thread, the email being answered last.
+    `files`: name and content of each."""
     message = EmailMessage(policy=_Policy(linesep="\r\n"))
     message["From"] = Address(sender_name, addr_spec=sender)
     message["To"] = Address(addr_spec=recipient)
@@ -68,6 +82,9 @@ def compose(
         message["In-Reply-To"] = ids[-1]
         message["References"] = " ".join(ids)
     message.set_content(text)
+    for name, content in files:
+        maintype, subtype = _type(name)
+        message.add_attachment(content, maintype=maintype, subtype=subtype, filename=name)
     return message
 
 
@@ -92,6 +109,9 @@ def send(host: str, port: int, username: str, password: str, message: EmailMessa
         except (smtplib.SMTPException, OSError, ValueError):
             raise NotSentError("connection") from None
         try:
+            size = sum(len(part.get_payload()) for part in message.walk())
+            if connection.sock is not None:
+                connection.sock.settimeout(TIMEOUT_SECONDS + size / SLOWEST_BYTES_PER_SECOND)
             connection.send_message(message)
         except smtplib.SMTPRecipientsRefused:
             raise NotSentError("rejected") from None

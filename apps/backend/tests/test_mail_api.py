@@ -102,6 +102,7 @@ def test_the_list_has_no_text_and_the_email_has(
         "truncated": False,
         "attachments": ["a.pdf"],
         "draft": None,
+        "files": [],
         "can_send": False,
         "replies": [],
     }

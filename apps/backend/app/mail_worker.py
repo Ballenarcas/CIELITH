@@ -51,7 +51,7 @@ def check_once(open_session: service.SessionOpener, settings: Settings) -> float
     error: str | None = None
     try:
         with open_session() as db:
-            service.erase_old_text(db)
+            service.erase_old_content(db)
             db.commit()
         error = service.check(
             open_session,
@@ -96,6 +96,11 @@ def send_once(open_session: service.SessionOpener, settings: Settings) -> float:
         if not claimed:
             return SEND_SECONDS
         reply_id, message = claimed
+        if message is None:
+            with open_session() as db:
+                replies.finish(db, reply_id, "failed", "files")
+                db.commit()
+            return 0
         status: Literal["sent", "failed", "review"] = "review"
         error: str | None = None
         try:

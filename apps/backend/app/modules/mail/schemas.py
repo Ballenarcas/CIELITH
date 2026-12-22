@@ -56,6 +56,16 @@ class DraftOut(BaseModel):
     updated_at: UtcDatetime
 
 
+class FileOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    name: str
+    size: int
+
+
+class DraftFileOut(FileOut):
+    id: uuid.UUID
+
+
 class ReplyPreviewOut(BaseModel):
     """What approving sends, and the hash that approves exactly this."""
 
@@ -64,6 +74,7 @@ class ReplyPreviewOut(BaseModel):
     recipient: str
     subject: str
     text: str
+    files: list[FileOut]
     args_hash: str
 
 
@@ -77,8 +88,9 @@ class ReplyOut(BaseModel):
     recipient: str
     subject: str
     text: str | None  # null once it has been erased
+    files: list[FileOut]
     status: Literal["approved", "sending", "sent", "failed", "review"]
-    error: Literal["auth", "connection", "rejected", "expired"] | None
+    error: Literal["auth", "connection", "rejected", "expired", "files"] | None
     created_at: UtcDatetime
     updated_at: UtcDatetime
 
@@ -89,5 +101,6 @@ class EmailDetailOut(EmailOut):
     truncated: bool
     attachments: list[str]
     draft: DraftOut | None = None
+    files: list[DraftFileOut] = []  # those the owner added to the reply
     can_send: bool = False
     replies: list[ReplyOut] = []

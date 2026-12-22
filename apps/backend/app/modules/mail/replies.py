@@ -8,21 +8,21 @@ start a second attempt: an unknown outcome is left for the owner to check.
 import uuid
 from email.message import EmailMessage
 from email.utils import make_msgid
-from typing import Literal, NamedTuple
+from typing import Any, Literal, NamedTuple
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.time import utcnow
 from app.modules.audit import service as audit
-from app.modules.mail import service, smtp
+from app.modules.mail import files, service, smtp
 from app.modules.mail.errors import (
     BadRecipientError,
     NoDraftError,
     ReplyChangedError,
     SendingOffError,
 )
-from app.modules.mail.models import APPROVAL_TTL, Draft, Email, Mailbox, Reply
+from app.modules.mail.models import APPROVAL_TTL, Draft, DraftFile, Email, Mailbox, Reply
 from app.modules.mail.parsing import one_line
 from app.modules.notifications.service import notify
 from app.modules.users.models import User
@@ -39,6 +39,7 @@ class Preview(NamedTuple):
     recipient: str
     subject: str
     text: str
+    files: list[dict[str, Any]]  # as `Reply.files`
     args_hash: str
 
 
@@ -53,21 +54,13 @@ def list_replies(db: Session, user: User, email_id: uuid.UUID) -> list[Reply]:
     )
 
 
-def sender_for(db: Session, user: User, email: Email) -> str | None:
-    """The address a reply would leave from; None if this mailbox cannot send."""
-    mailbox = service.current_mailbox(db, user)
-    if mailbox is None or mailbox.id != email.mailbox_id:
-        return None
-    return mailbox.send_from
-
-
 def preview(db: Session, user: User, email_id: uuid.UUID) -> Preview:
     """What approving would send. No model and no request chooses the recipient or subject."""
     email = service.get_email(db, user, email_id)
     draft = service.get_draft(db, user, email_id)
     if draft is None:
         raise NoDraftError()
-    sender = sender_for(db, user, email)
+    sender = service.sender_for(db, user, email)
     if sender is None:
         raise SendingOffError()
     recipient = email.reply_to or email.from_address
@@ -76,6 +69,10 @@ def preview(db: Session, user: User, email_id: uuid.UUID) -> Preview:
     subject = email.subject
     if not subject.lower().startswith("re:"):
         subject = f"Re: {subject}".strip()
+    attached = [
+        {"id": str(file.id), "name": file.name, "size": file.size, "sha256": file.sha256}
+        for file in files.list_files(db, user, email_id)
+    ]
     previous = service.latest_reply(db, email_id)
     args = {
         "email_id": str(email_id),
@@ -83,10 +80,11 @@ def preview(db: Session, user: User, email_id: uuid.UUID) -> Preview:
         "to": recipient,
         "subject": subject,
         "text": draft.text,
+        "files": attached,
         # So the same words need a new approval after every attempt.
         "after": str(previous.id) if previous else None,
     }
-    return Preview(sender, recipient, subject, draft.text, audit.digest(args))
+    return Preview(sender, recipient, subject, draft.text, attached, audit.digest(args))
 
 
 def _log(db: Session, reply: Reply, *, actor: str, outcome: str) -> None:
@@ -140,6 +138,7 @@ def approve(db: Session, user: User, email_id: uuid.UUID, args_hash: str) -> Rep
         recipient=seen.recipient,
         subject=seen.subject,
         text=seen.text,
+        files=seen.files,
         args_hash=seen.args_hash,
         message_id=make_msgid(domain=seen.sender.rpartition("@")[2]),
         created_at=now,
@@ -151,8 +150,22 @@ def approve(db: Session, user: User, email_id: uuid.UUID, args_hash: str) -> Rep
     return reply
 
 
-def claim(db: Session, owner: User, account: str) -> tuple[uuid.UUID, EmailMessage] | None:
-    """Take the oldest approved reply. The caller must commit before it sends."""
+def _content(db: Session, reply: Reply) -> list[tuple[str, bytes]] | None:
+    """The files that were approved; None unless all of them are still there, unchanged."""
+    found = []
+    for approved in reply.files:
+        file = db.get(DraftFile, uuid.UUID(approved["id"]))
+        if file is None or files.digest(file.content) != approved["sha256"]:
+            return None
+        found.append((approved["name"], file.content))
+    return found
+
+
+def claim(db: Session, owner: User, account: str) -> tuple[uuid.UUID, EmailMessage | None] | None:
+    """Take the oldest approved reply. The caller must commit before it sends.
+
+    Without a message, its files are not those approved: the caller must end it as failed.
+    """
     reply = db.scalar(
         select(Reply)
         .join(Email, Email.id == Reply.email_id)
@@ -169,6 +182,12 @@ def claim(db: Session, owner: User, account: str) -> tuple[uuid.UUID, EmailMessa
     )
     if reply is None:
         return None
+    reply.status = "sending"
+    reply.updated_at = utcnow()
+    db.flush()
+    content = _content(db, reply)
+    if content is None:
+        return reply.id, None
     email = db.get_one(Email, reply.email_id)
     message = smtp.compose(
         sender=reply.sender,
@@ -179,10 +198,8 @@ def claim(db: Session, owner: User, account: str) -> tuple[uuid.UUID, EmailMessa
         message_id=reply.message_id,
         date=utcnow(),
         answered=[*email.reference_ids.split(), email.message_id],
+        files=content,
     )
-    reply.status = "sending"
-    reply.updated_at = utcnow()
-    db.flush()
     return reply.id, message
 
 
@@ -203,6 +220,8 @@ def _end(db: Session, reply: Reply, status: str, error: str | None) -> None:
         draft = db.scalar(select(Draft).where(Draft.email_id == reply.email_id))
         if draft is not None and draft.text == reply.text:
             db.delete(draft)
+        sent = [uuid.UUID(file["id"]) for file in reply.files]
+        db.execute(delete(DraftFile).where(DraftFile.id.in_(sent)))
     elif status == "failed":
         text = f"Your reply to {to} was not sent. Open the email to see why."
         notify(db, reply.user_id, kind=service.NOTICE_KIND, text=text)

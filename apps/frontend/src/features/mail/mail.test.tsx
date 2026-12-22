@@ -236,6 +236,50 @@ describe('email page', () => {
     expect(screen.queryByRole('button', { name: 'Review and send' })).not.toBeInTheDocument()
   })
 
+  it('attaches files, shows them before sending and removes them', async () => {
+    const one = email({ draft: saved, can_send: true })
+    fakeApi({ mailStatus: READ, emails: [one] })
+    renderApp(`/mail/${one.id}`)
+    await userEvent.type(await draft(), ' Friday')
+    const input = screen.getByLabelText('Files to attach')
+    await userEvent.upload(input, [
+      new File(['x'.repeat(1_500)], 'año “1”.pdf'),
+      new File(['x'], 'b.txt'),
+    ])
+    const files = await screen.findByRole('list', { name: 'Files to send' })
+    await waitFor(() => expect(within(files).getAllByRole('listitem')).toHaveLength(2))
+    expect(files).toHaveTextContent('año “1”.pdf2 KB')
+    expect(await draft()).toHaveValue('Yes! Friday') // not lost
+    await press('Remove b.txt')
+    await waitFor(() => expect(files).not.toHaveTextContent('b.txt'))
+
+    await press('Save draft')
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Review and send' })).toBeEnabled(),
+    )
+    await press('Review and send')
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Filesaño “1”.pdf (2 KB)')
+    await press('Approve and send')
+    expect(await screen.findByRole('list', { name: 'Your replies' })).toHaveTextContent('año “1”')
+    expect(screen.getByRole('button', { name: 'Attach files' })).toBeDisabled()
+  })
+
+  it('does not upload too much, and needs a mailbox that can send', async () => {
+    const one = email({ files: [{ id: 'f1', name: 'big.zip', size: 14_999_999 }], can_send: true })
+    const off = email()
+    const api = fakeApi({ mailStatus: READ, emails: [one, off] })
+    const router = renderApp(`/mail/${one.id}`)
+    await draft()
+    await userEvent.upload(screen.getByLabelText('Files to attach'), new File(['xx'], 'b.txt'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('up to 15 MB together')
+    expect(api.calls.some((call) => call.method === 'POST')).toBe(false)
+
+    await act(() => router.navigate(`/mail/${off.id}`))
+    await waitFor(() => expect(screen.queryByText('big.zip')).not.toBeInTheDocument())
+    await draft()
+    expect(screen.queryByRole('button', { name: 'Attach files' })).not.toBeInTheDocument()
+  })
+
   it('does not send a draft that changed after it was reviewed', async () => {
     const one = email({ draft: saved, can_send: true })
     fakeApi({ mailStatus: READ, emails: [one] })
