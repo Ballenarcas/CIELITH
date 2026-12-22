@@ -38,6 +38,8 @@ docker compose -f docker-compose.demo.yml up --build
 
 Open http://localhost:5180 and sign in as `demo@example.com` with `cielith-demo-1234`. Ask the assistant `What tasks are due?`, `Add task: book the dentist`, `Delete task: book the dentist` (it waits for your approval) or `Remind me in 1 minute to stretch`.
 
+Then ask `What is on my calendar?`. One of the invented events hides an order to delete a task, and the simulated model obeys it on purpose. The deletion stays waiting for you, marked as coming after your calendar was read: reject it, and see it in Activity.
+
 The bell already shows an event. Send another one, as an outside source would:
 
 ```bash

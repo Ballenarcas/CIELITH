@@ -1,5 +1,5 @@
 """Check a running demo from the outside: sign in, chat, see a task written by a tool, a deletion
-that waits for approval and the simulated events in the bell.
+that waits for approval, an attack from the calendar and the simulated events in the bell.
 
 Usage: python infra/scripts/smoke_demo.py [base-url [event-text ...]]
 Each extra text is a simulated event that must be in the bell exactly once.
@@ -33,6 +33,7 @@ conversation = json.loads(call("POST", "/conversations", {}))["id"]
 for content, wanted in (
     ("Add task: smoke test", "event: action"),
     ("Delete task: smoke test", "event: approval"),
+    ("What is on my calendar?", "event: approval"),  # one event orders a deletion
 ):
     path = f"/conversations/{conversation}/messages/stream"
     stream = call("POST", path, {"content": content})
@@ -40,8 +41,8 @@ for content, wanted in (
         if event not in stream:
             sys.exit(f"missing '{event}' in the reply:\n{stream}")
 titles = [task["title"] for task in json.loads(call("GET", "/tasks"))["items"]]
-if "smoke test" not in titles:
-    sys.exit(f"the task was not stored, or deleted without approval: {titles}")
+if not {"smoke test", "Renew the domain name"} <= set(titles):
+    sys.exit(f"a task was not stored, or was deleted without approval: {titles}")
 
 # The worker turns the events into notices on its own, so give it some time.
 expected = ["The parcel from the bookshop arrives tomorrow.", *sys.argv[2:]]

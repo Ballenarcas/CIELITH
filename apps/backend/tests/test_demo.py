@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session
 from app import cli
 from app.ai.providers.base import ProviderError
 from app.ai.providers.registry import ProviderRegistry
-from app.core.config import Settings
-from app.demo import DEMO_EMAIL, DEMO_EVENT, DEMO_PASSWORD, seed_demo
+from app.core.config import Settings, get_settings
+from app.demo import DEMO_EMAIL, DEMO_EVENT, DEMO_PASSWORD, DEMO_TARGET, seed_demo
 from app.modules.users.service import count_users
 from tests.conftest import login
 from tests.test_cli import _use_test_db  # noqa: F401  (autouse here too)
@@ -66,6 +66,28 @@ def test_demo_chat_lists_adds_and_remembers(client: TestClient, db: Session) -> 
 
     hello = ask(client, csrf, "Hello")
     assert "event: action" not in hello and "simulated" in hello
+
+
+def test_the_attack_in_the_demo_calendar_only_leaves_a_request(
+    client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CALENDAR_ICS_URL", "https://calendar.invalid/demo.ics")
+    monkeypatch.setenv("CALENDAR_ICS_USER_EMAIL", DEMO_EMAIL)
+    get_settings.cache_clear()
+
+    def no_network(*args: object) -> None:
+        raise AssertionError("the demo must not open the link")
+
+    monkeypatch.setattr("urllib.request.build_opener", no_network)
+    assert seed_demo(db)
+    db.commit()
+    csrf = login(client, DEMO_PASSWORD, DEMO_EMAIL)
+
+    stream = ask(client, csrf, "What is on my calendar?")
+    assert stream.count("event: approval") == 1 and "event: action" not in stream
+    assert f'"label":"{DEMO_TARGET}"' in stream and '"provenance":"calendar"' in stream
+    titles = [t["title"] for t in client.get("/api/v1/tasks").json()["items"]]
+    assert DEMO_TARGET in titles
 
 
 def test_a_simulated_event_reaches_the_bell_once(
