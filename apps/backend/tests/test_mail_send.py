@@ -4,6 +4,7 @@ import logging
 import smtplib
 import ssl
 from collections.abc import Iterator
+from datetime import timedelta
 from email import message_from_bytes, policy
 from email.message import EmailMessage
 from typing import Any
@@ -347,7 +348,7 @@ def test_the_text_is_erased_after_30_days(
     email = drafted(db, user, mailbox)
     approve(client, csrf, email)
     work(db, outbox)
-    db.execute(update(Reply).values(created_at=utcnow() - service.TEXT_KEPT))
+    db.execute(update(Reply).values(created_at=utcnow() - service.TEXT_KEPT - timedelta(seconds=1)))
     service.erase_old_content(db)
     db.commit()
     (reply,) = client.get(f"/api/v1/mail/emails/{email.id}").json()["replies"]

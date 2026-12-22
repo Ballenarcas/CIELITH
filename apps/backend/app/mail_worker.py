@@ -23,6 +23,7 @@ from app.api.deps import get_catalog
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.database.session import get_session_opener
+from app.demo import demo_inbox
 from app.modules.mail import replies, service, smtp
 from app.modules.mail.imap import open_inbox
 
@@ -49,19 +50,21 @@ def _account(settings: Settings) -> str:
 def check_once(open_session: service.SessionOpener, settings: Settings) -> float:
     """Returns how long to wait. Never raises: the next check starts from the same place."""
     error: str | None = None
+    connect = partial(
+        open_inbox,
+        settings.mail_imap_host,
+        settings.mail_imap_port,
+        settings.mail_username,
+        settings.mail_password,
+    )
     try:
         with open_session() as db:
             service.erase_old_content(db)
             db.commit()
         error = service.check(
             open_session,
-            partial(
-                open_inbox,
-                settings.mail_imap_host,
-                settings.mail_imap_port,
-                settings.mail_username,
-                settings.mail_password,
-            ),
+            # The demo never reaches the network, whatever the servers are.
+            demo_inbox if settings.demo_mode else connect,
             owner_email=settings.mail_user_email,
             account=_account(settings),
             send_from=settings.mail_username if settings.mail_smtp_host else None,
@@ -104,13 +107,14 @@ def send_once(open_session: service.SessionOpener, settings: Settings) -> float:
         status: Literal["sent", "failed", "review"] = "review"
         error: str | None = None
         try:
-            smtp.send(
-                settings.mail_smtp_host,
-                settings.mail_smtp_port,
-                settings.mail_username,
-                settings.mail_password,
-                message,
-            )
+            if not settings.demo_mode:  # there it is only written down as sent
+                smtp.send(
+                    settings.mail_smtp_host,
+                    settings.mail_smtp_port,
+                    settings.mail_username,
+                    settings.mail_password,
+                    message,
+                )
             status = "sent"
         except smtp.NotSentError as failure:
             status, error = "failed", failure.kind

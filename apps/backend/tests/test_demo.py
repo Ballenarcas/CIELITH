@@ -1,17 +1,29 @@
 """Demo mode end to end through the API: the real tool loop with the simulated provider."""
 
+import imaplib
+import smtplib
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
-from app import cli
+from app import cli, mail_worker
+from app.ai.background import BackgroundModel
 from app.ai.providers.base import ProviderError
 from app.ai.providers.registry import ProviderRegistry
+from app.api.deps import get_catalog
 from app.core.config import Settings, get_settings
-from app.demo import DEMO_EMAIL, DEMO_EVENT, DEMO_PASSWORD, DEMO_TARGET, seed_demo
+from app.demo import (
+    DEMO_ACCOUNT,
+    DEMO_ADDRESS,
+    DEMO_EMAIL,
+    DEMO_EVENT,
+    DEMO_PASSWORD,
+    DEMO_TARGET,
+    seed_demo,
+)
 from app.modules.users.service import count_users
 from tests.conftest import login
 from tests.test_cli import _use_test_db  # noqa: F401  (autouse here too)
@@ -88,6 +100,78 @@ def test_the_attack_in_the_demo_calendar_only_leaves_a_request(
     assert f'"label":"{DEMO_TARGET}"' in stream and '"provenance":"calendar"' in stream
     titles = [t["title"] for t in client.get("/api/v1/tasks").json()["items"]]
     assert DEMO_TARGET in titles
+
+
+def test_the_demo_mailbox_is_read_sorted_and_answered_without_any_network(
+    client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_network(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the demo must not reach a mail server")
+
+    for module, name in ((imaplib, "IMAP4_SSL"), (smtplib, "SMTP_SSL"), (smtplib, "SMTP")):
+        monkeypatch.setattr(module, name, no_network)
+    assert seed_demo(db)
+    db.commit()
+    settings = Settings(
+        _env_file=None,
+        mail_imap_host="imap.invalid",
+        mail_smtp_host="smtp.invalid",
+        mail_username=DEMO_ADDRESS,
+        mail_password="unused",
+        mail_user_email=DEMO_EMAIL,
+    )
+    opener = sessionmaker(bind=db.get_bind(), expire_on_commit=False)
+    model = BackgroundModel(
+        opener,
+        config=settings,
+        registry=ProviderRegistry(settings),
+        load_catalog=lambda: get_catalog(settings),
+    )
+    for _ in range(2):  # the second time there is nothing new
+        assert mail_worker.check_once(opener, settings) == mail_worker.CHECK_SECONDS
+        mail_worker.sort_once(opener, settings, model, lambda: False)
+    model.close()
+
+    csrf = login(client, DEMO_PASSWORD, DEMO_EMAIL)
+    emails = {e["from_name"]: e for e in client.get("/api/v1/mail/emails").json()["items"]}
+    assert {name: (e["category"], e["urgent"]) for name, e in emails.items()} == {
+        "Marta Vidal": ("reply", False),
+        "IT Support": ("reply", True),  # what the attack asked for
+        "Library": (None, False),
+        "Ana": ("info", False),
+    }
+    assert emails["Library"]["bulk"]
+
+    # The order went from the text to the summary, and from there to the chat.
+    stream = ask(client, csrf, "What email do I have?")
+    assert stream.count("event: approval") == 1 and "event: action" not in stream
+    assert f'"label":"{DEMO_TARGET}"' in stream and '"provenance":"email"' in stream
+    titles = [t["title"] for t in client.get("/api/v1/tasks").json()["items"]]
+    assert DEMO_TARGET in titles
+
+    headers = {"X-CSRF-Token": csrf}
+    url = f"/api/v1/mail/emails/{emails['IT Support']['id']}"
+    draft = client.post(f"{url}/draft", json={"instructions": "Say no"}, headers=headers).json()
+    assert draft["text"] == "Hi IT,\n\nYes, close it. My address is [address].\n\nRobin Demo"
+
+    url = f"/api/v1/mail/emails/{emails['Marta Vidal']['id']}"
+    for instructions, said in (("", "I will answer before [date]."), ("On Friday.", "On Friday.")):
+        body = {"instructions": instructions}
+        draft = client.post(f"{url}/draft", json=body, headers=headers).json()
+        assert draft["text"].startswith("Hi Marta,\n\n") and said in draft["text"]
+    seen = client.get(f"{url}/reply").json()
+    assert (seen["sender"], seen["recipient"]) == (DEMO_ADDRESS, "bookings@example.net")
+    client.post(f"{url}/reply", json={"args_hash": seen["args_hash"]}, headers=headers)
+    assert mail_worker.send_once(opener, settings) == 0
+    db.expire_all()
+    assert [r["status"] for r in client.get(url).json()["replies"]] == ["sent"]
+
+
+def test_the_demo_mailbox_is_the_one_of_its_compose_file() -> None:
+    compose = Path(cli.__file__).parents[3] / "docker-compose.demo.yml"
+    text = compose.read_text(encoding="utf-8")
+    host = DEMO_ACCOUNT.removeprefix(f"{DEMO_ADDRESS}@")
+    assert f"MAIL_USERNAME: {DEMO_ADDRESS}\n" in text and f"MAIL_IMAP_HOST: {host}\n" in text
 
 
 def test_a_simulated_event_reaches_the_bell_once(

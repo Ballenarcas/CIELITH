@@ -1,6 +1,7 @@
 """Files in a reply: only the owner's, only those approved, and only while they are needed."""
 
 import uuid
+from datetime import timedelta
 from typing import Any
 from urllib.parse import quote
 
@@ -119,7 +120,9 @@ def test_files_that_are_not_those_approved_are_never_sent(
     if change == "changed":
         db.execute(update(DraftFile).values(content=b"other"))
     else:
-        db.execute(update(DraftFile).values(created_at=utcnow() - service.TEXT_KEPT))
+        db.execute(
+            update(DraftFile).values(created_at=utcnow() - service.TEXT_KEPT - timedelta(seconds=1))
+        )
         db.expire_all()
         service.erase_old_content(db)
     work(db, outbox)
@@ -198,7 +201,9 @@ def test_files_go_with_the_draft_and_after_30_days(
     assert client.delete(url(email, "draft"), headers={"X-CSRF-Token": csrf}).status_code == 204
     assert names(client, email) == []
     attach(client, csrf, email, "old.pdf")
-    db.execute(update(DraftFile).values(created_at=utcnow() - service.TEXT_KEPT))
+    db.execute(
+        update(DraftFile).values(created_at=utcnow() - service.TEXT_KEPT - timedelta(seconds=1))
+    )
     attach(client, csrf, email, "new.pdf")
     db.expire_all()
     service.erase_old_content(db)
