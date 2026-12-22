@@ -258,8 +258,19 @@ All figures are in EUR and are **estimates built from CIELITH's own usage record
 - **Warnings** at 50 %, 80 % and 100 % (configurable) appear in the chat and on the Settings page.
 - **Pre-request check**: the worst case (estimated input plus the full output limit) must fit in what is left of the budget. If not, the request is refused with an explanation and nothing is sent.
 - **Two processes, one budget**: the row of `ai_settings` is locked during the check, and the worst case of a reply stays reserved there until its real cost is recorded. A reply that is lost stops being reserved after twice the request timeout plus a minute.
-- **Background work** (`app/ai/background.py`, [ADR 0012](../adr/0012-email.md)): calls that nobody is waiting for use a model of their own, never have tools and have a daily limit (€0.10, by UTC day) that turning off the spending cap does not lift. The worst case is recorded as spent before the call and corrected afterwards, so a process that dies, or a call that times out, counts as the most it could have cost. Nothing uses it yet, and no page can choose its model.
+- **Background work** (`app/ai/background.py`, [ADR 0012](../adr/0012-email.md)): calls that nobody is waiting for use a model of their own, never have tools and have a daily limit (€0.10, by UTC day) that turning off the spending cap does not lift. The worst case is recorded as spent before the call and corrected afterwards, so a process that dies, or a call that times out, counts as the most it could have cost. The model and the limit are chosen in Settings (`background_provider` and `background_model`, sent together, both null to turn it off; `background_daily_eur`, 0.01 to 5), with the same checks as the model of the chat. Sorting email is the only use today.
 - **Spending cap**: on by default. The user can raise the budget or turn the cap off; with the cap off nothing is blocked, and spending is still shown. The cap is never bypassed silently.
+
+### Sorting email
+
+`app/ai/mail_triage.py` runs in the `mail` process after each check of the inbox. It takes the email of the last 2 days that is not bulk, newest first, and asks the background model about each one, once.
+
+- **What is sent**: the sender, the subject, the number of attached files and the first 6,000 characters of the text. Never tasks, memories or the names of the files.
+- **What comes back**: exactly `category` (`reply`, `info`, `noise` or `unsure`), `urgent` and `summary`. Anything else is stored as `unsure`, never guessed. The answer can use 1,500 tokens, at low effort if the model has levels.
+- **What it causes**: only `reply` does something, a job that adds a notice to the bell. The job waits for the end of the quiet hours even if the email is urgent, because a stranger wrote the text that says so. The notice has our words, the sender and the subject, not the summary.
+- **When it fails**: over a limit, or if the provider is down, the rest waits for the next check. An email whose call fails by itself 3 times becomes `unsure`, so it cannot stop the others. Each of those calls may cost its worst case.
+
+A long email costs at most about €0.001 with `claude-haiku-5-5`, so the default limit is enough for about 90 of them a day.
 
 **This is not a guaranteed financial cap.** Provider billing can lag, round differently, change price, or include usage made outside CIELITH with the same key. A reply already in progress can also finish slightly over the limit. Set a spending limit in each provider's console as the real backstop.
 
