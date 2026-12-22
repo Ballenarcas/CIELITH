@@ -3,7 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
-from app.ai import actions, approvals, budget, tools
+from app.ai import actions, activity, approvals, budget, tools
 from app.ai.errors import ApprovalRefusedError
 from app.ai.models import (
     MAX_BUDGET_EUR,
@@ -16,6 +16,8 @@ from app.ai.pricing import Catalog, ModelPrice
 from app.ai.providers.registry import ProviderRegistry, get_provider_registry
 from app.ai.schemas import (
     ActionOut,
+    ActivityCheckOut,
+    ActivityOut,
     AiSettingsOut,
     AiSettingsUpdate,
     ApprovalConfirm,
@@ -36,6 +38,7 @@ from app.ai.settings_service import (
 from app.api.deps import CurrentUser, DbDep, Limit, Offset, SettingsDep, get_catalog
 from app.core.config import Settings
 from app.core.schemas import Page
+from app.modules.audit import service as audit
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -183,6 +186,23 @@ def list_approvals(
     """What the assistant asked to do in one conversation, decided or not, oldest first."""
     items, total = approvals.list_approvals(db, user, conversation_id, limit=limit, offset=offset)
     return Page(items=[approvals.to_out(a) for a in items], total=total, limit=limit, offset=offset)
+
+
+@router.get("/activity", response_model=Page[ActivityOut])
+def list_activity(
+    user: CurrentUser, db: DbDep, limit: Limit = 50, offset: Offset = 0
+) -> Page[ActivityOut]:
+    """What the assistant did or asked to do and what the owner decided, newest first."""
+    items, total = activity.list_activity(db, user, limit=limit, offset=offset)
+    return Page(items=items, total=total, limit=limit, offset=offset)
+
+
+@router.get("/activity/check", response_model=ActivityCheckOut)
+def check_activity(user: CurrentUser, db: DbDep) -> ActivityCheckOut:
+    """Whether the whole audit log still matches its hashes."""
+    # shortcut: reads every entry each time, keep the last checked one when the log is large.
+    _, broken, _ = audit.verify(db)
+    return ActivityCheckOut(intact=broken is None)
 
 
 @router.post("/approvals/{approval_id}/approve", response_model=ApprovalDecisionOut)

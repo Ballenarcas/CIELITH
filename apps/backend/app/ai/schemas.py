@@ -188,6 +188,24 @@ class ApprovalOut(BaseModel):
     decided_at: UtcDatetime | None
 
 
+class ActivityOut(BaseModel):
+    """One entry of the audit log, with the name of the item if it is still known."""
+
+    model_config = ConfigDict(from_attributes=True)
+    seq: int
+    actor: Literal["assistant", "owner"]
+    action: str  # a tool name, or undo
+    outcome: str
+    provenance: str
+    entity: str | None
+    label: str | None = None
+    created_at: UtcDatetime
+
+
+class ActivityCheckOut(BaseModel):
+    intact: bool
+
+
 class ApprovalConfirm(BaseModel):
     """The hash of the arguments the owner saw."""
 

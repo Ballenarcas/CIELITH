@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.time import utcnow
@@ -99,6 +99,16 @@ def record(
     db.add(entry)
     db.flush()
     return entry
+
+
+def list_entries(
+    db: Session, user_id: uuid.UUID, *, limit: int, offset: int
+) -> tuple[list[AuditEntry], int]:
+    """One page of the user's entries, newest first, and the total."""
+    stmt = select(AuditEntry).where(AuditEntry.user_id == user_id)
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    page = stmt.order_by(AuditEntry.seq.desc()).limit(limit).offset(offset)
+    return list(db.scalars(page)), total
 
 
 def verify(db: Session) -> tuple[int, int | None, str]:
