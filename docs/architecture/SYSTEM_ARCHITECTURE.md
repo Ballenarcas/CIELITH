@@ -2,14 +2,15 @@
 
 ## Overview
 
-A modular monolith in a monorepo, run as four containers on one internal Docker network.
+A modular monolith in a monorepo, run as four containers (five with email) on one internal Docker network.
 
 ```
 Browser ──► frontend (Vite dev server :5173) ──/api proxy──► backend (FastAPI :8000) ──► database (PostgreSQL)
-                                                              worker (jobs) ──────────┘
+                                                              worker (jobs) ──────────┤
+                                           mail (optional, reads the inbox) ──────────┘
 ```
 
-Only the backend and the worker, which share one image and code base, talk to the database. The frontend uses relative URLs (`/api/v1/...`); in development the Vite proxy forwards `/api` to `API_PROXY_TARGET`, and in production a reverse proxy is expected to do the same, so no application code changes.
+Only the backend, the worker and the optional mail reader, which share one image and code base, talk to the database. The frontend uses relative URLs (`/api/v1/...`); in development the Vite proxy forwards `/api` to `API_PROXY_TARGET`, and in production a reverse proxy is expected to do the same, so no application code changes.
 
 ## Backend (`apps/backend/app`)
 
@@ -18,8 +19,9 @@ Only the backend and the worker, which share one image and code base, talk to th
 | `main.py` | App factory: logging, error handlers, routers, `/api/v1` prefix |
 | `api/v1/` | HTTP layer only: routing, status codes, and the transaction commit |
 | `api/deps.py` | Auth dependencies: `CurrentUser`, `require_auth`, CSRF and Origin checks |
-| `modules/` | Business logic, framework-independent (`health`, `users`, `auth`, `tasks`, `search`, `conversations`, `memories`, `events`, `notifications`, `reminders`, `audit`). Each module owns its `models`, `schemas` (Pydantic), `service` and `errors` |
+| `modules/` | Business logic, framework-independent (`health`, `users`, `auth`, `tasks`, `search`, `conversations`, `memories`, `events`, `notifications`, `reminders`, `mail`, `audit`). Each module owns its `models`, `schemas` (Pydantic), `service` and `errors` |
 | `worker.py` | The background process: runs the jobs in `HANDLERS`. No model calls |
+| `mail_worker.py` | The process that reads the owner's inbox every 5 minutes. No model calls |
 | `cli.py` | Operator commands (`create-user`, `verify-provider`, `list-jobs`, `retry-job`, `verify-audit`; `seed-demo` and `simulate-event` for the demo) |
 | `demo.py` | Synthetic data, calendar (with an attack inside) and simulated events of the demo |
 | `core/` | Settings (pydantic-settings), logging (plain or JSON), error envelope, `utcnow` |
@@ -96,6 +98,7 @@ Errors use `{"error": {"code", "message"}}`. Only `model_not_verified` (422: the
 | `0013` | `reminders`, `notifications`; `reminder` allowed in `assistant_actions.entity` |
 | `0014` | `audit_log`, with its append-only trigger on PostgreSQL |
 | `0015` | `approvals` |
+| `0016` | `mailboxes` and `emails` |
 
 ## Frontend (`apps/frontend/src`)
 
@@ -120,6 +123,7 @@ Routes: `/login`, `/` (dashboard), `/tasks`, `/assistant/:conversationId?` (chat
 - No production deployment: both images run development servers, and there is no reverse proxy, HTTPS termination or backup job in this repository (see [DOCKER_DEPLOYMENT.md](../deployment/DOCKER_DEPLOYMENT.md)).
 - The assistant can look up and change your tasks and reminders (every change is shown in the chat and can be undone; deleting, or changing anything after reading the calendar, needs your approval in the chat) and reads the memories you pin; it saves and edits memories when you state something lasting (shown in the chat and undoable) but cannot delete them, and cannot change settings, and its only network access is the optional calendar. At most 6 changes per message. There is no retrieval. Its spending figures are estimates, not a guaranteed cap. Details and further limits are in [AI_FOUNDATION.md](AI_FOUNDATION.md).
 - The worker runs one job at a time. Only reminders and the simulated events of the demo create jobs. A handler that hangs is not interrupted.
+- Email is only read and stored: no page or tool shows it yet. One mailbox, with a password (no OAuth, so no Outlook.com), and only its inbox. While the mail server cannot be reached there is no notice, only a line in the log.
 - Tasks have no recurrence, reminders or time-of-day deadlines.
 - Search is substring matching without ranking. Lists inside pages show one page (up to 100 rows) without a "load more" control.
 - The interface is English only, while dates follow the user's locale, so a Spanish locale shows Spanish month and weekday names next to English labels.
