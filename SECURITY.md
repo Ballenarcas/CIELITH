@@ -19,4 +19,4 @@ Include the version or commit, the steps to reproduce it and what an attacker ga
 
 ## Known limitations
 
-The assistant applies the changes you ask for, with undo. It needs your approval to delete anything, and for any change after it reads your calendar ([ADR 0005](docs/adr/0005-risk-tiers-and-approvals.md)). The rest of the design is in [docs/architecture/SECURITY.md](docs/architecture/SECURITY.md).
+The assistant applies the changes you ask for, with undo. It needs your approval to delete anything, to send an email, and for any change after it reads your calendar or email ([ADR 0005](docs/adr/0005-risk-tiers-and-approvals.md)). The rest of the design is in [docs/architecture/SECURITY.md](docs/architecture/SECURITY.md).

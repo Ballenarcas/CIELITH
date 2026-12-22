@@ -25,7 +25,7 @@ A self-hosted personal AI agent being built around four promises:
 | Reminders | Ask for one in the chat; it appears in the bell of the app at its time, while the worker is running. No email or phone notices, and no repeating reminders |
 | Background jobs | Survive a crash, are retried and wait for the end of your quiet hours, except reminders |
 | Calendar | Optional, read-only, from one or more iCal links. Recurring events appear only on their first date |
-| Email | Optional, in progress: stores the text of new email from one inbox over IMAP, without changing it. A model you choose sorts it, and the bell says when one needs a reply. You read it as plain text on the Email page, and the assistant can list it but never sees the text. The same model drafts a reply when you ask, for you to edit. It is sent over SMTP only after you approve the exact recipient, subject, text and files, and never twice by itself |
+| Email | Optional: stores the text of new email from one inbox over IMAP, without changing it. A model you choose sorts it, and the bell says when one needs a reply. You read it as plain text on the Email page, and the assistant can list it but never sees the text. The same model drafts a reply when you ask, for you to edit. It is sent over SMTP only after you approve the exact recipient, subject, text and files, and never twice by itself |
 | Accounts | Server-side sessions, CSRF protection, login limits and invite-only registration |
 | Production deployment | Not yet: the Compose stack runs development servers |
 
@@ -69,7 +69,7 @@ Open http://localhost:5173. To use the assistant, set `OPENAI_API_KEY` or `ANTHR
 | v0.1.0 (released) | Clean repository, ADRs, stricter CI, generic calendar, demo without keys, switching model from the chat |
 | v0.2.0 (released) | Durable events and jobs, reminders with a bell in the app, and quiet hours |
 | v0.3.0 (released) | Risk tiers, approvals, audit log and the prompt-injection suite |
-| v0.4.0 | Email: triage, drafts and approved sending |
+| v0.4.0 (released) | Email: triage, drafts and approved sending |
 | v0.5.0 | Model routing, prompt caching and providers over raw HTTP |
 | v0.6.0 | Hybrid memory |
 | v0.7.0 | An app you can install on your computer and phone, notifications with the app closed, private access from the phone, and briefings |

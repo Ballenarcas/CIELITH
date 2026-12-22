@@ -4,6 +4,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
+Email: a model you choose sorts what arrives and drafts replies, and nothing leaves until you approve exactly what will be sent.
+
+To upgrade, back up the database, pull and run `docker compose up --build -d`, then `docker compose exec backend alembic upgrade head`. Migrations `0016` to `0021` only add tables and columns. Email stays off until you set the new `MAIL_*` variables and `COMPOSE_PROFILES=mail` in `.env`; the steps are in [Development setup](docs/development/DEVELOPMENT_SETUP.md#email-optional).
+
 ### Added
 
 - Reading one inbox over IMAP, off by default (`MAIL_*` and `COMPOSE_PROFILES=mail` in `.env`). The new `mail` service checks it every 5 minutes, never changes it and stores new email once, as plain text that is erased after 30 days. Migration `0016` only adds tables.
