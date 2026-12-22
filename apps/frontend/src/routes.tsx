@@ -11,6 +11,9 @@ import { RouteErrorPage } from '@/pages/RouteErrorPage'
 // Feature pages load on demand; the shell, sign-in and overview stay in the main bundle.
 const TasksPage = lazy(() => import('@/pages/TasksPage').then((m) => ({ default: m.TasksPage })))
 const MemoryPage = lazy(() => import('@/pages/MemoryPage').then((m) => ({ default: m.MemoryPage })))
+const ActivityPage = lazy(() =>
+  import('@/pages/ActivityPage').then((m) => ({ default: m.ActivityPage })),
+)
 const AssistantPage = lazy(() =>
   import('@/pages/AssistantPage').then((m) => ({ default: m.AssistantPage })),
 )
@@ -37,6 +40,7 @@ export const routes: RouteObject[] = [
               // streaming survives the move from /assistant/new to /assistant/<id>.
               { path: 'assistant/:conversationId?', element: <AssistantPage /> },
               { path: 'memory', element: <MemoryPage /> },
+              { path: 'activity', element: <ActivityPage /> },
               { path: 'settings', element: <SettingsPage /> },
               { path: '*', element: <NotFoundPage /> },
             ],

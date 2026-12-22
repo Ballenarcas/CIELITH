@@ -1,5 +1,6 @@
 import {
   Brain,
+  History,
   LayoutDashboard,
   ListTodo,
   MessageSquare,
@@ -34,6 +35,7 @@ export const navigationSections: NavigationSection[] = [
     items: [
       { label: 'AI Assistant', icon: MessageSquare, to: '/assistant' },
       { label: 'Memory', icon: Brain, to: '/memory' },
+      { label: 'Activity', icon: History, to: '/activity' },
     ],
   },
   {
