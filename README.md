@@ -21,6 +21,7 @@ A self-hosted personal AI agent being built around four promises:
 | Monthly budget | The worst case of each request is priced before sending it |
 | Tasks, by hand or through the assistant | Works; the assistant's changes can be undone, and it needs your approval to delete |
 | Memory | The assistant saves lasting facts you state; you can edit or undo them |
+| Activity | A read-only page with what the assistant did, what you approved or rejected, and whether the audit log is intact |
 | Reminders | Ask for one in the chat; it appears in the bell of the app at its time, while the worker is running. No email or phone notices, and no repeating reminders |
 | Background jobs | Survive a crash, are retried and wait for the end of your quiet hours, except reminders |
 | Calendar | Optional, read-only, from one or more iCal links. Recurring events appear only on their first date |

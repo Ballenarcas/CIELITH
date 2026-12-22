@@ -20,6 +20,7 @@ app/ai/
   tools.py                         lookups, the calendar and the write tools; validation; one commit per round
   actions.py                       assistant action log (`assistant_actions`), listing and undo
   approvals.py                     changes that wait for the owner: request, checks, refusal, listing
+  activity.py                      the user's audit entries with the names of the items, for the Activity page
   verify_provider.py               operator-run check of catalog models (`verify-provider` CLI)
 app/modules/conversations/         Conversation, Message, their schemas and CRUD service
 app/api/v1/conversations.py        conversation CRUD and the streaming endpoint

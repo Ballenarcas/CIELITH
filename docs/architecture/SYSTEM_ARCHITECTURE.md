@@ -71,6 +71,8 @@ All under `/api/v1`; state-changing requests pass the Origin check, and authenti
 | GET | `/ai/approvals?conversation_id=` | cookie | What the assistant asked to do in one owned conversation, decided or not, oldest first (`Page`) |
 | POST | `/ai/approvals/{id}/approve` | cookie + CSRF | Run the change: `{"args_hash"}` of the arguments shown. 404 `approval_not_found`, 409 `approval_already_decided` / `approval_expired` / `approval_mismatch` |
 | POST | `/ai/approvals/{id}/deny` | cookie + CSRF | Refuse it; same errors, except the last |
+| GET | `/ai/activity` | cookie | The user's audit entries, newest first (`Page`), with the name of the item while its conversation exists |
+| GET | `/ai/activity/check` | cookie | `{"intact"}`: whether the whole audit log matches its hashes |
 
 Details: [AUTHENTICATION.md](AUTHENTICATION.md), [TASKS_SEARCH.md](TASKS_SEARCH.md).
 
@@ -97,7 +99,7 @@ Errors use `{"error": {"code", "message"}}`. Only `model_not_verified` (422: the
 
 ## Frontend (`apps/frontend/src`)
 
-Routes: `/login`, `/` (dashboard), `/tasks`, `/assistant/:conversationId?` (chat), `/memory` and `/settings` (AI settings, time zone and quiet hours); anything else renders a not-found page. All but `/login` sit behind `RequireAuth` and the app shell, which also hosts the command palette (Ctrl/Cmd+K) and the notification bell. The feature pages are loaded on demand (`React.lazy`, with a `Suspense` fallback inside the shell); sign-in, shell and overview are in the main bundle. Form controls share one style through `components/ui` (`Input`, `Textarea`, `Select`).
+Routes: `/login`, `/` (dashboard), `/tasks`, `/assistant/:conversationId?` (chat), `/memory`, `/activity` (the audit log, read-only) and `/settings` (AI settings, time zone and quiet hours); anything else renders a not-found page. All but `/login` sit behind `RequireAuth` and the app shell, which also hosts the command palette (Ctrl/Cmd+K) and the notification bell. The feature pages are loaded on demand (`React.lazy`, with a `Suspense` fallback inside the shell); sign-in, shell and overview are in the main bundle. Form controls share one style through `components/ui` (`Input`, `Textarea`, `Select`).
 
 
 `api/` centralized fetch client (`ApiError`, error-envelope parsing) · `features/<name>/` API functions, hooks and components per feature (`auth`, `health`, `tasks`; see [TASKS_SEARCH.md](TASKS_SEARCH.md)) · `components/ui|layout` reusable pieces · `pages/` route components · `routes.tsx` route table (pages render inside a route error boundary, `RouteErrorPage`, so a crash keeps the shell) · `lib/env.ts` Zod-validated env.
