@@ -42,11 +42,11 @@ from app.modules.conversations.models import Conversation
 from app.modules.events import queue
 from app.modules.events.models import Job
 from app.modules.events.service import enqueue
-from app.modules.mail import replies
+from app.modules.mail import files, replies
 from app.modules.mail import service as mail
-from app.modules.mail.errors import ReplyInProgressError
+from app.modules.mail.errors import FilesTooLargeError, ReplyInProgressError
 from app.modules.mail.imap import Fetched
-from app.modules.mail.models import Draft, Email, Mailbox, Reply
+from app.modules.mail.models import Draft, DraftFile, Email, Mailbox, Reply
 from app.modules.notifications.service import list_notifications, mark_read
 from app.modules.reminders.service import (
     create_reminder,
@@ -831,6 +831,47 @@ def test_a_reply_approved_and_claimed_many_times_at_once_leaves_once(pg: None) -
         assert db.scalars(select(Reply.status)).one() == "sent"
         logged = db.scalars(select(AuditEntry.outcome).order_by(AuditEntry.seq)).all()
         assert logged[-2:] == ["approved", "executed"]
+
+
+def test_files_added_at_once_stay_within_the_limit_and_go_with_the_reply(pg: None) -> None:
+    mailbox_id = _mailbox()
+    with Session(get_engine()) as db:
+        raw = b"From: a@example.com\nSubject: x\n\nHello"
+        mail.store(db, mailbox_id, 1, 1, Fetched(raw, utcnow(), False))
+        mailbox = db.get_one(Mailbox, mailbox_id)
+        mailbox.send_from = "me@example.com"
+        email = db.scalars(select(Email)).one()
+        owner = db.get_one(User, email.user_id)
+        mail.save_draft(db, owner, email.id, "Hi")
+        email_id, user_id, account = email.id, owner.id, mailbox.account
+        db.commit()
+    content = bytes(range(256)) * (files.MAX_BYTES // 512)  # half of the limit
+    together = threading.Barrier(4)
+
+    def add(_: int) -> int:
+        with Session(get_engine()) as db:
+            owner = db.get_one(User, user_id)
+            together.wait(10)
+            try:
+                files.add_file(db, owner, email_id, "half.bin", content)
+            except FilesTooLargeError:
+                return 0
+            db.commit()
+            return 1
+
+    with ThreadPoolExecutor(4) as pool:
+        assert sum(pool.map(add, range(4))) == 2
+    with Session(get_engine()) as db:
+        owner = db.get_one(User, user_id)
+        replies.approve(db, owner, email_id, replies.preview(db, owner, email_id).args_hash)
+        db.commit()
+        claimed = replies.claim(db, owner, account)
+        db.commit()
+        assert claimed is not None and claimed[1] is not None
+        assert [part.get_content() for part in claimed[1].iter_attachments()] == [content] * 2
+        replies.finish(db, claimed[0], "sent")
+        db.commit()
+        assert db.scalars(select(DraftFile.id)).all() == []
 
 
 def _spender(daily: str, monthly: str) -> uuid.UUID:

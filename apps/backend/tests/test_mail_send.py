@@ -348,7 +348,7 @@ def test_the_text_is_erased_after_30_days(
     approve(client, csrf, email)
     work(db, outbox)
     db.execute(update(Reply).values(created_at=utcnow() - service.TEXT_KEPT))
-    service.erase_old_text(db)
+    service.erase_old_content(db)
     db.commit()
     (reply,) = client.get(f"/api/v1/mail/emails/{email.id}").json()["replies"]
     assert (reply["text"], reply["recipient"]) == (None, "ana@example.com")

@@ -3,6 +3,7 @@
 import base64
 import socketserver
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -20,6 +21,8 @@ class FakeOutbox:
     # Where the next connection fails. "auth", "rcpt" and "data" answer with an error; "drop",
     # "garbage" and "quit" happen once the whole message has arrived.
     failing: str = ""
+    # Seconds before it accepts a message.
+    delay: float = 0
     port: int = 0
 
 
@@ -48,13 +51,14 @@ class _Handler(socketserver.StreamRequestHandler):
                 self._say("550 no such user" if failing == "rcpt" else "250 ok")
             elif verb == "DATA":
                 self._say("354 go on")
-                raw = b""
+                raw = bytearray()
                 while (part := self.rfile.readline()) != b".\r\n":
                     raw += part.removeprefix(b".")
                 if failing == "data":
                     self._say("554 refused")
                     continue
-                outbox.messages.append(raw)
+                time.sleep(outbox.delay)
+                outbox.messages.append(bytes(raw))
                 if failing == "drop":
                     return
                 self._say("what?" if failing == "garbage" else "250 accepted")

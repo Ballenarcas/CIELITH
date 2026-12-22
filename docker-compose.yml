@@ -114,7 +114,7 @@ services:
       dockerfile: ../../infra/docker/backend.Dockerfile
     command: ["python", "-m", "app.mail_worker"]
     # So one that is being sent can finish: cut short, nobody knows whether it left.
-    stop_grace_period: 1m
+    stop_grace_period: 5m
     restart: unless-stopped
     environment:
       ENVIRONMENT: development

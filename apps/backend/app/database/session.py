@@ -29,6 +29,8 @@ def get_engine() -> Engine:
         get_settings().database_url,
         pool_pre_ping=True,
         connect_args={"connect_timeout": 3},
+        # They can be private text or files, and errors are logged.
+        hide_parameters=True,
     )
 
 

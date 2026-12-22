@@ -5,7 +5,7 @@ from contextlib import AbstractContextManager
 from datetime import timedelta
 from typing import NamedTuple
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session, defer
 
 from app.core.time import utcnow
@@ -14,7 +14,7 @@ from app.modules.events.models import Job
 from app.modules.events.service import enqueue
 from app.modules.mail.errors import EmailNotFoundError, ReplyInProgressError
 from app.modules.mail.imap import Fetched, Inbox, MailError
-from app.modules.mail.models import Draft, Email, Mailbox, Reply
+from app.modules.mail.models import Draft, DraftFile, Email, Mailbox, Reply
 from app.modules.mail.parsing import parse
 from app.modules.notifications.service import notify
 from app.modules.users.models import User
@@ -227,6 +227,14 @@ def current_mailbox(db: Session, user: User) -> Mailbox | None:
     return mailbox
 
 
+def sender_for(db: Session, user: User, email: Email) -> str | None:
+    """The address a reply would leave from; None if this mailbox cannot send."""
+    mailbox = current_mailbox(db, user)
+    if mailbox is None or mailbox.id != email.mailbox_id:
+        return None
+    return mailbox.send_from
+
+
 def list_emails(
     db: Session,
     user: User,
@@ -308,15 +316,19 @@ def save_draft(db: Session, user: User, email_id: uuid.UUID, text: str) -> Draft
 
 
 def delete_draft(db: Session, user: User, email_id: uuid.UUID) -> None:
+    """With its files."""
     lock_email(db, user, email_id)
     check_not_sending(db, email_id)
     draft = get_draft(db, user, email_id)
     if draft is not None:
         db.delete(draft)
-        db.flush()
+    db.execute(delete(DraftFile).where(DraftFile.email_id == email_id))
+    db.flush()
 
 
-def erase_old_text(db: Session) -> None:
+def erase_old_content(db: Session) -> None:
+    """Texts and files. An approved reply whose files are gone is not sent (`replies.claim`)."""
+    db.execute(delete(DraftFile).where(DraftFile.created_at < utcnow() - TEXT_KEPT))
     for model in (Email, Reply):
         db.execute(
             update(model)

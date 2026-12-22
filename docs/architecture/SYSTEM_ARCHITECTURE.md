@@ -69,9 +69,11 @@ All under `/api/v1`; state-changing requests pass the Origin check, and authenti
 | POST | `/notifications/read` | cookie + CSRF | Mark notices as read: `{"ids": [...]}` |
 | GET | `/mail/status` | cookie | `{"set_up", "checked_at", "last_error"}` of the inbox in use |
 | GET | `/mail/emails` | cookie | Received email, newest first, without its text (`Page`); `category`, `bulk` and `q` (sender and subject) |
-| GET | `/mail/emails/{id}` | cookie | One owned email with its text, `reply_to`, the names of its files, its `draft`, `can_send` and the `replies` already approved |
+| GET | `/mail/emails/{id}` | cookie | One owned email with its text, `reply_to`, the names of its files (`attachments`), its `draft`, the `files` of the reply, `can_send` and the `replies` already approved |
 | POST | `/mail/emails/{id}/draft` | cookie + CSRF | Have a model write the reply: `{"instructions"}`. It answers when the draft is complete. 409 `email_text_erased` / `background_off`, 502 `draft_failed` |
-| PUT, DELETE | `/mail/emails/{id}/draft` | cookie + CSRF | Save the owner's text / delete the draft. 409 `reply_in_progress` |
+| PUT, DELETE | `/mail/emails/{id}/draft` | cookie + CSRF | Save the owner's text / delete the draft and its files. 409 `reply_in_progress` |
+| POST | `/mail/emails/{id}/files` | cookie + CSRF | Add a file to the reply: the body is its content and `X-File-Name` its name, URL-encoded. 201. 413 `files_too_large` (15 MB together), 409 `too_many_files` (20) / `sending_off` / `reply_in_progress` |
+| DELETE | `/mail/emails/{id}/files/{file_id}` | cookie + CSRF | Remove it. 409 `reply_in_progress` |
 | GET | `/mail/emails/{id}/reply` | cookie | Exactly what sending the draft would send, and its `args_hash`. 409 `no_draft` / `sending_off` / `bad_recipient` |
 | POST | `/mail/emails/{id}/reply` | cookie + CSRF | Approve it: `{"args_hash"}`. 202: the mail process sends it. 409 `reply_changed` / `reply_in_progress` |
 | GET | `/ai/usage` | cookie | Estimated spending this month |
@@ -110,6 +112,7 @@ Errors use `{"error": {"code", "message"}}`. Only `model_not_verified` (422: the
 | `0018` | What the model said about each email, in `emails` |
 | `0019` | `email_drafts` |
 | `0020` | `email_replies`, and `send_from` in `mailboxes` |
+| `0021` | `email_draft_files`, and `files` in `email_replies` |
 
 ## Frontend (`apps/frontend/src`)
 
@@ -134,7 +137,7 @@ Routes: `/login`, `/` (dashboard), `/tasks`, `/mail/:emailId?` (received email, 
 - No production deployment: both images run development servers, and there is no reverse proxy, HTTPS termination or backup job in this repository (see [DOCKER_DEPLOYMENT.md](../deployment/DOCKER_DEPLOYMENT.md)).
 - The assistant can look up and change your tasks and reminders (every change is shown in the chat and can be undone; deleting, or changing anything after reading the calendar, needs your approval in the chat) and reads the memories you pin; it saves and edits memories when you state something lasting (shown in the chat and undoable) but cannot delete them, and cannot change settings, and its only network access is the optional calendar. At most 6 changes per message. There is no retrieval. Its spending figures are estimates, not a guaranteed cap. Details and further limits are in [AI_FOUNDATION.md](AI_FOUNDATION.md).
 - The worker runs one job at a time. Only reminders, email that needs a reply and the simulated events of the demo create jobs. A handler that hangs is not interrupted.
-- Email can be read and answered here, but not archived or marked as read, and its text is not searched. Only replies to one address, without a quote of the original, copies or files. Whether the Sent folder keeps them depends on the provider. What could not be sorted in 2 days, for example because of the daily limit, stays unsorted. One mailbox, with a password (no OAuth, so no Outlook.com), and only its inbox. While the mail server cannot be reached there is no notice, only a line in the log.
+- Email can be read and answered here, but not archived or marked as read, and its text is not searched. Only replies to one address, without a quote of the original or copies, and with 15 MB of files at most. Whether the Sent folder keeps them depends on the provider. What could not be sorted in 2 days, for example because of the daily limit, stays unsorted. One mailbox, with a password (no OAuth, so no Outlook.com), and only its inbox. While the mail server cannot be reached there is no notice, only a line in the log.
 - Tasks have no recurrence, reminders or time-of-day deadlines.
 - Search is substring matching without ranking. Lists inside pages show one page (up to 100 rows) without a "load more" control.
 - The interface is English only, while dates follow the user's locale, so a Spanish locale shows Spanish month and weekday names next to English labels.

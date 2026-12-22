@@ -33,11 +33,25 @@ export const INSTRUCTIONS_MAX = 2_000
 const draftSchema = z.object({ text: z.string(), updated_at: isoDateTime })
 export type Draft = z.infer<typeof draftSchema>
 
+// For all the files of a reply together.
+export const FILES_MAX_BYTES = 15_000_000
+
+const fileSchema = z.object({ name: z.string(), size: z.number() })
+const draftFileSchema = fileSchema.extend({ id: z.string() })
+export type DraftFile = z.infer<typeof draftFileSchema>
+
+export function formatSize(bytes: number): string {
+  if (bytes < 1_000) return `${bytes} B`
+  if (bytes < 1_000_000) return `${Math.ceil(bytes / 1_000)} KB`
+  return `${Number((bytes / 1_000_000).toFixed(1))} MB`
+}
+
 const replyPreviewSchema = z.object({
   sender: z.string(),
   recipient: z.string(),
   subject: z.string(),
   text: z.string(),
+  files: z.array(fileSchema),
   // Approves exactly the above and nothing else.
   args_hash: z.string(),
 })
@@ -49,9 +63,10 @@ const replySchema = z.object({
   subject: z.string(),
   // Null once it has been erased.
   text: z.string().nullable(),
+  files: z.array(fileSchema),
   // `review`: nobody knows whether it was sent.
   status: z.enum(['approved', 'sending', 'sent', 'failed', 'review']),
-  error: z.enum(['auth', 'connection', 'rejected', 'expired']).nullable(),
+  error: z.enum(['auth', 'connection', 'rejected', 'expired', 'files']).nullable(),
   created_at: isoDateTime,
   updated_at: isoDateTime,
 })
@@ -67,6 +82,8 @@ const emailDetailSchema = emailSchema.extend({
   truncated: z.boolean(),
   attachments: z.array(z.string()),
   draft: draftSchema.nullable(),
+  // Those the owner added to the reply.
+  files: z.array(draftFileSchema),
   can_send: z.boolean(),
   // Those the owner approved, newest first.
   replies: z.array(replySchema),
@@ -110,6 +127,23 @@ export async function saveDraft(id: string, text: string): Promise<Draft> {
 export async function deleteDraft(id: string): Promise<null> {
   await apiFetch<void>(`${emailPath(id)}/draft`, { method: 'DELETE' })
   return null
+}
+
+export async function addFile(id: string, file: File): Promise<void> {
+  await apiFetch<unknown>(`${emailPath(id)}/files`, {
+    method: 'POST',
+    body: file,
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'X-File-Name': encodeURIComponent(file.name),
+    },
+  })
+}
+
+export async function removeFile(id: string, fileId: string): Promise<void> {
+  await apiFetch<void>(`${emailPath(id)}/files/${encodeURIComponent(fileId)}`, {
+    method: 'DELETE',
+  })
 }
 
 export async function previewReply(id: string): Promise<ReplyPreview> {

@@ -7,9 +7,10 @@ import { Dialog } from '@/components/ui/Dialog'
 import { Textarea } from '@/components/ui/Textarea'
 import { useAiSettings } from '@/features/ai/useAi'
 
+import { DraftFiles } from './DraftFiles'
 import { DRAFT_MAX, INSTRUCTIONS_MAX, isLeaving, type EmailDetail } from './api'
 import { ReplyHistory, SendReply } from './SendReply'
-import { useAskForDraft, useDeleteDraft, useSaveDraft } from './useMail'
+import { useAddFiles, useAskForDraft, useDeleteDraft, useRemoveFile, useSaveDraft } from './useMail'
 
 // Each of them loses text the owner may have written.
 const CONFIRM = {
@@ -20,7 +21,7 @@ const CONFIRM = {
   },
   delete: {
     title: 'Delete this draft?',
-    loses: 'Its text will be lost. This cannot be undone.',
+    loses: 'Its text and any attached files will be lost. This cannot be undone.',
     action: 'Delete draft',
   },
   leave: {
@@ -35,6 +36,9 @@ export function ReplyDraft({ email }: { email: EmailDetail }) {
   const ask = useAskForDraft(email.id)
   const save = useSaveDraft(email.id)
   const remove = useDeleteDraft(email.id)
+  const addFiles = useAddFiles(email.id)
+  const removeFile = useRemoveFile(email.id)
+  const changes = [ask, save, remove, addFiles, removeFile]
   const [instructions, setInstructions] = useState('')
   const [edited, setEdited] = useState<string | null>(null) // null: as it is saved
   const [confirming, setConfirming] = useState<'replace' | 'delete' | null>(null)
@@ -42,8 +46,8 @@ export function ReplyDraft({ email }: { email: EmailDetail }) {
   const saved = email.draft?.text ?? ''
   const text = edited ?? saved
   const unsaved = edited !== null && edited.trim() !== saved
-  const busy = ask.isPending || save.isPending || remove.isPending || isLeaving(email.replies[0])
-  const error = ask.error ?? save.error ?? remove.error
+  const busy = changes.some((change) => change.isPending) || isLeaving(email.replies[0])
+  const error = changes.find((change) => change.error)?.error
   const provider = ai?.providers.find((p) => p.id === ai.background_provider)?.label
 
   const blocker = useBlocker(unsaved)
@@ -51,7 +55,7 @@ export function ReplyDraft({ email }: { email: EmailDetail }) {
     if (unsaved) event.preventDefault()
   })
 
-  const clearErrors = () => [ask, save, remove].forEach((mutation) => mutation.reset())
+  const clearErrors = () => changes.forEach((change) => change.reset())
   const write = () => {
     clearErrors()
     ask.mutate(instructions.trim(), { onSuccess: () => setEdited(null) })
@@ -140,6 +144,21 @@ export function ReplyDraft({ email }: { email: EmailDetail }) {
             value={text}
             disabled={busy}
             onChange={(e) => setEdited(e.target.value)}
+          />
+          <DraftFiles
+            files={email.files}
+            canAdd={email.can_send}
+            adding={addFiles.isPending}
+            disabled={busy}
+            onAdd={(chosen) => {
+              clearErrors()
+              const present = email.files.reduce((total, file) => total + file.size, 0)
+              addFiles.mutate({ present, chosen })
+            }}
+            onRemove={(id) => {
+              clearErrors()
+              removeFile.mutate(id)
+            }}
           />
           <div className="flex flex-wrap items-center gap-2">
             <Button type="submit" disabled={busy || !unsaved || !text.trim()}>

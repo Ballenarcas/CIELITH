@@ -199,15 +199,18 @@ Each email is committed together with the new `last_uid`, so a crash neither los
 ### `email_drafts` (revision `0019`)
 The reply the owner is preparing, written by hand or by a model: at most one for each email. `id` UUID PK · `user_id` FK to `users` and `email_id` FK to `emails`, unique (both `CASCADE`) · `text`: plain text, at most 20,000 characters · `updated_at`. It stays until it is sent or the owner deletes it, also after the text of the email is erased.
 
+### `email_draft_files` (revision `0021`)
+The files the owner adds to a reply. `id` UUID PK · `user_id` FK to `users` and `email_id` FK to `emails` (both `CASCADE`, indexed) · `name`: cleaned, without folders, at most 150 characters · `size` in bytes · `sha256` · `content` · `created_at`. Deleted once the reply is sent, with the draft, or after 30 days.
+
 ### `email_replies` (revision `0020`)
-The replies the owner approved, each with exactly what they saw. `id` UUID PK · `user_id` FK to `users` and `email_id` FK to `emails` (both `CASCADE`, indexed) · `sender`, `recipient`, `subject` · `text`: erased after 30 days, like that of an email · `args_hash`: the hash that was approved, the same as in the audit log · `message_id` · `status` and `error`, below · `created_at` · `updated_at`: when `status` changed.
+The replies the owner approved, each with exactly what they saw. `id` UUID PK · `user_id` FK to `users` and `email_id` FK to `emails` (both `CASCADE`, indexed) · `sender`, `recipient`, `subject` · `text`: erased after 30 days, like that of an email · `files` (revision `0021`): the id, name, size and SHA-256 of each file, never its content · `args_hash`: the hash that was approved, the same as in the audit log · `message_id` · `status` and `error`, below · `created_at` · `updated_at`: when `status` changed.
 
 | `status` | Meaning |
 |---|---|
 | `approved` | Waiting for the mail process. After 15 minutes it counts as `failed` (`expired`) and is never sent |
 | `sending` | Written before the server is contacted, so nobody else can send it. After 10 minutes it counts as `review` |
 | `sent` | The server accepted it. The draft is deleted |
-| `failed` | It was certainly not sent: `auth`, `connection`, `rejected` or `expired` |
+| `failed` | It was certainly not sent: `auth`, `connection`, `rejected`, `expired`, or `files` if they are no longer those approved |
 | `review` | Nobody knows. It is never sent again by itself |
 
 After `failed` or `review` the draft is still there, and sending it needs a new approval.

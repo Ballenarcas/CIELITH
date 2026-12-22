@@ -16,7 +16,7 @@ from app.ai.settings_service import get_ai_settings
 from app.api.deps import get_catalog
 from app.core.config import get_settings
 from app.modules.auth.rate_limit import LoginRateLimiter
-from app.modules.mail.models import Draft, Email
+from app.modules.mail.models import Draft, DraftFile, Email
 from app.modules.mail.parsing import TEXT_MAX_CHARS
 from app.modules.memories import service as memories
 from app.modules.tasks import service as tasks
@@ -70,6 +70,16 @@ def test_the_model_sees_that_email_and_the_instructions_and_nothing_else(
     memories.create_memory(db, user, content="Remembered", pinned=True)
     tasks.create_task(db, user, title="A private task")
     add_email(db, user, 2, text="Another email")
+    db.add(
+        DraftFile(
+            user_id=user.id,
+            email_id=email.id,
+            name="own-name.pdf",
+            size=11,
+            sha256="0" * 64,
+            content=b"own content",
+        )
+    )
     db.commit()
     res, provider = ask(client, csrf, email, instructions="  Say yes to Friday ")
     assert (res.status_code, res.json()["text"]) == (200, "Hi Ana,\n\nFriday works.")
@@ -83,6 +93,7 @@ def test_the_model_sees_that_email_and_the_instructions_and_nothing_else(
     assert SECRET in message.content and "ana@example.com" in message.content
     for private in ("Remembered", "A private task", "Another email", "private-name", user.email):
         assert private not in repr(request)
+    assert "own" not in repr(request)  # neither the name nor the content of the owner's file
 
 
 def test_an_email_with_orders_stays_apart_from_the_instructions(
