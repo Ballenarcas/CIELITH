@@ -95,6 +95,10 @@ export function SettingsPage() {
             usage={usage.data}
             usageFailed={usage.isError}
           />
+          <EmailSection
+            key={`${settings.data.background_model}-${settings.data.background_daily_eur}`}
+            settings={settings.data}
+          />
         </>
       )}
 
@@ -345,6 +349,115 @@ function ProviderSection({ settings }: { settings: AiSettings }) {
           {errorMessage(update.error)}
         </p>
       )}
+    </section>
+  )
+}
+
+function EmailSection({ settings }: { settings: AiSettings }) {
+  const update = useUpdateAiSettings()
+  const choices = settings.providers.flatMap((provider) =>
+    provider.models.map((model) => ({
+      key: `${provider.id}/${model.id}`,
+      provider,
+      model,
+    })),
+  )
+  const saved =
+    settings.background_model === null
+      ? ''
+      : `${settings.background_provider}/${settings.background_model}`
+  const [choice, setChoice] = useState(saved)
+  const [daily, setDaily] = useState(String(settings.background_daily_eur))
+  const { limits } = settings
+  const chosen = choices.find((c) => c.key === choice)
+  const dirty = choice !== saved || Number(daily) !== settings.background_daily_eur
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    update.mutate({
+      // Only if it changed: a stored model that is no longer available would be refused.
+      ...(choice !== saved && {
+        background_provider: chosen?.provider.id ?? null,
+        background_model: chosen?.model.id ?? null,
+      }),
+      background_daily_eur: Number(daily),
+    })
+  }
+
+  return (
+    <section aria-labelledby="email-heading" className="space-y-4">
+      <SectionHeader
+        id="email-heading"
+        title="Email"
+        description="A model reads each new email and tells you in the bell when one needs a reply. It needs a mailbox, set up on the server."
+      />
+      <Card className="p-5">
+        <form onSubmit={submit} className="flex flex-col gap-5">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="email-model" className="text-sm font-medium text-foreground">
+              Model that reads your email
+            </label>
+            <Select
+              id="email-model"
+              value={choice}
+              onChange={(event) => setChoice(event.target.value)}
+              aria-describedby="email-model-hint"
+              className="sm:max-w-md"
+            >
+              <option value="">None: email is not read by any model</option>
+              {choices.map(({ key, provider, model }) => (
+                <option key={key} value={key} disabled={!model.available}>
+                  {provider.label}: {modelOption(model)}
+                </option>
+              ))}
+            </Select>
+            <p id="email-model-hint" className="text-xs leading-relaxed text-subtle">
+              {chosen
+                ? `The sender, the subject and the start of the text of each new email are sent to ${chosen.provider.label}. Bulk mail is not.`
+                : 'Choose a cheap model: it only sorts and summarizes.'}
+            </p>
+            {chosen && !chosen.model.available && (
+              <p role="alert" className="text-sm text-danger">
+                {chosen.model.id} is not available:{' '}
+                {unavailableReasonText(chosen.model.unavailable_reason)}. Choose another model.
+              </p>
+            )}
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="email-daily" className="text-sm font-medium text-foreground">
+              Daily limit (EUR)
+            </label>
+            <Input
+              id="email-daily"
+              type="number"
+              inputMode="decimal"
+              min={limits.min_background_daily_eur}
+              max={limits.max_background_daily_eur}
+              step="0.01"
+              required
+              value={daily}
+              onChange={(event) => setDaily(event.target.value)}
+              aria-describedby="email-daily-hint"
+              className="sm:max-w-40"
+            />
+            <p id="email-daily-hint" className="text-xs leading-relaxed text-subtle">
+              It always applies, and what is spent also counts towards the monthly budget. At the
+              limit, email waits until the next day.
+            </p>
+          </div>
+
+          {update.isError && (
+            <p role="alert" className="text-sm text-danger">
+              {errorMessage(update.error)}
+            </p>
+          )}
+          <div className="flex items-center gap-3 border-t border-border/70 pt-4">
+            <Button type="submit" disabled={!dirty || update.isPending}>
+              {update.isPending ? 'Saving…' : 'Save email settings'}
+            </Button>
+          </div>
+        </form>
+      </Card>
     </section>
   )
 }

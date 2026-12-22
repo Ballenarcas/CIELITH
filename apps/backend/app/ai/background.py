@@ -7,6 +7,7 @@ import asyncio
 import logging
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.ai import budget
@@ -41,6 +42,7 @@ class _Call:
     record_id: uuid.UUID
     provider: ChatProvider
     price: ModelPrice
+    catalog: Catalog
     request: GenerationRequest
     estimated_input: int
     text: str = ""
@@ -59,12 +61,13 @@ class BackgroundModel:
         *,
         config: Settings,
         registry: ProviderRegistry,
-        catalog: Catalog,
+        load_catalog: Callable[[], Catalog],
     ) -> None:
         self._open_session = open_session
         self._config = config
         self._registry = registry
-        self._catalog = catalog
+        # For each call: the process runs for weeks and an exchange rate gets old.
+        self._load_catalog = load_catalog
         # One event loop for all the calls: the clients keep connections that belong to it.
         self._runner = asyncio.Runner()
 
@@ -95,17 +98,18 @@ class BackgroundModel:
 
     def _reserve(self, user_id: uuid.UUID, system: str, text: str, max_output: int) -> _Call:
         """Record the worst case as spent before spending it, so no other process counts on it."""
+        catalog = self._load_catalog()
         with self._open_session() as db:
             user = db.get_one(User, user_id)
-            settings = get_ai_settings(db, user, self._config, self._catalog)
+            settings = get_ai_settings(db, user, self._config, catalog)
             budget.lock(db, settings)
             name, model = settings.background_provider, settings.background_model
             if name is None or model is None:
                 raise BackgroundOffError()
-            price = self._catalog.find(name, model)
+            price = catalog.find(name, model)
             if price is None:
                 raise UnknownModelError(f"The model {model} is not in the pricing catalog.")
-            if not self._catalog.is_verified(price):
+            if not catalog.is_verified(price):
                 raise ModelNotVerifiedError(name, model, price.label)
             try:
                 provider = self._registry.get(name)
@@ -113,14 +117,14 @@ class BackgroundModel:
                 raise not_configured(error) from error
             estimated_input = estimate_tokens(system + text)
             worst_case = Usage(estimated_input, max_output)
-            budget.check_background(db, user, settings, self._catalog.cost(price, worst_case))
+            budget.check_background(db, user, settings, catalog.cost(price, worst_case))
             record = budget.record_usage(
                 db,
                 user_id=user_id,
                 conversation_id=None,
                 message_id=None,
                 data=budget.UsageInput(name, model, worst_case, "estimated", "interrupted", 0),
-                catalog=self._catalog,
+                catalog=catalog,
                 price=price,
                 background=True,
             )
@@ -129,6 +133,7 @@ class BackgroundModel:
                 record_id=record.id,
                 provider=provider,
                 price=price,
+                catalog=catalog,
                 estimated_input=estimated_input,
                 request=GenerationRequest(
                     model=model,
@@ -137,7 +142,10 @@ class BackgroundModel:
                     max_output_tokens=max_output,
                     timeout_seconds=float(self._config.ai_request_timeout_seconds),
                     temperature=self._config.ai_temperature if price.supports_temperature else None,
-                    reasoning_effort=price.default_reasoning_effort,
+                    # Short, simple work: thinking for long would only cost more.
+                    reasoning_effort="low"
+                    if "low" in (price.reasoning_efforts or ())
+                    else price.default_reasoning_effort,
                 ),
             )
 
@@ -182,4 +190,4 @@ class BackgroundModel:
     def _price(self, record: UsageRecord, call: _Call, usage: Usage) -> None:
         record.input_tokens = usage.input_tokens
         record.output_tokens = usage.output_tokens
-        record.cost = self._catalog.cost(call.price, usage)
+        record.cost = call.catalog.cost(call.price, usage)

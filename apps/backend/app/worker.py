@@ -1,6 +1,6 @@
 """The background process that runs jobs: `python -m app.worker`. See ADR 0004.
 
-It makes no model calls: their limits live in the memory of the API process.
+It makes no model calls: `app.mail_worker` does.
 """
 
 import logging
@@ -20,6 +20,7 @@ from app.database.session import get_session_opener
 from app.demo import EVENT_KIND, show_event
 from app.modules.events import queue
 from app.modules.events.models import Job
+from app.modules.mail import service as mail
 from app.modules.reminders import service as reminders
 from app.modules.users import models as _user_models  # noqa: F401  (jobs refer to users)
 
@@ -33,6 +34,7 @@ SessionOpener = Callable[[], AbstractContextManager[Session]]
 # Job kind -> handler.
 HANDLERS: dict[str, Handler] = {
     reminders.JOB_KIND: reminders.deliver,
+    mail.JOB_KIND: mail.deliver_notice,
     EVENT_KIND: show_event,  # only the demo creates these
 }
 

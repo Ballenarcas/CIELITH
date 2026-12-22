@@ -19,8 +19,14 @@ from app.ai.providers.registry import ProviderRegistry
 from app.core.config import Settings
 from app.modules.users.models import User
 
+_PLAIN_FIELDS = (
+    "monthly_budget_eur",
+    "hard_limit_enabled",
+    "max_output_tokens",
+    "background_daily_eur",
+)
 UPDATABLE_FIELDS = frozenset(
-    {"provider", "model", "monthly_budget_eur", "hard_limit_enabled", "max_output_tokens"}
+    {"provider", "model", "background_provider", "background_model", *_PLAIN_FIELDS}
 )
 UnavailableReason = Literal["metadata_unverified", "provider_not_configured"]
 
@@ -135,6 +141,22 @@ def get_ai_settings(db: Session, user: User, config: Settings, catalog: Catalog)
     return settings
 
 
+def _check_selectable(
+    provider: str, model: str, catalog: Catalog, registry: ProviderRegistry
+) -> None:
+    price = catalog.find(provider, model)
+    if price is None:
+        raise UnknownModelError(
+            f"{model} is not a model of provider {provider} in the pricing catalog."
+        )
+    if not catalog.is_verified(price):
+        raise ModelNotVerifiedError(provider, model, price.label)
+    if not registry.is_configured(provider):
+        raise ProviderNotConfiguredError(
+            f"The {provider} provider has no API key configured on the server."
+        )
+
+
 def update_ai_settings(
     db: Session,
     user: User,
@@ -166,21 +188,18 @@ def update_ai_settings(
             model = configured_model(config, provider)
         else:
             model = settings.model
-        price = catalog.find(provider, model)
-        if price is None:
-            raise UnknownModelError(
-                f"{model} is not a model of provider {provider} in the pricing catalog."
-            )
-        if not catalog.is_verified(price):
-            raise ModelNotVerifiedError(provider, model, price.label)
-        if not registry.is_configured(provider):
-            raise ProviderNotConfiguredError(
-                f"The {provider} provider has no API key configured on the server."
-            )
+        _check_selectable(provider, model, catalog, registry)
         settings.provider = provider
         settings.model = model
 
-    for field in ("monthly_budget_eur", "hard_limit_enabled", "max_output_tokens"):
+    if "background_model" in changes:
+        provider, model = changes["background_provider"], changes["background_model"]
+        if model is not None:
+            _check_selectable(provider, model, catalog, registry)
+        settings.background_provider = provider
+        settings.background_model = model
+
+    for field in _PLAIN_FIELDS:
         if field in changes:
             setattr(settings, field, changes[field])
     db.flush()

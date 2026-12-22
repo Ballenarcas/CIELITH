@@ -5,18 +5,25 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
     Uuid,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.time import utcnow
 from app.database.session import Base
+
+# `unsure` is also for what the model could not read: it is shown as such, never hidden.
+CATEGORIES = ("reply", "info", "noise", "unsure")
+SUMMARY_MAX_LENGTH = 300
 
 
 class Mailbox(Base):
@@ -48,6 +55,7 @@ class Email(Base):
         # to hide an email.
         UniqueConstraint("mailbox_id", "uid_validity", "uid"),
         Index("ix_emails_user_id_received_at", "user_id", "received_at"),
+        CheckConstraint(f"category IN ({', '.join(repr(c) for c in CATEGORIES)})", name="category"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -73,4 +81,10 @@ class Email(Base):
     attachments: Mapped[list[str]] = mapped_column(JSON)
     # A newsletter or an automatic notice, by its headers: no model reads it.
     bulk: Mapped[bool] = mapped_column(Boolean)
+    # What the model that read it said. Null until then, and for ever if it is bulk.
+    category: Mapped[str | None] = mapped_column(String(16), default=None)
+    urgent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Written by a model that read a stranger's text, so as untrusted as that text.
+    summary: Mapped[str | None] = mapped_column(String(SUMMARY_MAX_LENGTH), default=None)
+    triage_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

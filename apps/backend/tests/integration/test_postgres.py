@@ -782,7 +782,7 @@ def test_background_calls_at_once_do_not_spend_over_the_daily_limit(
             get_session_opener(),
             config=get_settings(),
             registry=cast(ProviderRegistry, FakeRegistry(provider)),
-            catalog=get_catalog(get_settings()),
+            load_catalog=lambda: get_catalog(get_settings()),
         )
         together.wait(10)
         try:
