@@ -12,9 +12,9 @@ from app.core.time import utcnow
 from app.database.query import contains
 from app.modules.events.models import Job
 from app.modules.events.service import enqueue
-from app.modules.mail.errors import EmailNotFoundError
+from app.modules.mail.errors import EmailNotFoundError, ReplyInProgressError
 from app.modules.mail.imap import Fetched, Inbox, MailError
-from app.modules.mail.models import Draft, Email, Mailbox
+from app.modules.mail.models import Draft, Email, Mailbox, Reply
 from app.modules.mail.parsing import parse
 from app.modules.notifications.service import notify
 from app.modules.users.models import User
@@ -44,7 +44,9 @@ def get_owner(db: Session, email: str) -> User | None:
     return user
 
 
-def _position(db: Session, owner_email: str, account: str) -> Position | None:
+def _position(
+    db: Session, owner_email: str, account: str, send_from: str | None
+) -> Position | None:
     """Where to continue reading; None if the owner's account does not exist."""
     user = get_owner(db, owner_email)
     if user is None:
@@ -55,7 +57,8 @@ def _position(db: Session, owner_email: str, account: str) -> Position | None:
     if mailbox is None:
         mailbox = Mailbox(user_id=user.id, account=account)
         db.add(mailbox)
-        db.flush()
+    mailbox.send_from = send_from
+    db.flush()
     return Position(mailbox.id, mailbox.uid_validity, mailbox.last_uid)
 
 
@@ -129,13 +132,14 @@ def check(
     *,
     owner_email: str,
     account: str,
+    send_from: str | None = None,
 ) -> str | None:
     """Store the messages that arrived since the last check. Returns `Mailbox.last_error`.
 
     Each one is committed with the new position, so a crash neither loses nor repeats any.
     """
     with open_session() as db:
-        position = _position(db, owner_email, account)
+        position = _position(db, owner_email, account, send_from)
         db.commit()
     if position is None:
         logger.warning("Mail: there is no active account with the email in MAIL_USER_EMAIL")
@@ -267,10 +271,31 @@ def get_draft(db: Session, user: User, email_id: uuid.UUID) -> Draft | None:
     return draft
 
 
+def lock_email(db: Session, user: User, email_id: uuid.UUID) -> None:
+    """Its draft and its replies change one at a time, until the caller commits."""
+    db.refresh(get_email(db, user, email_id), with_for_update=True)
+
+
+def latest_reply(db: Session, email_id: uuid.UUID) -> Reply | None:
+    return db.scalar(
+        select(Reply)
+        .where(Reply.email_id == email_id)
+        .order_by(Reply.created_at.desc(), Reply.id)
+        .limit(1)
+        .execution_options(populate_existing=True)
+    )
+
+
+def check_not_sending(db: Session, email_id: uuid.UUID) -> None:
+    reply = latest_reply(db, email_id)
+    if reply is not None and reply.state[0] in ("approved", "sending"):
+        raise ReplyInProgressError()
+
+
 def save_draft(db: Session, user: User, email_id: uuid.UUID, text: str) -> Draft:
     """Write the reply to an email, in place of the one there was."""
-    email = get_email(db, user, email_id)
-    db.refresh(email, with_for_update=True)  # two at once must not both create it
+    lock_email(db, user, email_id)  # two at once must not both create it
+    check_not_sending(db, email_id)
     draft = get_draft(db, user, email_id)
     if draft is None:
         draft = Draft(user_id=user.id, email_id=email_id, text=text)
@@ -283,7 +308,8 @@ def save_draft(db: Session, user: User, email_id: uuid.UUID, text: str) -> Draft
 
 
 def delete_draft(db: Session, user: User, email_id: uuid.UUID) -> None:
-    get_email(db, user, email_id)
+    lock_email(db, user, email_id)
+    check_not_sending(db, email_id)
     draft = get_draft(db, user, email_id)
     if draft is not None:
         db.delete(draft)
@@ -291,8 +317,9 @@ def delete_draft(db: Session, user: User, email_id: uuid.UUID) -> None:
 
 
 def erase_old_text(db: Session) -> None:
-    db.execute(
-        update(Email)
-        .where(Email.text.is_not(None), Email.created_at < utcnow() - TEXT_KEPT)
-        .values(text=None)
-    )
+    for model in (Email, Reply):
+        db.execute(
+            update(model)
+            .where(model.text.is_not(None), model.created_at < utcnow() - TEXT_KEPT)
+            .values(text=None)
+        )

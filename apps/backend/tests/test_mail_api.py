@@ -47,10 +47,9 @@ def add_email(db: Session, user: User, uid: int = 1, **changes: Any) -> Email:
         "attachments": [],
         "bulk": False,
     }
-    mailbox_id = add_mailbox(db, user).id
-    email = Email(
-        user_id=user.id, mailbox_id=mailbox_id, uid_validity=1, uid=uid, **values | changes
-    )
+    if "mailbox_id" not in changes:
+        values["mailbox_id"] = add_mailbox(db, user).id
+    email = Email(user_id=user.id, uid_validity=1, uid=uid, **values | changes)
     db.add(email)
     db.commit()
     return email
@@ -103,6 +102,8 @@ def test_the_list_has_no_text_and_the_email_has(
         "truncated": False,
         "attachments": ["a.pdf"],
         "draft": None,
+        "can_send": False,
+        "replies": [],
     }
 
 

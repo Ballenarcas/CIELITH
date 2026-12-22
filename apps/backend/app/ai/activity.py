@@ -7,6 +7,7 @@ from app.ai import actions
 from app.ai.models import Approval, AssistantAction
 from app.ai.schemas import ActivityOut
 from app.modules.audit import service as audit
+from app.modules.mail.models import Email
 from app.modules.users.models import User
 from app.modules.users.service import scope_to_owner
 
@@ -26,6 +27,12 @@ def list_activity(
         .order_by(AssistantAction.created_at)  # the last name an item had wins
     )
     names = {action.entity_id: actions.to_out(action).label for action in changed}
+    answered = db.scalars(
+        scope_to_owner(select(Email), Email.user_id, user).where(
+            Email.id.in_({e.entity_id for e in entries if e.entity == "email"})
+        )
+    )
+    names |= {email.id: actions.cut(email.subject) for email in answered}
     asked = db.scalars(
         scope_to_owner(select(Approval), Approval.user_id, user).where(
             Approval.id.in_({e.approval_id for e in entries if e.approval_id})

@@ -92,7 +92,11 @@ def label(entity: str, shown: dict[str, Any]) -> str:
         return str(shown.get("title") or "")
     if entity == "reminder":  # with its local time, so a wrong one is seen at once
         return f"{shown['text']}, {datetime.fromisoformat(shown['remind_at']):%Y-%m-%d %H:%M}"
-    text = str(shown.get("content") or "")  # a memory has no title: its text, cut
+    return cut(str(shown.get("content") or ""))  # a memory has no title: its text
+
+
+def cut(text: str) -> str:
+    """Short enough for a list."""
     return text if len(text) <= _LABEL_CHARS else text[:_LABEL_CHARS].rstrip() + "…"
 
 

@@ -10,7 +10,12 @@ import { useActivity, useActivityCheck } from '@/features/activity/useActivity'
 import { useCurrentUser } from '@/features/auth/useAuth'
 import { formatDateTime } from '@/lib/dates'
 
-const DONE: Record<string, string> = { create: 'Created', update: 'Updated', delete: 'Deleted' }
+const DONE: Record<string, string> = {
+  create: 'Created',
+  update: 'Updated',
+  delete: 'Deleted',
+  send: 'Sent',
+}
 
 const OUTCOME: Record<string, string> = {
   approved: 'You approved',
@@ -18,6 +23,7 @@ const OUTCOME: Record<string, string> = {
   expired: 'You decided too late',
   blocked: 'Stopped, because it was not what you were shown',
   failed: 'Approved, but it could not be done',
+  unknown: 'Approved, but nobody knows if it was done',
 }
 
 /** One entry in words, e.g. `Asked to delete task “Pay rent”`. */

@@ -19,6 +19,8 @@ describe('activity page', () => {
         activity({ seq: 3, actor: 'owner', outcome: 'blocked' }),
         activity({ seq: 2, action: 'update_memory', outcome: 'failed', label: 'Likes tea' }),
         activity({ seq: 1, action: 'create_reminder', label: '<b>Stretch</b>' }),
+        activity({ seq: 0, action: 'send_email', label: 'Lunch' }),
+        activity({ seq: -1, action: 'send_email', outcome: 'unknown', label: 'Lunch' }),
       ],
     })
     renderApp('/activity')
@@ -33,6 +35,8 @@ describe('activity page', () => {
       'Stopped, because it was not what you were shown: create task “Buy milk”',
       'Approved, but it could not be done: update memory “Likes tea”',
       'Created reminder “<b>Stretch</b>”',
+      'Sent email “Lunch”',
+      'Approved, but nobody knows if it was done: send email “Lunch”',
     ])
     expect(screen.getAllByText('After reading your calendar')).toHaveLength(1)
     expect(rows[4]).toHaveTextContent('After reading your calendar')

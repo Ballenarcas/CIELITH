@@ -26,6 +26,7 @@ Copy `.env.example` to `.env` at the repo root (`Copy-Item .env.example .env` in
 | `CIELITH_BOOTSTRAP_PASSWORD` | unset | Optional, read only by `create-user` (prefer the hidden prompt) |
 | `CALENDAR_ICS_URL` / `CALENDAR_ICS_USER_EMAIL` | empty | Optional iCal calendar for the assistant (see below). Both are required together; empty is off |
 | `MAIL_IMAP_HOST` / `MAIL_IMAP_PORT` / `MAIL_USERNAME` / `MAIL_PASSWORD` / `MAIL_USER_EMAIL` | empty (port `993`) | Optional inbox to read (see below). All but the port are required together; empty is off |
+| `MAIL_SMTP_HOST` / `MAIL_SMTP_PORT` | empty / `465` | Optional: also sends the replies you approve. Port 465 starts encrypted; any other must offer STARTTLS |
 | `COMPOSE_PROFILES` | unset | `mail` also starts the `mail` service |
 | `FRONTEND_HOST_PORT` / `BACKEND_HOST_PORT` / `DB_HOST_PORT` | 5173 / 8000 / 5432 | Host ports, all bound to 127.0.0.1 |
 
@@ -43,6 +44,7 @@ CIELITH can read one inbox over IMAP, without changing it. It stores what arrive
 2. In `.env`, set `MAIL_IMAP_HOST` (for Gmail, `imap.gmail.com`), `MAIL_USERNAME`, `MAIL_PASSWORD` (without spaces), `MAIL_USER_EMAIL` (your CIELITH account) and `COMPOSE_PROFILES=mail`.
 3. Run `docker compose up -d` and then `docker compose logs mail`: it must say `Mail: connected`. If the password is rejected, the bell says so.
 4. To be told in the bell when an email needs a reply, choose a model under Email in Settings. New email is then sent to its provider; until you choose one, no model reads it. The same model drafts replies when you ask on the Email page.
+5. To send the replies you approve, set `MAIL_SMTP_HOST` (for Gmail, `smtp.gmail.com`), with your whole address as `MAIL_USERNAME`, and run `docker compose up -d` again. Without it you can only write drafts.
 
 To stop, remove `COMPOSE_PROFILES=mail` and run `docker compose rm -sf mail`.
 

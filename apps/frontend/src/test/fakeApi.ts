@@ -3,7 +3,7 @@ import { vi } from 'vitest'
 import type { AiModel, AiSettings, Budget } from '@/features/ai/api'
 import type { Activity } from '@/features/activity/api'
 import type { Action, Approval, Conversation, Message } from '@/features/chat/api'
-import type { EmailDetail, MailStatus } from '@/features/mail/api'
+import type { EmailDetail, MailStatus, Reply } from '@/features/mail/api'
 import type { Memory } from '@/features/memory/api'
 import type { Notification } from '@/features/notifications/api'
 import type { Task } from '@/features/tasks/api'
@@ -129,6 +129,21 @@ export function email(overrides: Partial<EmailDetail> = {}): EmailDetail {
     truncated: false,
     attachments: [],
     draft: null,
+    can_send: false,
+    replies: [],
+    ...overrides,
+  }
+}
+
+export function sentReply(overrides: Partial<Reply> = {}): Reply {
+  return {
+    id: crypto.randomUUID(),
+    recipient: 'ana@example.com',
+    subject: 'Re: Lunch',
+    text: 'Yes!',
+    status: 'sent',
+    error: null,
+    ...STAMP,
     ...overrides,
   }
 }
@@ -400,6 +415,25 @@ export function fakeApi(
     if (id) {
       const found = emails.find((e) => e.id === id)
       if (!found) return notFound()
+      if (sub === 'reply') {
+        const text = found.draft?.text ?? ''
+        const args_hash = `hash of ${text}`
+        if (method === 'GET') {
+          const recipient = found.reply_to ?? found.from_address
+          return json({
+            sender: 'me@example.com',
+            recipient,
+            subject: `Re: ${found.subject}`,
+            text,
+            args_hash,
+          })
+        }
+        if ((body as { args_hash: string }).args_hash !== args_hash) {
+          return json({ error: { code: 'reply_changed', message: 'It changed.' } }, 409)
+        }
+        found.replies = [sentReply({ text, status: 'approved' }), ...found.replies]
+        return json(found.replies[0], 202)
+      }
       if (sub !== 'draft') return json(found)
       if (method === 'DELETE') {
         found.draft = null

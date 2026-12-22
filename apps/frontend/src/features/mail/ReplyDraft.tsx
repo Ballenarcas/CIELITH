@@ -7,7 +7,8 @@ import { Dialog } from '@/components/ui/Dialog'
 import { Textarea } from '@/components/ui/Textarea'
 import { useAiSettings } from '@/features/ai/useAi'
 
-import { DRAFT_MAX, INSTRUCTIONS_MAX, type EmailDetail } from './api'
+import { DRAFT_MAX, INSTRUCTIONS_MAX, isLeaving, type EmailDetail } from './api'
+import { ReplyHistory, SendReply } from './SendReply'
 import { useAskForDraft, useDeleteDraft, useSaveDraft } from './useMail'
 
 // Each of them loses text the owner may have written.
@@ -41,7 +42,7 @@ export function ReplyDraft({ email }: { email: EmailDetail }) {
   const saved = email.draft?.text ?? ''
   const text = edited ?? saved
   const unsaved = edited !== null && edited.trim() !== saved
-  const busy = ask.isPending || save.isPending || remove.isPending
+  const busy = ask.isPending || save.isPending || remove.isPending || isLeaving(email.replies[0])
   const error = ask.error ?? save.error ?? remove.error
   const provider = ai?.providers.find((p) => p.id === ai.background_provider)?.label
 
@@ -87,8 +88,11 @@ export function ReplyDraft({ email }: { email: EmailDetail }) {
         Your reply
       </h2>
       <p className="text-xs text-subtle">
-        Only a draft: CIELITH cannot send it yet. Copy it to your mailbox to answer.
+        {email.can_send
+          ? 'Nothing is sent until you approve exactly what will leave.'
+          : 'Only a draft: sending is not set up for this mailbox. Copy it there to answer.'}
       </p>
+      <ReplyHistory replies={email.replies} />
       <Card className="flex flex-col gap-5 p-4 sm:p-5">
         {email.text === null ? null : provider ? (
           <form onSubmit={submitAsk} className="flex flex-col gap-2">
@@ -141,6 +145,9 @@ export function ReplyDraft({ email }: { email: EmailDetail }) {
             <Button type="submit" disabled={busy || !unsaved || !text.trim()}>
               {save.isPending ? 'Saving…' : 'Save draft'}
             </Button>
+            {email.can_send && email.draft && (
+              <SendReply email={email} disabled={busy || unsaved} />
+            )}
             {email.draft && (
               <Button variant="ghost" disabled={busy} onClick={() => setConfirming('delete')}>
                 {remove.isPending ? 'Deleting…' : 'Delete draft'}

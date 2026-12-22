@@ -21,7 +21,7 @@ Option 1, for one mailbox configured in the environment and bound to one account
 - **Its own process:** email never delays reminders, and only that process receives the password.
 - **Isolation:** the model that reads an email has no tools and returns validated, typed fields. The chat assistant sees those fields, the sender and the subject, never the body, and its turn is then marked as in [0005](0005-risk-tiers-and-approvals.md).
 - **Drafts** are written when the owner asks. The model that writes sees that email and the owner's instructions, never tasks or memories, so it has nothing private to leak.
-- **Sending** is L2. Only replies, to an address fixed by code and never by a model. The approval covers the exact recipient, subject, text and files.
+- **Sending** is L2. Only replies, to an address fixed by code and never by a model. The approval covers the exact recipient, subject, text and files. It is given on the Email page, works for one attempt and lapses if the reply has not left in 15 minutes.
 - **Attachments** are added by the owner only and never reach a model. Those that arrive are listed by name and not opened.
 - **At most once:** if the process stops while a message is being sent, the outcome is unknown. It goes to review and is never sent again automatically ([0004](0004-postgres-durable-queue.md)).
 - **Spending:** the daily cap for autonomous work moves here from v0.5.0, because v0.4.0 is the first release that spends without the owner present. Email uses a model chosen for it, and none until then.
@@ -31,4 +31,5 @@ Option 1, for one mailbox configured in the environment and bound to one account
 
 - Outlook.com accepts only OAuth, so it does not work. Work and school accounts may forbid app passwords.
 - The app password sits in `.env` and can do more than the code does. A separate mailbox limits the damage.
+- SMTP does not say whether the provider keeps a copy of what is sent. Gmail does; with others, a reply left for review can only be cleared up by asking the recipient.
 - Rules decide that newsletters and automatic notices need no model. A sender can imitate one, which only hides its own email from the model: the owner still sees it.

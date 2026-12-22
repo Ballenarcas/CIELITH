@@ -190,14 +190,27 @@ Creating one also creates its job, `urgent` because the user chose the time: qui
 ### `mailboxes` and `emails` (revision `0016`)
 The owner's inbox, read by the `mail` process ([ADR 0012](../adr/0012-email.md)). Both cascade with their user.
 
-`mailboxes`: `account` (user name and server; unique per user) · `uid_validity`, `last_uid`: how far it has been read, null until the first connection · `checked_at`: the last check that worked · `last_error`: `auth`, `connection` or null. The password is never stored.
+`mailboxes`: `account` (user name and server; unique per user) · `uid_validity`, `last_uid`: how far it has been read, null until the first connection · `checked_at`: the last check that worked · `last_error`: `auth`, `connection` or null · `send_from` (revision `0020`): the address replies leave from, null if sending is not set up; the mail process writes it. The password is never stored.
 
 `emails`: `mailbox_id`, `uid_validity`, `uid`: unique together, the server's own number for the message, because a sender could repeat a `Message-ID` to hide an email · `received_at`: when the server received it, index `(user_id, received_at)` · `from_name`, `from_address`, `reply_to`, `subject`, `message_id`, `reference_ids`: at most 1,000 characters each (4,000 for the references) · `text`: plain text, at most 20,000 characters, erased 30 days after it was stored · `truncated` · `attachments`: names only, at most 50 · `bulk`: a newsletter or automatic notice, by its headers. Since `0018`, what the model that read it said: `category` (`reply`, `info`, `noise` or `unsure`; null until then, and always for bulk mail), `urgent`, `summary` (at most 300 characters, as untrusted as the email) and `triage_attempts`, the calls that failed because of this email.
 
 Each email is committed together with the new `last_uid`, so a crash neither loses nor repeats one. If the server renumbers the inbox (`UIDVALIDITY` changes), reading starts again after its newest message and a notice says so. Tested on PostgreSQL with four readers at once.
 
 ### `email_drafts` (revision `0019`)
-The reply the owner is preparing, written by hand or by a model: at most one for each email. `id` UUID PK · `user_id` FK to `users` and `email_id` FK to `emails`, unique (both `CASCADE`) · `text`: plain text, at most 20,000 characters · `updated_at`. It stays until the owner deletes it, also after the text of the email is erased.
+The reply the owner is preparing, written by hand or by a model: at most one for each email. `id` UUID PK · `user_id` FK to `users` and `email_id` FK to `emails`, unique (both `CASCADE`) · `text`: plain text, at most 20,000 characters · `updated_at`. It stays until it is sent or the owner deletes it, also after the text of the email is erased.
+
+### `email_replies` (revision `0020`)
+The replies the owner approved, each with exactly what they saw. `id` UUID PK · `user_id` FK to `users` and `email_id` FK to `emails` (both `CASCADE`, indexed) · `sender`, `recipient`, `subject` · `text`: erased after 30 days, like that of an email · `args_hash`: the hash that was approved, the same as in the audit log · `message_id` · `status` and `error`, below · `created_at` · `updated_at`: when `status` changed.
+
+| `status` | Meaning |
+|---|---|
+| `approved` | Waiting for the mail process. After 15 minutes it counts as `failed` (`expired`) and is never sent |
+| `sending` | Written before the server is contacted, so nobody else can send it. After 10 minutes it counts as `review` |
+| `sent` | The server accepted it. The draft is deleted |
+| `failed` | It was certainly not sent: `auth`, `connection`, `rejected` or `expired` |
+| `review` | Nobody knows. It is never sent again by itself |
+
+After `failed` or `review` the draft is still there, and sending it needs a new approval.
 
 ### `notifications` (revision `0013`)
 `id` UUID PK · `user_id` FK to `users` (`CASCADE`) · `kind` varchar(32): `reminder`, `job_failed`, `mail` or, in the demo, `simulated_event` · `text` varchar(500) · `created_at` timestamptz, index `(user_id, created_at)` · `read_at` timestamptz, null while unread. Nothing deletes old ones.
@@ -214,7 +227,7 @@ What the agent decided ([ADR 0006](../adr/0006-append-only-audit-log.md), [ADR 0
 | `tier` | varchar(2), null | `L0`, `L1` or `L2`; null for what the owner does directly |
 | `provenance` | varchar(16) | `owner`, or the external content the turn had read: `calendar` |
 | `approval_id` | UUID, null | ties together the entries of one approval; no foreign key |
-| `outcome` | varchar(16) | `executed`, `proposed`, `approved`, `denied`, `expired` (tried too late), `blocked` (the hash did not match) or `failed` |
+| `outcome` | varchar(16) | `executed`, `proposed`, `approved`, `denied`, `expired` (tried too late), `blocked` (the hash did not match), `failed` or `unknown` (a reply that may or may not have been sent) |
 | `entity`, `entity_id` | varchar(16), UUID, null | what changed; no foreign key |
 | `args_hash` | varchar(64), null | SHA-256, in canonical JSON, of the validated arguments that were sent. The arguments themselves are not kept, but a short one could be guessed by hashing candidates |
 | `created_at` | timestamptz | |

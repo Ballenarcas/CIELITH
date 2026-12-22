@@ -33,6 +33,33 @@ export const INSTRUCTIONS_MAX = 2_000
 const draftSchema = z.object({ text: z.string(), updated_at: isoDateTime })
 export type Draft = z.infer<typeof draftSchema>
 
+const replyPreviewSchema = z.object({
+  sender: z.string(),
+  recipient: z.string(),
+  subject: z.string(),
+  text: z.string(),
+  // Approves exactly the above and nothing else.
+  args_hash: z.string(),
+})
+export type ReplyPreview = z.infer<typeof replyPreviewSchema>
+
+const replySchema = z.object({
+  id: z.string(),
+  recipient: z.string(),
+  subject: z.string(),
+  // Null once it has been erased.
+  text: z.string().nullable(),
+  // `review`: nobody knows whether it was sent.
+  status: z.enum(['approved', 'sending', 'sent', 'failed', 'review']),
+  error: z.enum(['auth', 'connection', 'rejected', 'expired']).nullable(),
+  created_at: isoDateTime,
+  updated_at: isoDateTime,
+})
+export type Reply = z.infer<typeof replySchema>
+
+export const isLeaving = (reply: Reply | undefined) =>
+  reply?.status === 'approved' || reply?.status === 'sending'
+
 const emailDetailSchema = emailSchema.extend({
   reply_to: z.string().nullable(),
   // Null once it has been erased.
@@ -40,6 +67,9 @@ const emailDetailSchema = emailSchema.extend({
   truncated: z.boolean(),
   attachments: z.array(z.string()),
   draft: draftSchema.nullable(),
+  can_send: z.boolean(),
+  // Those the owner approved, newest first.
+  replies: z.array(replySchema),
 })
 export type EmailDetail = z.infer<typeof emailDetailSchema>
 
@@ -80,4 +110,14 @@ export async function saveDraft(id: string, text: string): Promise<Draft> {
 export async function deleteDraft(id: string): Promise<null> {
   await apiFetch<void>(`${emailPath(id)}/draft`, { method: 'DELETE' })
   return null
+}
+
+export async function previewReply(id: string): Promise<ReplyPreview> {
+  return replyPreviewSchema.parse(await apiFetch<unknown>(`${emailPath(id)}/reply`))
+}
+
+/** The owner approves what `previewReply` showed them. It is sent in the background. */
+export async function approveReply(id: string, argsHash: string): Promise<Reply> {
+  const init = { method: 'POST', body: JSON.stringify({ args_hash: argsHash }) }
+  return replySchema.parse(await apiFetch<unknown>(`${emailPath(id)}/reply`, init))
 }
