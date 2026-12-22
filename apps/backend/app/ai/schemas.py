@@ -207,7 +207,7 @@ class ApprovalOut(BaseModel):
     tool: str
     tier: Literal["L0", "L1", "L2"]
     # What the turn had read before asking: only the owner's words, or external content.
-    provenance: Literal["owner", "calendar"]
+    provenance: Literal["owner", "calendar", "email", "calendar+email"]
     label: str | None
     args: dict[str, Any]
     args_hash: str

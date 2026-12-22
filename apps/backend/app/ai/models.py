@@ -199,7 +199,7 @@ class Approval(Base):
     )
     tool: Mapped[str] = mapped_column(String(64))
     tier: Mapped[str] = mapped_column(String(2))
-    # "owner", or the external content the turn had read: "calendar".
+    # "owner", or the external content the turn had read: "calendar", "email" or both.
     provenance: Mapped[str] = mapped_column(String(16))
     # The name of the item it changes or deletes, as it was when asked; null when it is new.
     label: Mapped[str | None] = mapped_column(Text, default=None)

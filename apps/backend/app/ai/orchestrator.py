@@ -64,6 +64,7 @@ from app.ai.tools import (
     MAX_TOOL_ROUNDS,
     RESULT_MAX_CHARS,
     calendar_enabled,
+    email_enabled,
     run_tools,
     tool_specs,
 )
@@ -211,10 +212,15 @@ def prepare_turn(
         raise NothingToAnswerError("There is no unanswered message to reply to.")
 
     calendar = calendar_enabled(user)
-    tools = tool_specs(calendar=calendar)
+    email = email_enabled(db, user)
+    tools = tool_specs(calendar=calendar, email=email)
     day, zone = local_date(get_settings_for(db, user.id).timezone)
     system = system_prompt(
-        user.display_name, memories, today=f"{day.isoformat()} ({zone})", calendar=calendar
+        user.display_name,
+        memories,
+        today=f"{day.isoformat()} ({zone})",
+        calendar=calendar,
+        email=email,
     )
     tools_text = json.dumps([(t.name, t.description, t.parameters) for t in tools])
     estimated_input = estimate_tokens(system + tools_text + "".join(m.content for m in context))

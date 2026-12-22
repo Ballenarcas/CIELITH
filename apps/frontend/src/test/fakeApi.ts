@@ -3,6 +3,7 @@ import { vi } from 'vitest'
 import type { AiModel, AiSettings, Budget } from '@/features/ai/api'
 import type { Activity } from '@/features/activity/api'
 import type { Action, Approval, Conversation, Message } from '@/features/chat/api'
+import type { EmailDetail, MailStatus } from '@/features/mail/api'
 import type { Memory } from '@/features/memory/api'
 import type { Notification } from '@/features/notifications/api'
 import type { Task } from '@/features/tasks/api'
@@ -108,6 +109,25 @@ export function chatApproval(overrides: Partial<Approval> & { conversation_id: s
     created_at: new Date().toISOString(),
     expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
     decided_at: null,
+    ...overrides,
+  }
+}
+
+export function email(overrides: Partial<EmailDetail> = {}): EmailDetail {
+  return {
+    id: crypto.randomUUID(),
+    received_at: STAMP.created_at,
+    from_name: 'Ana',
+    from_address: 'ana@example.com',
+    subject: 'Lunch',
+    bulk: false,
+    category: null,
+    urgent: false,
+    summary: null,
+    reply_to: null,
+    text: 'Are you free on Friday?',
+    truncated: false,
+    attachments: [],
     ...overrides,
   }
 }
@@ -293,6 +313,9 @@ interface Seed {
   activity?: Activity[]
   logIntact?: boolean
   approvals?: Approval[]
+  /** Newest first, like the server. */
+  emails?: EmailDetail[]
+  mailStatus?: MailStatus
   /** Changes the next reply asks for, streamed before its text. */
   replyApprovals?: Partial<Approval>[]
   /** Changes the fake assistant makes on every reply (streamed as `action` events). */
@@ -369,6 +392,25 @@ export function fakeApi(
     return json({ items: items.slice(offset, offset + limit), total: items.length, limit, offset })
   }
   const has = (text: string, q: string | null) => !q || text.toLowerCase().includes(q.toLowerCase())
+
+  function mail(url: URL): Response {
+    const id = url.pathname.split('/mail/emails/')[1]
+    const emails = seed.emails ?? []
+    if (id) {
+      const found = emails.find((e) => e.id === id)
+      return found ? json(found) : notFound()
+    }
+    const [q, category, bulk] = ['q', 'category', 'bulk'].map((k) => url.searchParams.get(k))
+    return page(
+      emails.filter(
+        (e) =>
+          has(`${e.subject} ${e.from_name} ${e.from_address}`, q ?? null) &&
+          (!category || e.category === category) &&
+          (!bulk || String(e.bulk) === bulk),
+      ),
+      url,
+    )
+  }
 
   function list(kind: keyof typeof db, url: URL): Response {
     const p = url.searchParams
@@ -592,6 +634,12 @@ export function fakeApi(
     if (call.path === '/health') return Promise.resolve(json({ status: 'ok', database: 'up' }))
     if (call.path === '/search') return Promise.resolve(search(url.searchParams.get('q') ?? ''))
     if (call.path === '/ai/activity') return Promise.resolve(page(seed.activity ?? [], url))
+    if (call.path === '/mail/status') {
+      return Promise.resolve(
+        json(seed.mailStatus ?? { set_up: false, checked_at: null, last_error: null }),
+      )
+    }
+    if (call.path.startsWith('/mail/emails')) return Promise.resolve(mail(url))
     if (call.path === '/ai/activity/check') {
       return Promise.resolve(json({ intact: seed.logIntact ?? true }))
     }

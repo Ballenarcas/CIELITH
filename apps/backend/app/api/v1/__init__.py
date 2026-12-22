@@ -6,6 +6,7 @@ from app.api.v1 import (
     auth,
     conversations,
     health,
+    mail,
     memories,
     notifications,
     search,
@@ -24,3 +25,4 @@ api_router.include_router(conversations.router)
 api_router.include_router(ai.router)
 api_router.include_router(settings.router)
 api_router.include_router(notifications.router)
+api_router.include_router(mail.router)
