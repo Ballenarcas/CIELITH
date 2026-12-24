@@ -72,7 +72,7 @@ Open http://localhost:5173. To use the assistant, set `OPENAI_API_KEY` or `ANTHR
 | v0.4.0 (released) | Email: triage, drafts and approved sending |
 | v0.5.0 (released) | Model routing, prompt caching and providers over raw HTTP |
 | v0.5.1 (released) | Importing older email when you ask, and each release deployed to a homelab with Portainer, with private access from the phone |
-| v0.5.2 | Choosing how much the model thinks in the chat |
+| v0.5.2 (released) | Choosing how much the model thinks in the chat |
 | v0.6.0 | Hybrid memory |
 | v0.7.0 | An app you can install on your computer and phone, notifications with the app closed, and briefings |
 | v0.8.0 | Voice in the browser and phone calls |

@@ -4,6 +4,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-24
+
+Choose how much the model thinks before it answers.
+
+On a homelab with Portainer it installs itself. On your computer, back up the database, pull and run `docker compose up --build -d`, then `docker compose exec backend alembic upgrade head` and `docker compose restart worker mail`. Migration `0025` only adds a column. There are no new variables in `.env`.
+
 ### Added
 
 - Choose how much the model thinks, next to its name in the chat. Each model shows only the levels it has, and "Default" works as before. More effort is slower and costs more, within the same monthly budget. Email keeps using the low one. Migration `0025` only adds a column.
