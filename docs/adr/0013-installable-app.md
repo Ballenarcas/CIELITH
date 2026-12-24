@@ -3,6 +3,7 @@
 - **Status:** accepted, 2026-12-22
 - **Delivered in:** v0.7.0
 - **Amends:** [0002](0002-v1-scope.md), [0009](0009-voice-adapter.md)
+- **Amended by:** [0016](0016-homelab-deployment.md) (private access and deployment arrive in v0.6.0)
 
 ## Context
 

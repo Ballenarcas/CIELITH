@@ -25,6 +25,8 @@ Data lives in the `postgres_data` volume and survives `docker compose down` and 
 PostgreSQL applies `POSTGRES_PASSWORD` only when it initializes an empty data directory. If you change the password in `.env` after the first start, update the role inside the container (or remove the volume with `docker compose down -v`, which deletes the data) before restarting the stack.
 
 ## Toward ZimaOS / Portainer (not done yet)
+[ADR 0016](../adr/0016-homelab-deployment.md) decides how, for v0.6.0.
+
 A production configuration still needs, and this repository does not yet provide:
 - A production frontend image (static build served by a web server) and no `--reload` for the backend.
 - A reverse proxy routing `/api` to the backend and everything else to the frontend (the app already uses relative API paths). Set `TRUSTED_PROXY_IPS` to the proxy's address first, or login rate limiting will treat all visitors as one client (see `docs/architecture/SECURITY.md`).

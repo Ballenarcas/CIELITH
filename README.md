@@ -71,10 +71,10 @@ Open http://localhost:5173. To use the assistant, set `OPENAI_API_KEY` or `ANTHR
 | v0.3.0 (released) | Risk tiers, approvals, audit log and the prompt-injection suite |
 | v0.4.0 (released) | Email: triage, drafts and approved sending |
 | v0.5.0 (released) | Model routing, prompt caching and providers over raw HTTP |
-| v0.6.0 | Hybrid memory, and importing older email when you ask |
-| v0.7.0 | An app you can install on your computer and phone, notifications with the app closed, private access from the phone, and briefings |
+| v0.6.0 | Hybrid memory, importing older email when you ask, and each release deployed to a homelab with Portainer, with private access from the phone |
+| v0.7.0 | An app you can install on your computer and phone, notifications with the app closed, and briefings |
 | v0.8.0 | Voice in the browser and phone calls |
-| v0.9.0 | Production deployment, backups and benchmarks |
+| v0.9.0 | Production hardening, scheduled backups and benchmarks |
 | v1.0.0 | The whole loop, stable |
 
 ## Documentation
