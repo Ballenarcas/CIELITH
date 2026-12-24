@@ -84,6 +84,9 @@ class AiSettingsOut(BaseModel):
     # The model that works without the owner present; both null when it is off.
     background_provider: str | None
     background_model: str | None
+    # The one that writes the drafts and looks again at unsure email; both null: the same one.
+    writer_provider: str | None
+    writer_model: str | None
     background_daily_eur: float
     warning_thresholds: list[int]
     request_timeout_seconds: int
@@ -109,6 +112,9 @@ class AiSettingsUpdate(BaseModel):
     # Sent together: both null turn it off.
     background_provider: str | None = Field(default=None, min_length=1, max_length=32)
     background_model: str | None = Field(default=None, min_length=1, max_length=100)
+    # Sent together: both null mean the background model.
+    writer_provider: str | None = Field(default=None, min_length=1, max_length=32)
+    writer_model: str | None = Field(default=None, min_length=1, max_length=100)
     background_daily_eur: Decimal | None = Field(
         default=None, ge=MIN_BACKGROUND_DAILY_EUR, le=MAX_BACKGROUND_DAILY_EUR, decimal_places=2
     )
@@ -123,10 +129,14 @@ class AiSettingsUpdate(BaseModel):
     )(reject_null)
 
     @model_validator(mode="after")
-    def _background_together(self) -> "AiSettingsUpdate":
-        sent = self.model_fields_set & {"background_provider", "background_model"}
-        if len(sent) == 1 or (self.background_provider is None) != (self.background_model is None):
-            raise ValueError("background_provider and background_model go together.")
+    def _pairs_together(self) -> "AiSettingsUpdate":
+        for role in ("background", "writer"):
+            provider, model = f"{role}_provider", f"{role}_model"
+            sent = self.model_fields_set & {provider, model}
+            if len(sent) == 1 or (getattr(self, provider) is None) != (
+                getattr(self, model) is None
+            ):
+                raise ValueError(f"{provider} and {model} go together.")
         return self
 
 

@@ -96,7 +96,7 @@ export function SettingsPage() {
             usageFailed={usage.isError}
           />
           <EmailSection
-            key={`${settings.data.background_model}-${settings.data.background_daily_eur}`}
+            key={`${settings.data.background_model}-${settings.data.writer_model}-${settings.data.background_daily_eur}`}
             settings={settings.data}
           />
         </>
@@ -367,10 +367,17 @@ function EmailSection({ settings }: { settings: AiSettings }) {
       ? ''
       : `${settings.background_provider}/${settings.background_model}`
   const [choice, setChoice] = useState(saved)
+  const savedWriter =
+    settings.writer_model === null ? '' : `${settings.writer_provider}/${settings.writer_model}`
+  const [writerChoice, setWriterChoice] = useState(savedWriter)
   const [daily, setDaily] = useState(String(settings.background_daily_eur))
   const { limits } = settings
   const chosen = choices.find((c) => c.key === choice)
-  const dirty = choice !== saved || Number(daily) !== settings.background_daily_eur
+  const writer = choices.find((c) => c.key === writerChoice)
+  const dirty =
+    choice !== saved ||
+    writerChoice !== savedWriter ||
+    Number(daily) !== settings.background_daily_eur
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -379,6 +386,10 @@ function EmailSection({ settings }: { settings: AiSettings }) {
       ...(choice !== saved && {
         background_provider: chosen?.provider.id ?? null,
         background_model: chosen?.model.id ?? null,
+      }),
+      ...(writerChoice !== savedWriter && {
+        writer_provider: writer?.provider.id ?? null,
+        writer_model: writer?.model.id ?? null,
       }),
       background_daily_eur: Number(daily),
     })
@@ -413,7 +424,7 @@ function EmailSection({ settings }: { settings: AiSettings }) {
             </Select>
             <p id="email-model-hint" className="text-xs leading-relaxed text-subtle">
               {chosen
-                ? `The sender, the subject and the start of the text of each new email are sent to ${chosen.provider.label}. Bulk mail is not. If you ask it for a draft, the text of that email, your name and your instructions are sent too.`
+                ? `The sender, the subject and the start of the text of each new email are sent to ${chosen.provider.label}. Bulk mail is not.`
                 : 'It sorts and summarizes each email, and writes a draft when you ask. A cheap model is enough to sort.'}
             </p>
             {chosen && !chosen.model.available && (
@@ -423,6 +434,39 @@ function EmailSection({ settings }: { settings: AiSettings }) {
               </p>
             )}
           </div>
+          {chosen && (
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="writer-model" className="text-sm font-medium text-foreground">
+                Model that writes your drafts
+              </label>
+              <Select
+                id="writer-model"
+                value={writerChoice}
+                onChange={(event) => setWriterChoice(event.target.value)}
+                aria-describedby="writer-model-hint"
+                className="sm:max-w-md"
+              >
+                <option value="">The same model</option>
+                {choices.map(({ key, provider, model }) => (
+                  <option key={key} value={key} disabled={!model.available}>
+                    {provider.label}: {modelOption(model)}
+                  </option>
+                ))}
+              </Select>
+              <p id="writer-model-hint" className="text-xs leading-relaxed text-subtle">
+                {`If you ask for a draft, the text of that email, your name and your instructions are sent to ${(writer ?? chosen).provider.label}.`}
+                {writer &&
+                  writer.key !== chosen.key &&
+                  ' It also reads the emails that the first model cannot sort, within the daily limit.'}
+              </p>
+              {writer && !writer.model.available && (
+                <p role="alert" className="text-sm text-danger">
+                  {writer.model.id} is not available:{' '}
+                  {unavailableReasonText(writer.model.unavailable_reason)}. Choose another model.
+                </p>
+              )}
+            </div>
+          )}
           <div className="flex flex-col gap-1.5">
             <label htmlFor="email-daily" className="text-sm font-medium text-foreground">
               Daily limit (EUR)
