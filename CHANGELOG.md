@@ -4,6 +4,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-24
+
+Cheaper conversations, a model of your choice to write email, and a simpler interface.
+
+To upgrade, back up the database, pull and run `docker compose up --build -d`, then `docker compose exec backend alembic upgrade head`. Migrations `0022` and `0023` only add columns. There are no new variables in `.env`.
+
 ### Added
 
 - A second model for email, chosen in Settings. It writes your drafts and looks once more at the emails the first model cannot sort, within the same daily limit. Until you choose one, nothing changes. Migration `0023` only adds columns.
