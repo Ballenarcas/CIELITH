@@ -57,8 +57,8 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     # The calendar link is a credential: tests never read the developer's.
     for key in ("CALENDAR_ICS_URL", "CALENDAR_ICS_USER_EMAIL"):
         monkeypatch.setenv(key, "")
-    for key in ("MAIL_IMAP_HOST", "MAIL_USERNAME", "MAIL_PASSWORD", "MAIL_USER_EMAIL"):
-        monkeypatch.setenv(key, "")
+    for key in ("IMAP_HOST", "SMTP_HOST", "USERNAME", "PASSWORD", "USER_EMAIL"):
+        monkeypatch.setenv(f"MAIL_{key}", "")
     caches = (get_settings, get_login_limiter, get_provider_registry, get_request_limiter)
     for cache in caches:
         cache.cache_clear()

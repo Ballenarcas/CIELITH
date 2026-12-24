@@ -5,14 +5,19 @@ from contextlib import AbstractContextManager
 from datetime import timedelta
 from typing import NamedTuple
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session, defer
 
 from app.core.time import utcnow
 from app.database.query import contains
 from app.modules.events.models import Job
 from app.modules.events.service import enqueue
-from app.modules.mail.errors import EmailNotFoundError, ReplyInProgressError
+from app.modules.mail.errors import (
+    EmailNotFoundError,
+    ImportInProgressError,
+    NoMailboxError,
+    ReplyInProgressError,
+)
 from app.modules.mail.imap import Fetched, Inbox, MailError
 from app.modules.mail.models import Draft, DraftFile, Email, Mailbox, Reply
 from app.modules.mail.parsing import parse
@@ -29,6 +34,8 @@ JOB_KIND = "mail_notice"
 TEXT_KEPT = timedelta(days=30)
 # Older email is not sorted: a model chosen today must not announce last week's.
 SORTED_WITHIN = timedelta(days=2)
+# In one import. Asking again brings the next ones.
+IMPORT_MAX = 500
 
 
 class Position(NamedTuple):
@@ -89,28 +96,117 @@ def store(
     mailbox.last_uid = uid
     if fetched is None:
         return False
-    parsed = parse(fetched.raw, truncated=fetched.truncated)
-    db.add(
-        Email(
-            user_id=mailbox.user_id,
-            mailbox_id=mailbox.id,
-            uid_validity=uid_validity,
-            uid=uid,
-            received_at=fetched.received_at,
-            from_name=parsed.from_name,
-            from_address=parsed.from_address,
-            reply_to=parsed.reply_to,
-            subject=parsed.subject,
-            message_id=parsed.message_id,
-            reference_ids=parsed.reference_ids,
-            text=parsed.text,
-            truncated=parsed.truncated,
-            attachments=list(parsed.attachments),
-            bulk=parsed.bulk,
-        )
-    )
+    db.add(_email(mailbox, uid_validity, uid, fetched))
     db.flush()
     return True
+
+
+def _email(mailbox: Mailbox, uid_validity: int, uid: int, fetched: Fetched) -> Email:
+    parsed = parse(fetched.raw, truncated=fetched.truncated)
+    return Email(
+        user_id=mailbox.user_id,
+        mailbox_id=mailbox.id,
+        uid_validity=uid_validity,
+        uid=uid,
+        received_at=fetched.received_at,
+        from_name=parsed.from_name,
+        from_address=parsed.from_address,
+        reply_to=parsed.reply_to,
+        subject=parsed.subject,
+        message_id=parsed.message_id,
+        reference_ids=parsed.reference_ids,
+        text=parsed.text,
+        truncated=parsed.truncated,
+        attachments=list(parsed.attachments),
+        bulk=parsed.bulk,
+    )
+
+
+def ask_import(db: Session, user: User, days: int) -> Mailbox:
+    """Leave the request for the mail process, the only one with the password. See ADR 0015."""
+    mailbox = current_mailbox(db, user)
+    if mailbox is None:
+        raise NoMailboxError()
+    db.refresh(mailbox, with_for_update=True)
+    if mailbox.import_days is not None:
+        raise ImportInProgressError()
+    mailbox.import_days, mailbox.import_count, mailbox.import_capped = days, 0, False
+    db.flush()
+    return mailbox
+
+
+def import_waiting(db: Session, owner_email: str, account: str) -> bool:
+    owner = get_owner(db, owner_email)
+    return owner is not None and bool(
+        db.scalar(
+            select(Mailbox.import_days).where(
+                Mailbox.user_id == owner.id, Mailbox.account == account
+            )
+        )
+    )
+
+
+def store_older(
+    db: Session, mailbox_id: uuid.UUID, uid_validity: int, uid: int, fetched: Fetched | None
+) -> None:
+    """Save one from before the reading started, once. The position does not move."""
+    mailbox = _locked(db, mailbox_id)
+    if mailbox.uid_validity != uid_validity or fetched is None:
+        return
+    email = _email(mailbox, uid_validity, uid, fetched)
+    email.imported = True
+    same_number = and_(Email.uid_validity == uid_validity, Email.uid == uid)
+    # If the server renumbered the inbox, the same message now has another number.
+    same_message = and_(
+        Email.uid_validity != uid_validity,
+        Email.received_at == email.received_at,
+        Email.message_id == email.message_id,
+        Email.from_address == email.from_address,
+        Email.subject == email.subject,
+    )
+    known = select(Email.id).where(Email.mailbox_id == mailbox.id, or_(same_number, same_message))
+    if db.scalar(known.limit(1)) is not None:
+        return
+    db.add(email)
+    mailbox.import_count = (mailbox.import_count or 0) + 1
+    db.flush()
+
+
+def _import_older(
+    open_session: SessionOpener,
+    mailbox_id: uuid.UUID,
+    inbox: Inbox,
+    stopping: Callable[[], bool],
+) -> None:
+    """What the owner asked for, newest first. If it stops half way, the next check goes on."""
+    with open_session() as db:
+        mailbox = db.get_one(Mailbox, mailbox_id)
+        days, last_uid = mailbox.import_days, mailbox.last_uid or 0
+        stored = set(
+            db.scalars(
+                select(Email.uid).where(
+                    Email.mailbox_id == mailbox_id, Email.uid_validity == inbox.uid_validity
+                )
+            )
+        )
+    if days is None:
+        return
+    found = inbox.uids_since((utcnow() - timedelta(days=days)).date())
+    # What is above the position is new email: the next check reads it.
+    missing = [uid for uid in reversed(found) if uid <= last_uid and uid not in stored]
+    for uid in missing[:IMPORT_MAX]:
+        if stopping():
+            return
+        fetched = inbox.fetch(uid)
+        with open_session() as db:
+            store_older(db, mailbox_id, inbox.uid_validity, uid, fetched)
+            db.commit()
+    with open_session() as db:
+        mailbox = _locked(db, mailbox_id)
+        mailbox.import_days = None
+        mailbox.import_capped = len(missing) > IMPORT_MAX
+        logger.info("Mail: %d older imported", mailbox.import_count or 0)
+        db.commit()
 
 
 def _finish(db: Session, mailbox_id: uuid.UUID, error: str | None) -> None:
@@ -133,6 +229,7 @@ def check(
     owner_email: str,
     account: str,
     send_from: str | None = None,
+    stopping: Callable[[], bool] = lambda: False,
 ) -> str | None:
     """Store the messages that arrived since the last check. Returns `Mailbox.last_error`.
 
@@ -159,6 +256,7 @@ def check(
                     with open_session() as db:
                         stored += store(db, position.mailbox_id, inbox.uid_validity, uid, fetched)
                         db.commit()
+            _import_older(open_session, position.mailbox_id, inbox, stopping)
     except MailError as failure:
         error = failure.kind
         logger.warning("Mail: the inbox could not be read (%s)", error)
@@ -180,6 +278,7 @@ def unsorted(db: Session, owner: User) -> list[uuid.UUID]:
                 Email.bulk.is_(False),
                 Email.text.is_not(None),
                 Email.created_at > utcnow() - SORTED_WITHIN,
+                or_(Email.imported.is_(False), Email.received_at > utcnow() - SORTED_WITHIN),
             )
             .order_by(Email.received_at.desc(), Email.id)
         )
@@ -251,11 +350,17 @@ def list_emails(
     search: str | None = None,
     category: str | None = None,
     bulk: bool | None = None,
+    for_model: bool = False,
     limit: int,
     offset: int,
 ) -> tuple[list[Email], int]:
-    """One page of the user's email, newest first, and the total. Never searches the text."""
+    """One page of the user's email, newest first, and the total. Never searches the text.
+
+    `for_model` leaves out the imported email that no model has read (ADR 0015).
+    """
     stmt = scope_to_owner(select(Email), Email.user_id, user)
+    if for_model:
+        stmt = stmt.where(or_(Email.imported.is_(False), Email.category.is_not(None)))
     if category is not None:
         stmt = stmt.where(Email.category == category)
     if bulk is not None:

@@ -271,7 +271,7 @@ All figures are in EUR and are **estimates built from CIELITH's own usage record
 
 ### Sorting email
 
-`app/ai/mail_triage.py` runs in the `mail` process after each check of the inbox. It takes the email of the last 2 days that is not bulk, newest first, and asks the background model about each one, once.
+`app/ai/mail_triage.py` runs in the `mail` process after each check of the inbox. It takes the email of the last 2 days that is not bulk (of what the owner imported, only what was received in them), newest first, and asks the background model about each one, once.
 
 - **What is sent**: the sender, the subject, the number of attached files and the first 6,000 characters of the text. Never tasks, memories or the names of the files.
 - **What comes back**: exactly `category` (`reply`, `info`, `noise` or `unsure`), `urgent` and `summary`. Anything else is stored as `unsure`, never guessed. The answer can use 1,500 tokens, at low effort if the model has levels.

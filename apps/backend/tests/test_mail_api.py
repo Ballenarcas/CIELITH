@@ -137,15 +137,16 @@ def test_someone_elses_email_does_not_exist(
 def test_the_status_is_that_of_the_mailbox_in_use(
     client: TestClient, csrf: str, db: Session, user: User
 ) -> None:
+    never = {"importing": False, "import_count": None, "import_capped": False}
     empty = {"set_up": False, "checked_at": None, "last_error": None}
-    assert client.get(f"{URL}/status").json() == empty
+    assert client.get(f"{URL}/status").json() == empty | never
     old = add_mailbox(db, user, "old@mail.example.com")
     old.checked_at = utcnow() - timedelta(days=9)
     old.last_error = "connection"
     add_mailbox(db, user).last_error = "auth"
     db.commit()
     expected = {"set_up": True, "checked_at": None, "last_error": "auth"}
-    assert client.get(f"{URL}/status").json() == expected
+    assert client.get(f"{URL}/status").json() == expected | never
 
 
 def test_every_stored_category_can_be_shown() -> None:
