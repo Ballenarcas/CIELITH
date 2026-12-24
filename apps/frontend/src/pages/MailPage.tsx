@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/Input'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { useAiSettings } from '@/features/ai/useAi'
 import { useCurrentUser } from '@/features/auth/useAuth'
+import { ImportEmail } from '@/features/mail/ImportEmail'
 import { ReplyDraft } from '@/features/mail/ReplyDraft'
 import type { Email, EmailDetail, EmailListParams, MailStatus } from '@/features/mail/api'
 import { useEmail, useEmails, useMailStatus } from '@/features/mail/useMail'
@@ -94,7 +95,14 @@ function EmailList() {
       <PageHeader
         title="Email"
         description="Categories and summaries come from a model and can be wrong."
-        actions={status.data && <LastRead status={status.data} />}
+        actions={
+          status.data && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:justify-end">
+              <LastRead status={status.data} />
+              <ImportEmail status={status.data} />
+            </div>
+          )
+        }
       />
       {status.data && <Problems status={status.data} />}
 
@@ -170,7 +178,7 @@ function EmailList() {
             <EmptyState
               icon={Mail}
               title={view.empty}
-              description="Email that arrives from now on will show up here. Older email is not imported."
+              description="Email that arrives from now on will show up here. You can also import older email."
             />
           )}
         </Card>

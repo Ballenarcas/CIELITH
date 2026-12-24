@@ -25,7 +25,7 @@ A self-hosted personal AI agent being built around four promises:
 | Reminders | Ask for one in the chat; it appears in the bell of the app at its time, while the worker is running. No email or phone notices, and no repeating reminders |
 | Background jobs | Survive a crash, are retried and wait for the end of your quiet hours, except reminders |
 | Calendar | Optional, read-only, from one or more iCal links. Recurring events appear only on their first date |
-| Email | Optional: stores the text of new email from one inbox over IMAP, without changing it. A model you choose sorts it, and the bell says when one needs a reply. You read it as plain text on the Email page, and the assistant can list it but never sees the text. That model, or another you choose, drafts a reply when you ask, for you to edit. It is sent over SMTP only after you approve the exact recipient, subject, text and files, and never twice by itself |
+| Email | Optional: stores the text of new email from one inbox over IMAP, without changing it. A model you choose sorts it, and the bell says when one needs a reply. You read it as plain text on the Email page, and the assistant can list it but never sees the text. You can import the last 7 or 30 days, which no model reads on its own. That model, or another you choose, drafts a reply when you ask, for you to edit. It is sent over SMTP only after you approve the exact recipient, subject, text and files, and never twice by itself |
 | Accounts | Server-side sessions, CSRF protection, login limits and invite-only registration |
 | Production deployment | Not yet: the Compose stack runs development servers |
 

@@ -1,7 +1,7 @@
 """The process that reads the owner's inbox, sorts it and sends the replies they approved:
 `python -m app.mail_worker`.
 
-See ADR 0012.
+See ADR 0012 and 0015.
 
 Apart from `app.worker`, so a slow mail server never delays a reminder. It is the only
 process that needs the mailbox password.
@@ -11,6 +11,7 @@ import logging
 import signal
 import sys
 import threading
+import time
 import traceback
 from collections.abc import Callable
 from functools import partial
@@ -32,7 +33,7 @@ logger = logging.getLogger(__name__)
 CHECK_SECONDS = 300.0
 # A server may block an account that keeps sending a wrong password.
 REJECTED_SECONDS = 3600.0
-# How often to look for an approved reply: the owner is waiting to see it go.
+# How often to look for what the owner is waiting for: an approved reply or an import.
 SEND_SECONDS = 2.0
 SEND_ERROR_SECONDS = 60.0
 
@@ -47,7 +48,11 @@ def _account(settings: Settings) -> str:
     return f"{settings.mail_username}@{settings.mail_imap_host}"
 
 
-def check_once(open_session: service.SessionOpener, settings: Settings) -> float:
+def check_once(
+    open_session: service.SessionOpener,
+    settings: Settings,
+    stopping: Callable[[], bool] = lambda: False,
+) -> float:
     """Returns how long to wait. Never raises: the next check starts from the same place."""
     error: str | None = None
     connect = partial(
@@ -68,6 +73,7 @@ def check_once(open_session: service.SessionOpener, settings: Settings) -> float
             owner_email=settings.mail_user_email,
             account=_account(settings),
             send_from=settings.mail_username if settings.mail_smtp_host else None,
+            stopping=stopping,
         )
     except Exception as failure:
         _log("check", failure)
@@ -138,6 +144,33 @@ def _keep_sending(
         stopping.wait(send_once(open_session, settings))
 
 
+def import_waiting(open_session: service.SessionOpener, settings: Settings) -> bool:
+    """Whether the owner asked for older email that has not come yet. Never raises."""
+    try:
+        with open_session() as db:
+            return service.import_waiting(db, settings.mail_user_email, _account(settings))
+    except Exception as failure:
+        _log("looking for an import", failure)
+        return True  # the next check finds out, and after it `tried` avoids insisting
+
+
+def pause(
+    open_session: service.SessionOpener,
+    settings: Settings,
+    seconds: float,
+    stopping: threading.Event,
+    *,
+    tried: bool,
+) -> None:
+    """Until the next check or, unless one was just tried in vain, until an import is asked."""
+    until = time.monotonic() + seconds
+    while (left := until - time.monotonic()) > 0:
+        if stopping.wait(left if tried else min(left, SEND_SECONDS)):
+            return
+        if not tried and import_waiting(open_session, settings):
+            return
+
+
 def main() -> int:
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_json)
@@ -158,9 +191,10 @@ def main() -> int:
         sender.start()
     logger.info("Mail worker started")
     while not stopping.is_set():
-        wait = check_once(open_session, settings)
+        wait = check_once(open_session, settings, stopping.is_set)
+        tried = import_waiting(open_session, settings)
         sort_once(open_session, settings, model, stopping.is_set)
-        stopping.wait(wait)
+        pause(open_session, settings, wait, stopping, tried=tried)
     model.close()
     if settings.mail_smtp_host:
         sender.join()  # one that is being sent is finished first

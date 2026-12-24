@@ -52,6 +52,11 @@ class Mailbox(Base):
     last_error: Mapped[str | None] = mapped_column(String(32), default=None)
     # The address replies leave from; null if sending is not set up.
     send_from: Mapped[str | None] = mapped_column(Text, default=None)
+    # The older email the owner asked for, in days; null once it is done. See ADR 0015.
+    import_days: Mapped[int | None] = mapped_column(Integer, default=None)
+    # Of the last import: how many it added, and whether it stopped at the limit.
+    import_count: Mapped[int | None] = mapped_column(Integer, default=None)
+    import_capped: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -90,6 +95,8 @@ class Email(Base):
     attachments: Mapped[list[str]] = mapped_column(JSON)
     # A newsletter or an automatic notice, by its headers: no model reads it.
     bulk: Mapped[bool] = mapped_column(Boolean)
+    # It was already in the inbox when the reading started, and the owner asked for it.
+    imported: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # What the model that read it said. Null until then, and for ever if it is bulk.
     category: Mapped[str | None] = mapped_column(String(16), default=None)
     urgent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())

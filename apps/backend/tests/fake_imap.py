@@ -6,15 +6,19 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import cast
 
 USERNAME = "owner@mail.test"
 PASSWORD = "app password"
+RECEIVED = datetime(2026, 12, 1, 9, tzinfo=UTC)
 
 
 @dataclass
 class FakeInbox:
     messages: dict[int, bytes] = field(default_factory=dict)
+    # When each was received; `RECEIVED` if it is not here.
+    received: dict[int, datetime] = field(default_factory=dict)
     uid_validity: int = 1
     # The next FETCH of this message fails: "NO" answers so, "drop" closes the connection.
     failing: dict[int, str] = field(default_factory=dict)
@@ -67,6 +71,10 @@ class _Handler(socketserver.StreamRequestHandler):
             low, high = sorted((int(match[1]), last))
             found = " ".join(str(uid) for uid in inbox.messages if low <= uid <= high)
             self.wfile.write(f"* SEARCH {found}\r\n".encode())
+        elif match := re.fullmatch(r"UID SEARCH SINCE (\S+)", command):
+            day = datetime.strptime(match[1], "%d-%b-%Y").date()
+            since = [u for u in inbox.messages if inbox.received.get(u, RECEIVED).date() >= day]
+            self.wfile.write(f"* SEARCH {' '.join(map(str, since))}\r\n".encode())
         elif match := re.fullmatch(
             r"UID FETCH (\d+) \(INTERNALDATE BODY\.PEEK\[\]<0\.(\d+)>\)", command
         ):
@@ -76,8 +84,9 @@ class _Handler(socketserver.StreamRequestHandler):
                 return None if failure == "drop" else "NO try later"
             if uid in inbox.messages:
                 raw = inbox.messages[uid][: int(match[2])]
+                received = inbox.received.get(uid, RECEIVED)
                 self.wfile.write(
-                    f'* 1 FETCH (UID {uid} INTERNALDATE " 1-Dec-2026 10:00:00 +0100" '
+                    f'* 1 FETCH (UID {uid} INTERNALDATE "{received:%d-%b-%Y %H:%M:%S %z}" '
                     f"BODY[]<0> {{{len(raw)}}}\r\n".encode()
                     + raw
                     + b")\r\n"

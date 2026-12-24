@@ -220,6 +220,7 @@ def _list_emails(db: Session, user: User, args: ListEmailsArgs) -> str:
         search=args.q,
         category=args.category,
         bulk=None if args.include_bulk else False,
+        for_model=True,
         limit=args.limit,
         offset=0,
     )
@@ -739,8 +740,9 @@ _EMAIL_SPEC = _Tool(
             "subject and what another model said about it: a category (reply: someone expects "
             "an answer; info; noise; unsure; unsorted: not read by it), whether it is urgent "
             "and a summary, which can be wrong. The text is not available: the user reads it "
-            "on the Email page. Newsletters and automatic notices are left out unless "
-            "include_bulk is true. Times are in the user's time zone."
+            "on the Email page. Older email the user imported is there too, and not in this list. "
+            "Newsletters and automatic notices are left out unless include_bulk is true. "
+            "Times are in the user's time zone."
         ),
         parameters=_schema(
             {

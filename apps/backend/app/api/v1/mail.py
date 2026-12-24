@@ -15,7 +15,7 @@ from app.core.schemas import Page
 from app.database.session import get_session_opener
 from app.modules.mail import files, replies, service
 from app.modules.mail.errors import FilesTooLargeError, ReplyChangedError
-from app.modules.mail.models import Reply
+from app.modules.mail.models import Mailbox, Reply
 from app.modules.mail.schemas import (
     Category,
     DraftAsk,
@@ -24,6 +24,7 @@ from app.modules.mail.schemas import (
     DraftOut,
     EmailDetailOut,
     EmailOut,
+    ImportAsk,
     MailStatusOut,
     ReplyConfirm,
     ReplyOut,
@@ -33,14 +34,31 @@ from app.modules.mail.schemas import (
 router = APIRouter(prefix="/mail", tags=["mail"])
 
 
+def _status_out(mailbox: Mailbox) -> MailStatusOut:
+    return MailStatusOut.model_validate(
+        {
+            "set_up": True,
+            "checked_at": mailbox.checked_at,
+            "last_error": mailbox.last_error,
+            "importing": mailbox.import_days is not None,
+            "import_count": mailbox.import_count,
+            "import_capped": mailbox.import_capped,
+        }
+    )
+
+
 @router.get("/status", response_model=MailStatusOut)
 def mail_status(user: CurrentUser, db: DbDep) -> MailStatusOut:
     mailbox = service.current_mailbox(db, user)
-    if mailbox is None:
-        return MailStatusOut(set_up=False)
-    return MailStatusOut.model_validate(
-        {"set_up": True, "checked_at": mailbox.checked_at, "last_error": mailbox.last_error}
-    )
+    return MailStatusOut(set_up=False) if mailbox is None else _status_out(mailbox)
+
+
+@router.post("/import", response_model=MailStatusOut, status_code=202)
+def import_older(body: ImportAsk, user: CurrentUser, db: DbDep) -> MailStatusOut:
+    """Ask for the email from before the mailbox was connected. The mail process brings it."""
+    mailbox = service.ask_import(db, user, body.days)
+    db.commit()
+    return _status_out(mailbox)
 
 
 @router.get("/emails", response_model=Page[EmailOut])

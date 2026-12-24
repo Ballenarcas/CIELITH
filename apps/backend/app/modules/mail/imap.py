@@ -9,7 +9,7 @@ import re
 import ssl
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Literal, NamedTuple
 
 from app.core.time import utcnow
@@ -54,6 +54,11 @@ class Inbox:
         _, data = self._connection.uid("SEARCH", f"UID {after + 1}:*")
         # `n:*` always includes the last message, even if its number is below n.
         return sorted(uid for uid in map(int, (data[0] or b"").split()) if uid > after)
+
+    def uids_since(self, day: date) -> list[int]:
+        """Those the server received on that day or later."""
+        _, data = self._connection.uid("SEARCH", f"SINCE {day:%d-%b-%Y}")
+        return sorted(map(int, (data[0] or b"").split()))
 
     def fetch(self, uid: int) -> Fetched | None:
         """None if the message is no longer there."""

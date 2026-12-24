@@ -8,6 +8,10 @@ const statusSchema = z.object({
   set_up: z.boolean(),
   checked_at: isoDateTime.nullable(),
   last_error: z.enum(['auth', 'connection']).nullable(),
+  // Older email the owner asked for: null if they never did.
+  importing: z.boolean(),
+  import_count: z.number().nullable(),
+  import_capped: z.boolean(),
 })
 export type MailStatus = z.infer<typeof statusSchema>
 
@@ -101,6 +105,11 @@ export interface EmailListParams {
 
 export async function fetchMailStatus(): Promise<MailStatus> {
   return statusSchema.parse(await apiFetch<unknown>('/mail/status'))
+}
+
+export async function importEmail(days: number): Promise<MailStatus> {
+  const init = { method: 'POST', body: JSON.stringify({ days }) }
+  return statusSchema.parse(await apiFetch<unknown>('/mail/import', init))
 }
 
 export async function fetchEmails(params: EmailListParams, offset: number) {

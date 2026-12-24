@@ -67,7 +67,8 @@ All under `/api/v1`; state-changing requests pass the Origin check, and authenti
 | PATCH | `/settings` | cookie + CSRF | Time zone and quiet hours; `/auth/me` returns the current ones |
 | GET | `/notifications` | cookie | The notices of the bell, unread first (`Page` plus `unread`). The page asks every 30 seconds while it is visible |
 | POST | `/notifications/read` | cookie + CSRF | Mark notices as read: `{"ids": [...]}` |
-| GET | `/mail/status` | cookie | `{"set_up", "checked_at", "last_error"}` of the inbox in use |
+| GET | `/mail/status` | cookie | `{"set_up", "checked_at", "last_error"}` of the inbox in use, and `importing`, `import_count` and `import_capped` of its older email |
+| POST | `/mail/import` | cookie + CSRF | Ask the mail process for older email: `{"days": 7 or 30}`. 202 with the status. 409 `no_mailbox` / `import_in_progress` |
 | GET | `/mail/emails` | cookie | Received email, newest first, without its text (`Page`); `category`, `bulk` and `q` (sender and subject) |
 | GET | `/mail/emails/{id}` | cookie | One owned email with its text, `reply_to`, the names of its files (`attachments`), its `draft`, the `files` of the reply, `can_send` and the `replies` already approved |
 | POST | `/mail/emails/{id}/draft` | cookie + CSRF | Have a model write the reply: `{"instructions"}`. It answers when the draft is complete. 409 `email_text_erased` / `background_off`, 502 `draft_failed` |
@@ -115,6 +116,7 @@ Errors use `{"error": {"code", "message"}}`. Only `model_not_verified` (422: the
 | `0021` | `email_draft_files`, and `files` in `email_replies` |
 | `0022` | `cache_read_tokens` and `cache_write_tokens` in `usage_records` |
 | `0023` | `writer_provider` and `writer_model` in `ai_settings` |
+| `0024` | `import_days`, `import_count` and `import_capped` in `mailboxes`, and `imported` in `emails` |
 
 ## Frontend (`apps/frontend/src`)
 
