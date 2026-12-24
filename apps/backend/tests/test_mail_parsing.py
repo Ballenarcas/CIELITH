@@ -43,6 +43,21 @@ def test_html_becomes_text_and_nothing_in_it_is_loaded() -> None:
     assert email.text.split("\n") == ["Hi you", "", "See here", "", "hidden order"]
 
 
+@pytest.mark.parametrize("start", ["<!DOCTYPE html>\n<html>", "\ufeff\n <HTML lang='es'>"])
+def test_a_page_sent_as_plain_text_is_read_as_html(start: str) -> None:
+    page = f"{start}<head><style>p {{ margin: 0 }}</style></head><body><p>Hello</p></body></html>"
+    assert parse(raw("From: a@b.test\nContent-Type: text/plain", page)).text == "Hello"
+    message = EmailMessage()
+    message.set_content(f"{start}<body><img src='https://a.test/x.png'></body></html>")
+    message.add_alternative("<p>The real text</p>", subtype="html")
+    assert parse(message.as_bytes()).text == "The real text"
+
+
+def test_plain_text_that_mentions_tags_stays_as_it_is() -> None:
+    for text in ("Use <html> first\n\nand <b>then</b> this", "<b>Hi</b>\nyou", "<htmlx>\na"):
+        assert parse(raw("From: a@b.test", text)).text == text
+
+
 def test_an_empty_plain_part_does_not_hide_the_html() -> None:
     message = EmailMessage()
     message.set_content("  \n")
