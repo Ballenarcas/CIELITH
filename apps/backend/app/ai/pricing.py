@@ -75,6 +75,9 @@ class ModelPrice(BaseModel):
     # published for an unverified model.
     input_per_mtok: Decimal = Field(ge=0)
     output_per_mtok: Decimal = Field(ge=0)
+    # Both or neither. Without them the chat does not use the provider's prompt cache.
+    cache_read_per_mtok: Decimal | None = Field(default=None, ge=0)
+    cache_write_per_mtok: Decimal | None = Field(default=None, ge=0)
     supports_temperature: bool = False
     # V14: unknown for an unverified model. Completeness for verified models is not enforced.
     context_window_tokens: int | None = Field(default=None, gt=0)
@@ -89,6 +92,8 @@ class ModelPrice(BaseModel):
 
     @model_validator(mode="after")
     def _default_effort_is_offered(self) -> "ModelPrice":
+        if (self.cache_read_per_mtok is None) != (self.cache_write_per_mtok is None):
+            raise ValueError(f"Model {self.id}: give both cache prices or neither.")
         efforts = self.reasoning_efforts
         # V7: the model's own list is its vocabulary; there is no global one.
         if efforts is not None and len(set(efforts)) != len(efforts):
@@ -109,6 +114,10 @@ class ModelPrice(BaseModel):
                 "reasoning_efforts."
             )
         return self
+
+    @property
+    def caches(self) -> bool:
+        return self.cache_write_per_mtok is not None
 
 
 class ProviderCatalog(BaseModel):
@@ -204,8 +213,12 @@ class Catalog(BaseModel):
 
     def cost(self, price: ModelPrice, usage: Usage) -> Decimal:
         """Cost in EUR of `usage` at `price`, converted at the resolved rate."""
+        read, write = usage.cache_read_tokens, usage.cache_write_tokens
+        read_price, write_price = price.cache_read_per_mtok, price.cache_write_per_mtok
         usd = (
-            Decimal(usage.input_tokens) * price.input_per_mtok
+            (usage.input_tokens - read - write) * price.input_per_mtok
+            + read * (price.input_per_mtok if read_price is None else read_price)
+            + write * (price.input_per_mtok if write_price is None else write_price)
             + Decimal(usage.output_tokens) * price.output_per_mtok
         ) / _MILLION
         return (usd * self.usd_to_eur).quantize(_CENT_FRACTION, rounding=ROUND_HALF_UP)
@@ -213,10 +226,13 @@ class Catalog(BaseModel):
     def snapshot(self, price: ModelPrice) -> dict[str, Any]:
         """What a usage record stores, so an old cost can always be explained."""
         fx = self.fx
+        read, write = price.cache_read_per_mtok, price.cache_write_per_mtok
         return {
             "version": self.version,
             "input_per_mtok_usd": str(price.input_per_mtok),
             "output_per_mtok_usd": str(price.output_per_mtok),
+            "cache_read_per_mtok_usd": None if read is None else str(read),
+            "cache_write_per_mtok_usd": None if write is None else str(write),
             "usd_to_eur": str(fx.effective_rate),
             "fx_source": fx.source,
             "fx_reference": fx.reference,

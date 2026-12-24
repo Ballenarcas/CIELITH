@@ -56,6 +56,9 @@ class OpenAIProvider:
             "stream": True,
             # CIELITH keeps the conversation itself; do not also retain it at the provider.
             "store": False,
+            # Always sent: by default OpenAI caches, and charges for it. "explicit" without
+            # any breakpoint turns it off.
+            "prompt_cache_options": {"mode": "implicit" if request.cache else "explicit"},
         }
         if request.tools and request.reasoning_effort is not None:
             # With nothing stored at OpenAI, a reasoning model needs its own reasoning back
@@ -80,7 +83,7 @@ class OpenAIProvider:
                 elif kind in ("response.completed", "response.incomplete"):
                     try:
                         completed = _completed(event["response"], kind, refused)
-                    except (KeyError, TypeError, AttributeError):
+                    except (KeyError, TypeError, AttributeError, ValueError):
                         completed = None
                     if completed is None:
                         raise ProviderError("unknown", self.name, "malformed final event")
@@ -108,11 +111,18 @@ def _input_params(request: GenerationRequest) -> dict[str, Any]:
             {"type": "function_call_output", "call_id": r.call_id, "output": r.output}
             for r in round_.results
         )
-    params: dict[str, Any] = {
-        "model": request.model,
-        "instructions": request.system,
-        "input": items,
-    }
+    params: dict[str, Any] = {"model": request.model, "input": items}
+    if request.cache:
+        # From GPT-6.2 on, `instructions` go after the input and are never cached. The
+        # breakpoint lets other conversations reuse the tools and this message.
+        block = {
+            "type": "input_text",
+            "text": request.system,
+            "prompt_cache_breakpoint": {"mode": "explicit"},
+        }
+        items.insert(0, {"role": "developer", "content": [block]})
+    else:
+        params["instructions"] = request.system
     if request.reasoning_effort is not None:
         params["reasoning"] = {"effort": request.reasoning_effort}
     if request.tools:
@@ -151,9 +161,20 @@ def _completed(response: dict[str, Any], kind: str, refused: bool) -> Completed:
     usage = response.get("usage")
     return Completed(
         stop_reason=stop,
-        usage=Usage(input_tokens=usage["input_tokens"], output_tokens=usage["output_tokens"])
-        if usage is not None
-        else None,
+        usage=_usage(usage) if usage is not None else None,
         tool_calls=calls if stop == "tool_calls" else (),
         continuation=output if stop == "tool_calls" else (),
     )
+
+
+def _usage(usage: dict[str, Any]) -> Usage:
+    """Raises a built-in error if the counts are malformed."""
+    details = usage.get("input_tokens_details") or {}
+    read, write = details.get("cached_tokens"), details.get("cache_write_tokens")
+    read = 0 if read is None else read
+    write = 0 if write is None else write
+    if type(read) is not int or type(write) is not int or min(read, write) < 0:
+        raise ValueError("cached token count is not a non-negative integer")
+    if read + write > usage["input_tokens"]:
+        raise ValueError("more cached tokens than input tokens")
+    return Usage(usage["input_tokens"], usage["output_tokens"], read, write)

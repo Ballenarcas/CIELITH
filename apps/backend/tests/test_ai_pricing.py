@@ -213,6 +213,8 @@ def test_snapshot_keys_and_values(tmp_path: Path) -> None:
         "version": "2026-01-01",
         "input_per_mtok_usd": "1",
         "output_per_mtok_usd": "5",
+        "cache_read_per_mtok_usd": None,
+        "cache_write_per_mtok_usd": None,
         "usd_to_eur": "1.05",
         "fx_source": "catalog",
         "fx_reference": SHIPPED_REFERENCE,
@@ -409,3 +411,148 @@ def test_malformed_fx_setting_stops_startup_naming_the_variable(
 
     with pytest.raises(ValidationError, match="ai_usd_to_eur"):
         create_app()
+
+
+# --- prompt caching prices -----------------------------------------------------------
+
+
+def cached_models() -> list[dict[str, Any]]:
+    return [
+        {
+            "id": "cached-model",
+            "label": "Cached",
+            "input_per_mtok": 2,
+            "output_per_mtok": 10,
+            "cache_read_per_mtok": 0.10,
+            "cache_write_per_mtok": 2.50,
+            **UNVERIFIED,
+        },
+        {
+            "id": "plain-model",
+            "label": "Plain",
+            "input_per_mtok": 2,
+            "output_per_mtok": 10,
+            **UNVERIFIED,
+        },
+        {
+            "id": "half-cache",
+            "label": "Half cache",
+            "input_per_mtok": 2,
+            "output_per_mtok": 0,
+            "cache_read_per_mtok": 0.5,
+            "cache_write_per_mtok": 2.5,
+            **UNVERIFIED,
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({}, (None, None)),
+        ({"cache_read_per_mtok": None, "cache_write_per_mtok": None}, (None, None)),
+        ({"cache_read_per_mtok": 0, "cache_write_per_mtok": 0}, (Decimal("0"), Decimal("0"))),
+        (
+            {"cache_read_per_mtok": 0.10, "cache_write_per_mtok": 2.50},
+            (Decimal("0.10"), Decimal("2.50")),
+        ),
+    ],
+)
+def test_model_cache_prices_valid_forms(
+    tmp_path: Path, overrides: dict[str, Any], expected: tuple[Decimal | None, Decimal | None]
+) -> None:
+    entry = {
+        "id": "m",
+        "label": "M",
+        "input_per_mtok": 1,
+        "output_per_mtok": 5,
+        **UNVERIFIED,
+        **overrides,
+    }
+    catalog = load_catalog(write(tmp_path, catalog_document(models=[entry])))
+    price = catalog.find("test", "m")
+    assert price is not None
+    assert (price.cache_read_per_mtok, price.cache_write_per_mtok) == expected
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"cache_read_per_mtok": 0.10},
+        {"cache_read_per_mtok": 0.10, "cache_write_per_mtok": None},
+        {"cache_write_per_mtok": 2.50},
+        {"cache_read_per_mtok": None, "cache_write_per_mtok": 2.50},
+        {"cache_read_per_mtok": -0.01, "cache_write_per_mtok": 2.50},
+        {"cache_read_per_mtok": 0.10, "cache_write_per_mtok": -1},
+    ],
+)
+def test_model_cache_prices_reject_partial_or_negative(
+    tmp_path: Path, overrides: dict[str, Any]
+) -> None:
+    entry = {
+        "id": "m",
+        "label": "M",
+        "input_per_mtok": 1,
+        "output_per_mtok": 5,
+        **UNVERIFIED,
+        **overrides,
+    }
+    with pytest.raises(ValidationError):
+        load_catalog(write(tmp_path, catalog_document(models=[entry])))
+
+
+def test_cost_applies_cache_rates_and_falls_back_when_unset(tmp_path: Path) -> None:
+    path = write(tmp_path, catalog_document(models=cached_models()))
+    catalog = load_catalog(path).with_fx(shipped_rate())
+    cached = catalog.find("test", "cached-model")
+    plain = catalog.find("test", "plain-model")
+    assert cached is not None and plain is not None
+
+    # 100k ordinary @ $2 + 600k read @ $0.10 + 300k write @ $2.50 + 500k out @ $10 = $6.01 * 1.05
+    mixed = Usage(1_000_000, 500_000, cache_read_tokens=600_000, cache_write_tokens=300_000)
+    assert catalog.cost(cached, mixed) == Decimal("6.310500")
+    assert catalog.cost(cached, Usage(1_000_000, 0, cache_read_tokens=1_000_000)) == Decimal(
+        "0.105000"
+    )
+    assert catalog.cost(cached, Usage(1_000_000, 0, cache_write_tokens=1_000_000)) == Decimal(
+        "2.625000"
+    )
+    assert catalog.cost(cached, Usage(1_000_000, 500_000)) == Decimal("7.350000")
+
+    # Without cache prices, cached tokens cost the ordinary input rate.
+    assert catalog.cost(plain, mixed) == catalog.cost(plain, Usage(1_000_000, 500_000))
+
+    # Half-up rounding applies to cached token costs too (0.0000005 -> 0.000001).
+    exact = load_catalog(path).with_fx(
+        shipped_rate(env_rate=Decimal("1"), env_as_of=TODAY, env_margin=Decimal("0"))
+    )
+    half = exact.find("test", "half-cache")
+    assert half is not None
+    assert exact.cost(half, Usage(1, 0, cache_read_tokens=1)) == Decimal("0.000001")
+
+
+def test_snapshot_includes_cache_prices_and_reproduces_cached_cost(tmp_path: Path) -> None:
+    catalog = load_catalog(write(tmp_path, catalog_document(models=cached_models()))).with_fx(
+        shipped_rate()
+    )
+    price = catalog.find("test", "cached-model")
+    assert price is not None
+
+    snapshot = catalog.snapshot(price)
+    read_s, write_s = snapshot["cache_read_per_mtok_usd"], snapshot["cache_write_per_mtok_usd"]
+    assert isinstance(read_s, str) and Decimal(read_s) == Decimal("0.10")
+    assert isinstance(write_s, str) and Decimal(write_s) == Decimal("2.50")
+
+    usage = Usage(1234, 567, cache_read_tokens=800, cache_write_tokens=200)
+    ordinary = usage.input_tokens - usage.cache_read_tokens - usage.cache_write_tokens
+    recomputed = (
+        (
+            Decimal(ordinary) * Decimal(snapshot["input_per_mtok_usd"])
+            + Decimal(usage.cache_read_tokens) * Decimal(read_s)
+            + Decimal(usage.cache_write_tokens) * Decimal(write_s)
+            + Decimal(usage.output_tokens) * Decimal(snapshot["output_per_mtok_usd"])
+        )
+        / Decimal(1_000_000)
+        * Decimal(snapshot["usd_to_eur"])
+    ).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+    assert recomputed == catalog.cost(price, usage)

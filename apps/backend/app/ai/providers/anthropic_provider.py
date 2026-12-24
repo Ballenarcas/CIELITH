@@ -40,6 +40,7 @@ _ERROR_KINDS: dict[str, ErrorKind] = {
     "request_too_large": "invalid_request",
 }
 _INPUT_COUNTS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+_CACHE = {"type": "ephemeral"}  # lasts 5 minutes from its last use
 
 
 def _input_params(request: GenerationRequest) -> dict[str, Any]:
@@ -60,9 +61,14 @@ def _input_params(request: GenerationRequest) -> dict[str, Any]:
                 ],
             }
         )
+    # The mark ends a prefix (tools, then system) that other conversations can reuse, and that
+    # the last call of a turn still reads although its `tool_choice` changes.
+    system: Any = request.system
+    if request.cache:
+        system = [{"type": "text", "text": system, "cache_control": _CACHE}]
     params: dict[str, Any] = {
         "model": request.model,
-        "system": request.system,
+        "system": system,
         "messages": messages,
     }
     if request.tools:
@@ -115,6 +121,8 @@ class AnthropicProvider:
             "max_tokens": request.max_output_tokens,
             "stream": True,
         }
+        if request.cache:
+            params["cache_control"] = _CACHE  # and the conversation so far
         message = _Message()
         completed: Completed | None = None
         async with aclosing(
@@ -189,18 +197,19 @@ class _Message:
         for name, value in (usage or {}).items():
             if value is None or name not in (*_INPUT_COUNTS, "output_tokens"):
                 continue
-            if type(value) is not int:
-                raise TypeError("token count is not an integer")
+            if type(value) is not int or value < 0:
+                raise ValueError("token count is not a non-negative integer")
             self._counts[name] = value
 
     def completed(self) -> Completed:
         usage = None
         if "input_tokens" in self._counts and "output_tokens" in self._counts:
-            # Cached tokens are reported apart. This app does not use caching yet, so they
-            # are zero, but they are counted as input rather than silently dropped.
+            # The API's `input_tokens` leaves cached tokens out; ours is the total.
             usage = Usage(
                 input_tokens=sum(self._counts.get(name, 0) for name in _INPUT_COUNTS),
                 output_tokens=self._counts["output_tokens"],
+                cache_read_tokens=self._counts.get("cache_read_input_tokens", 0),
+                cache_write_tokens=self._counts.get("cache_creation_input_tokens", 0),
             )
         stop = _STOP_REASONS.get(self._stop_reason or "", "end")
         if stop != "tool_calls":

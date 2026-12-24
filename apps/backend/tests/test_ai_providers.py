@@ -266,7 +266,10 @@ def test_anthropic_adapter_streams_and_reports_usage() -> None:
     assert collect(provider, with_effort("low")) == [
         TextDelta("Hel"),
         TextDelta("lo"),
-        Completed(stop_reason="end", usage=Usage(input_tokens=10, output_tokens=9)),
+        Completed(
+            stop_reason="end",
+            usage=Usage(input_tokens=10, output_tokens=9, cache_read_tokens=3),
+        ),
     ]
     (call,) = server.calls
     # Exactly these fields: effort goes in output_config, never as a top-level `reasoning`;
@@ -449,9 +452,23 @@ def final(
     kind: str = "response.completed",
     usage: tuple[int, int] | None = (11, 22),
     output: list[dict[str, Any]] | None = None,
+    *,
+    input_tokens_details: Any = ...,
 ) -> dict[str, Any]:
-    reported = {"input_tokens": usage[0], "output_tokens": usage[1]} if usage else None
+    reported: dict[str, Any] | None = (
+        {"input_tokens": usage[0], "output_tokens": usage[1]} if usage else None
+    )
+    if reported is not None and input_tokens_details is not ...:
+        reported["input_tokens_details"] = input_tokens_details
     return {"type": kind, "response": {"usage": reported, "output": output or []}}
+
+
+def has_key(obj: Any, name: str) -> bool:
+    if isinstance(obj, dict):
+        return name in obj or any(has_key(v, name) for v in obj.values())
+    if isinstance(obj, list):
+        return any(has_key(item, name) for item in obj)
+    return False
 
 
 def test_openai_adapter_streams_and_reports_usage() -> None:
@@ -470,6 +487,7 @@ def test_openai_adapter_streams_and_reports_usage() -> None:
             {"role": "assistant", "content": "Hello"},
             {"role": "user", "content": "?"},
         ],
+        "prompt_cache_options": {"mode": "explicit"},
         "max_output_tokens": 1234,
         "stream": True,
         "store": False,
@@ -937,3 +955,151 @@ def test_anthropic_never_runs_a_call_cut_off_by_the_output_limit() -> None:
     (completed,) = collect(anthropic_provider(server), replace(REQUEST, tools=(TOOL,)))
     assert isinstance(completed, Completed) and completed.stop_reason == "max_tokens"
     assert completed.tool_calls == () and completed.continuation == ()
+
+
+# --- prompt caching ------------------------------------------------------------------
+
+
+def test_usage_and_request_cache_defaults() -> None:
+    plain = Usage(10, 20)
+    assert (plain.input_tokens, plain.output_tokens) == (10, 20)
+    assert (plain.cache_read_tokens, plain.cache_write_tokens) == (0, 0)
+
+    cached = Usage(100, 20, cache_read_tokens=30, cache_write_tokens=40)
+    assert cached == Usage(100, 20, 30, 40)
+    assert REQUEST.cache is False
+    assert replace(REQUEST, cache=True).cache is True
+
+
+def test_openai_cache_true_sends_developer_breakpoint_and_implicit_mode() -> None:
+    item = function_call()
+    round_ = ToolRound(items=(item,), results=(ToolResult("call_1", '{"total":0}'),))
+    server = FakeOpenAI([final()], counted={"input_tokens": 55})
+    provider = openai_provider(server)
+    request = replace(
+        REQUEST,
+        cache=True,
+        tools=(TOOL,),
+        tool_rounds=(round_,),
+        reasoning_effort="medium",
+    )
+
+    collect(provider, request)
+    assert count(provider, request) == 55
+    (sent,), (counted,) = server.calls, server.counts
+
+    assert sent["prompt_cache_options"] == {"mode": "implicit"}
+    assert "instructions" not in sent
+    assert sent["input"][0] == {
+        "role": "developer",
+        "content": [
+            {
+                "type": "input_text",
+                "text": REQUEST.system,
+                "prompt_cache_breakpoint": {"mode": "explicit"},
+            }
+        ],
+    }
+    assert sent["input"][1:4] == [
+        {"role": "user", "content": "Hi"},
+        {"role": "assistant", "content": "Hello"},
+        {"role": "user", "content": "?"},
+    ]
+    assert sent["input"][4:] == [
+        item,
+        {"type": "function_call_output", "call_id": "call_1", "output": '{"total":0}'},
+    ]
+    assert not has_key(sent, "ttl") and not has_key(sent, "prompt_cache_key")
+    assert not has_key(sent["input"][1:], "prompt_cache_breakpoint")
+    assert not has_key(sent["tools"], "prompt_cache_breakpoint")
+
+    assert "prompt_cache_options" not in counted and "instructions" not in counted
+    assert not has_key(counted, "ttl") and not has_key(counted, "prompt_cache_key")
+    shared = {"model", "input", "reasoning", "tools", "tool_choice"}
+    assert counted == {k: sent[k] for k in shared}
+
+
+def test_openai_cache_false_uses_explicit_mode_without_breakpoints() -> None:
+    server = FakeOpenAI([final()], counted={"input_tokens": 25})
+    provider = openai_provider(server)
+    request = replace(REQUEST, cache=False, tools=(TOOL,))
+
+    collect(provider, request)
+    assert count(provider, request) == 25
+    (sent,), (counted,) = server.calls, server.counts
+
+    assert sent["prompt_cache_options"] == {"mode": "explicit"}
+    assert sent["instructions"] == REQUEST.system
+    assert sent["input"] == [
+        {"role": "user", "content": "Hi"},
+        {"role": "assistant", "content": "Hello"},
+        {"role": "user", "content": "?"},
+    ]
+    for body in (sent, counted):
+        assert not has_key(body, "prompt_cache_breakpoint")
+        assert not has_key(body, "ttl") and not has_key(body, "prompt_cache_key")
+    assert "prompt_cache_options" not in counted
+    shared = {"model", "instructions", "input", "tools", "tool_choice"}
+    assert counted == {k: sent[k] for k in shared}
+
+
+@pytest.mark.parametrize(
+    ("details", "expected"),
+    [
+        ({"cached_tokens": 60, "cache_write_tokens": 15}, (100, 22, 60, 15)),
+        ({"cached_tokens": 60, "cache_write_tokens": 40}, (100, 22, 60, 40)),
+        ({"cached_tokens": 25}, (100, 22, 25, 0)),
+        ({"cache_write_tokens": 15}, (100, 22, 0, 15)),
+        ({"cached_tokens": None, "cache_write_tokens": None}, (100, 22, 0, 0)),
+        ({}, (100, 22, 0, 0)),
+        (None, (100, 22, 0, 0)),
+        (..., (100, 22, 0, 0)),
+    ],
+)
+def test_openai_usage_parses_cache_counts(
+    details: Any, expected: tuple[int, int, int, int]
+) -> None:
+    for use_cache in (False, True):
+        server = FakeOpenAI([final(usage=(100, 22), input_tokens_details=details)])
+        (completed,) = collect(openai_provider(server), replace(REQUEST, cache=use_cache))
+        inp, out, read, write = expected
+        assert completed == Completed(
+            stop_reason="end",
+            usage=Usage(inp, out, cache_read_tokens=read, cache_write_tokens=write),
+        )
+
+
+@pytest.mark.parametrize(
+    "details",
+    [
+        {"cached_tokens": "3"},
+        {"cached_tokens": True},
+        {"cached_tokens": False},
+        {"cached_tokens": 1.5},
+        {"cached_tokens": -1},
+        {"cache_write_tokens": "3"},
+        {"cache_write_tokens": True},
+        {"cache_write_tokens": False},
+        {"cache_write_tokens": 1.5},
+        {"cache_write_tokens": -1},
+        "bad",
+        [1],
+        42,
+        {"cached_tokens": 11, "cache_write_tokens": 0},
+        {"cached_tokens": 0, "cache_write_tokens": 11},
+        {"cached_tokens": 6, "cache_write_tokens": 5},
+    ],
+)
+def test_openai_malformed_cache_counts_raise_unknown_without_completed(details: Any) -> None:
+    server = FakeOpenAI([delta("Hi"), final(usage=(10, 5), input_tokens_details=details)])
+    seen: list[StreamEvent] = []
+
+    async def run() -> None:
+        async for event in openai_provider(server).stream(REQUEST):
+            seen.append(event)
+
+    with pytest.raises(ProviderError) as raised:
+        asyncio.run(run())
+    assert raised.value.kind == "unknown" and raised.value.provider == "openai"
+    assert not any(isinstance(event, Completed) for event in seen)
+    assert server.closed is True

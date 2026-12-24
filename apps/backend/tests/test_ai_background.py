@@ -20,6 +20,7 @@ from app.ai.errors import (
     UnknownModelError,
 )
 from app.ai.models import AiSettings, UsageRecord
+from app.ai.pricing import estimate_tokens
 from app.ai.providers.base import Completed, ProviderError, TextDelta, Usage
 from app.ai.providers.registry import ProviderRegistry
 from app.ai.settings_service import get_ai_settings
@@ -268,3 +269,81 @@ def test_several_calls_share_one_event_loop(
     ask(db, user, opened, provider=Remembers("anthropic"))
     opened[0].complete(user.id, system="Sort", text="Again", max_output_tokens=100)
     assert len(loops) == 1
+
+
+def test_both_entry_points_disable_caching_and_store_reported_cache_counts(
+    db: Session, user: User, settings: AiSettings, opened: list[BackgroundModel]
+) -> None:
+    catalog = get_catalog(get_settings())
+    haiku = catalog.find("anthropic", "claude-haiku-5-5")
+    assert haiku is not None
+    usage = Usage(1_000_000, 200_000, cache_read_tokens=800_000, cache_write_tokens=100_000)
+    expected_cost = catalog.cost(haiku, usage)
+    assert expected_cost < catalog.cost(haiku, Usage(1_000_000, 200_000))
+
+    provider = FakeProvider("anthropic", reply("ok", usage=usage))
+    model = BackgroundModel(
+        sessionmaker(bind=db.get_bind(), expire_on_commit=False),
+        config=get_settings(),
+        registry=cast(ProviderRegistry, FakeRegistry(provider)),
+        load_catalog=lambda: catalog,
+    )
+    opened.append(model)
+    db.commit()
+
+    assert model.complete(user.id, system="Sort", text="Mail", max_output_tokens=100) == "ok"
+    assert (
+        asyncio.run(
+            model.complete_for_owner(user.id, system="Draft", text="Reply", max_output_tokens=100)
+        )
+        == "ok"
+    )
+    db.expire_all()
+
+    assert len(provider.requests) == 2
+    assert all(req.cache is False for req in provider.requests)
+    rows = db.scalars(select(UsageRecord).order_by(UsageRecord.created_at)).all()
+    assert [r.background for r in rows] == [True, False]
+    for row in rows:
+        assert (row.input_tokens, row.output_tokens) == (1_000_000, 200_000)
+        assert (row.cache_read_tokens, row.cache_write_tokens) == (800_000, 100_000)
+        assert row.cost == expected_cost
+
+
+def test_background_worst_case_ignores_cache_write_price(
+    db: Session, user: User, settings: AiSettings, opened: list[BackgroundModel]
+) -> None:
+    catalog = get_catalog(get_settings())
+    haiku = catalog.find("anthropic", "claude-haiku-5-5")
+    assert haiku is not None
+    large_text = "a" * 30_000
+    est_in = estimate_tokens("Sort" + large_text)
+    ordinary_worst = catalog.cost(haiku, Usage(est_in, 100))
+    write_worst = catalog.cost(haiku, Usage(est_in, 100, cache_write_tokens=est_in))
+    assert ordinary_worst != write_worst
+
+    seen: list[Decimal] = []
+
+    class Watching(FakeProvider):
+        async def stream(self, request: Any) -> Any:
+            with sessionmaker(bind=db.get_bind())() as other:
+                seen.append(budget.month_spent(other, user))
+            async for event in super().stream(request):
+                yield event
+
+    provider = Watching("anthropic", [TextDelta("x"), Completed("end", None)])
+    model = BackgroundModel(
+        sessionmaker(bind=db.get_bind(), expire_on_commit=False),
+        config=get_settings(),
+        registry=cast(ProviderRegistry, FakeRegistry(provider)),
+        load_catalog=lambda: catalog,
+    )
+    opened.append(model)
+    db.commit()
+    model.complete(user.id, system="Sort", text=large_text, max_output_tokens=100)
+    db.expire_all()
+
+    assert seen == [ordinary_worst]
+    record = db.scalars(select(UsageRecord)).one()
+    assert record.cost == ordinary_worst
+    assert (record.cache_read_tokens, record.cache_write_tokens) == (0, 0)

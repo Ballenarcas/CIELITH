@@ -72,14 +72,20 @@ class GenerationRequest:
     tool_rounds: Sequence[ToolRound] = ()
     # False on the last call of a turn: the model must answer in text.
     allow_tool_calls: bool = True
+    # Keep the prompt in the provider's cache. A write costs more than plain input, so only
+    # for prompts that are sent again soon.
+    cache: bool = False
 
 
 @dataclass(frozen=True)
 class Usage:
     """Token counts as reported by the provider (never estimated here)."""
 
-    input_tokens: int
+    input_tokens: int  # all of it, cached or not
     output_tokens: int
+    # Parts of `input_tokens` that have their own price.
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
 
 
 @dataclass(frozen=True)

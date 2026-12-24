@@ -17,9 +17,12 @@ from starlette.requests import ClientDisconnect
 from app.ai import budget
 from app.ai.models import AiSettings, UsageRecord
 from app.ai.orchestrator import active_turns, prepare_turn, run_turn
+from app.ai.pricing import estimate_tokens
 from app.ai.providers.base import ProviderError, TextDelta, Usage
+from app.ai.providers.openai_provider import OpenAIProvider
 from app.ai.providers.registry import get_provider_registry
 from app.ai.schemas import AiSettingsOut
+from app.ai.tools import MAX_CALLS_PER_ROUND, MAX_TOOL_ROUNDS, RESULT_MAX_CHARS
 from app.api.deps import get_catalog
 from app.api.v1.conversations import ReplyStream
 from app.core.config import get_settings
@@ -32,9 +35,11 @@ from tests.ai_fakes import (
     FakeRegistry,
     ask_tools,
     catalog_with_unverified_anthropic,
+    catalog_without_cache_prices,
     reply,
 )
 from tests.conftest import login
+from tests.test_ai_providers import FakeOpenAI, delta, final
 
 URL = "/api/v1/conversations"
 SETTINGS = "/api/v1/ai/settings"
@@ -189,7 +194,12 @@ def test_stream_persists_reply_and_accounts_for_usage(
     assert record.user_id == user.id and str(record.conversation_id) == conversation
     assert str(record.message_id) == done["message"]["id"]
     assert record.cost == Decimal("0.000368") and record.currency == "EUR"
-    assert record.pricing == {
+    pricing = dict(record.pricing)
+    cache_read = pricing.pop("cache_read_per_mtok_usd")
+    cache_write = pricing.pop("cache_write_per_mtok_usd")
+    assert isinstance(cache_read, str) and Decimal(cache_read) == Decimal("0.01")
+    assert isinstance(cache_write, str) and Decimal(cache_write) == Decimal("0.125")
+    assert pricing == {
         "version": get_catalog(get_settings()).version,
         "input_per_mtok_usd": "0.1",
         "output_per_mtok_usd": "0.5",
@@ -1133,3 +1143,270 @@ def test_a_background_model_must_be_verified(client: TestClient, csrf: str) -> N
     body = {"background_provider": "anthropic", "background_model": "claude-haiku-5-5"}
     res = client.patch(SETTINGS, json=body, headers={"X-CSRF-Token": csrf})
     assert (res.status_code, code_of(res)) == (422, "model_not_verified")
+
+
+# --- prompt caching ------------------------------------------------------------------
+
+
+def test_chat_turn_enables_caching_on_every_call_and_keeps_turn_prefix(
+    client: TestClient, csrf: str
+) -> None:
+    provider = FakeProvider(
+        calls=[
+            ask_tools(("list_tasks", "{}"), items=("round-1",)),
+            ask_tools(("list_memories", "{}"), items=("round-2",)),
+            reply("All done."),
+        ]
+    )
+    use(client, provider)
+    events(send(client, csrf, new_conversation(client, csrf), "Check everything"))
+
+    assert len(provider.requests) == MAX_TOOL_ROUNDS + 1
+    assert all(req.cache is True for req in provider.requests)
+    assert provider.requests[-1].allow_tool_calls is False
+
+    first = provider.requests[0]
+    for prev, curr in zip(provider.requests, provider.requests[1:], strict=False):
+        assert curr.system == first.system
+        assert curr.tools == first.tools
+        assert list(curr.messages) == list(first.messages)
+        assert curr.tool_rounds[: len(prev.tool_rounds)] == prev.tool_rounds
+        assert len(curr.tool_rounds) == len(prev.tool_rounds) + 1
+
+
+def test_chat_turn_disables_caching_when_model_has_no_cache_prices(
+    client: TestClient, csrf: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "no-cache-pricing.json"
+    path.write_text(catalog_without_cache_prices().model_dump_json(exclude={"fx"}))
+    monkeypatch.setenv("AI_PRICING_FILE", str(path))
+    get_settings.cache_clear()
+
+    provider = FakeProvider(calls=[ask_tools(("list_tasks", "{}")), reply("Done.")])
+    use(client, provider)
+    events(send(client, csrf, new_conversation(client, csrf), "Hi"))
+    assert len(provider.requests) == 2
+    assert all(req.cache is False for req in provider.requests)
+
+
+def test_same_day_turns_keep_identical_system_tools_and_message_prefix(
+    client: TestClient, csrf: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.ai import context as ai_context
+
+    fixed = datetime(2026, 12, 24, 10, 0, tzinfo=UTC)
+    monkeypatch.setattr(ai_context, "utcnow", lambda: fixed)
+    provider = FakeProvider(calls=[reply("First answer"), reply("Second answer")])
+    use(client, provider)
+    conversation = new_conversation(client, csrf)
+
+    events(send(client, csrf, conversation, "First question"))
+    events(send(client, csrf, conversation, "Second question"))
+
+    first, second = provider.requests
+    assert first.cache is True and second.cache is True
+    assert first.system == second.system
+    assert first.tools == second.tools
+    assert list(second.messages[: len(first.messages)]) == list(first.messages)
+    assert len(second.messages) > len(first.messages)
+
+
+def test_worst_case_budget_prices_all_input_at_cache_write_rate(
+    client: TestClient,
+    csrf: str,
+    db: Session,
+    user: User,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    as_of = (utcnow().date() - timedelta(days=1)).isoformat()
+    verified = {
+        "auto_routable": False,
+        "context_window_tokens": 100_000,
+        "max_output_tokens": 10_000,
+        "verification": {
+            "metadata": "verified",
+            "live_access": "unverified",
+            "last_checked_on": "2026-12-16",
+            "source": "https://developers.openai.com/api/docs/models/gpt-6-luna",
+        },
+    }
+    doc = {
+        "version": "2026-12-16",
+        "currency": {
+            "base_usd_to_eur": 1.0,
+            "as_of": as_of,
+            "reference": "test",
+            "conservative_margin": 0,
+        },
+        "providers": {
+            "openai": {
+                "label": "OpenAI",
+                "auto_routing": False,
+                "models": [
+                    {
+                        "id": "gpt-6-luna",
+                        "label": "Luna",
+                        "input_per_mtok": 1,
+                        "output_per_mtok": 1,
+                        "cache_read_per_mtok": 0.1,
+                        "cache_write_per_mtok": 50,
+                        **verified,
+                    },
+                    {
+                        "id": "plain-model",
+                        "label": "Plain",
+                        "input_per_mtok": 1,
+                        "output_per_mtok": 1,
+                        **verified,
+                    },
+                ],
+            }
+        },
+    }
+    path = tmp_path / "cache-budget.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setenv("AI_PRICING_FILE", str(path))
+    get_settings.cache_clear()
+
+    headers = {"X-CSRF-Token": csrf}
+    reserved: list[Decimal | None] = []
+
+    class Watching(FakeProvider):
+        async def stream(self, request: Any) -> Any:
+            db.expire_all()
+            reserved.append(db.get_one(AiSettings, user.id).chat_reserved_eur)
+            async for event in super().stream(request):
+                yield event
+
+    provider = Watching()
+    use(client, provider)
+    conversation = new_conversation(client, csrf)
+    client.patch(
+        SETTINGS,
+        json={"monthly_budget_eur": 1, "max_output_tokens": 256},
+        headers=headers,
+    )
+
+    # At $1/M input the worst case is ~EUR 0.03 (fits in EUR 1); at $50/M cache write it is > EUR 1.
+    blocked = send(client, csrf, conversation, "Fits?")
+    assert blocked.status_code == 402 and blocked.json()["error"]["code"] == "budget_exceeded"
+    assert provider.requests == [] and messages(db) == []
+
+    # An identical model without cache prices fits and reserves the ordinary figure.
+    client.patch(SETTINGS, json={"model": "plain-model"}, headers=headers)
+    events(send(client, csrf, conversation, "Plain fits"))
+    plain_reserved = reserved.pop()
+    assert plain_reserved is not None and plain_reserved < Decimal("0.10")
+
+    # With enough budget, the cached model succeeds and reserves the cache-write worst case.
+    client.patch(SETTINGS, json={"model": "gpt-6-luna", "monthly_budget_eur": 5}, headers=headers)
+    events(send(client, csrf, conversation, "Cached fits"))
+    cached_reserved = reserved.pop()
+    assert cached_reserved is not None and cached_reserved > Decimal("1.00")
+
+    # Verify the reserved figure equals pricing every worst-case input token at cache_write.
+    catalog = get_catalog(get_settings())
+    price = catalog.find("openai", "gpt-6-luna")
+    assert price is not None
+    req = provider.requests[-1]
+    tools_text = json.dumps([(t.name, t.description, t.parameters) for t in req.tools])
+    est_in = estimate_tokens(req.system + tools_text + "".join(m.content for m in req.messages))
+    calls = MAX_TOOL_ROUNDS + 1
+    carried = 256 + estimate_tokens("x" * (RESULT_MAX_CHARS * MAX_CALLS_PER_ROUND))
+    total_in = sum(est_in + i * carried for i in range(calls))
+    expected_write = catalog.cost(price, Usage(total_in, 256 * calls, cache_write_tokens=total_in))
+    assert cached_reserved == expected_write
+
+
+def test_estimated_usage_keeps_zero_cache_counts_and_ordinary_price(
+    client: TestClient, csrf: str, db: Session, user: User
+) -> None:
+    catalog = get_catalog(get_settings())
+    price = catalog.find("openai", "gpt-6-luna")
+    assert price is not None
+
+    # 1. Provider reports no usage.
+    use(client, FakeProvider(script=reply("Twelve chars", usage=None)))
+    events(send(client, csrf, new_conversation(client, csrf), "No usage"))
+
+    # 2. Stream breaks mid-reply.
+    use(client, FakeProvider(script=[TextDelta("Partial ans"), ProviderError("timeout", "openai")]))
+    events(send(client, csrf, new_conversation(client, csrf), "Broken"))
+
+    # 3. Client cancels mid-stream.
+    turn = _prepared(db, user, FakeProvider(script=reply("One ", "two")))
+    active_turns.acquire(user.id, stale_after=60)
+
+    async def cancel() -> None:
+        stream = run_turn(turn, lambda: nullcontext(db))
+        await anext(stream)
+        await anext(stream)
+        await stream.aclose()
+
+    asyncio.run(cancel())
+
+    records = db.scalars(select(UsageRecord).order_by(UsageRecord.created_at)).all()
+    assert len(records) == 3
+    for record in records:
+        assert record.usage_source == "estimated"
+        assert (record.cache_read_tokens, record.cache_write_tokens) == (0, 0)
+        assert record.cost == catalog.cost(price, Usage(record.input_tokens, record.output_tokens))
+
+
+def test_usage_record_stores_cache_counts_and_discounted_cost(
+    client: TestClient, csrf: str, db: Session, user: User
+) -> None:
+    catalog = get_catalog(get_settings())
+    price = catalog.find("openai", "gpt-6-luna")
+    assert price is not None
+    usage = Usage(1_000_000, 500_000, cache_read_tokens=800_000, cache_write_tokens=100_000)
+    expected_cost = catalog.cost(price, usage)
+    assert expected_cost < catalog.cost(price, Usage(1_000_000, 500_000))
+
+    use(client, FakeProvider(script=reply("Cached", usage=usage)))
+    events(send(client, csrf, new_conversation(client, csrf), "Hi"))
+
+    direct = budget.record_usage(
+        db,
+        user_id=user.id,
+        conversation_id=None,
+        message_id=None,
+        data=budget.UsageInput("openai", "gpt-6-luna", usage, "provider", "completed", 5),
+        catalog=catalog,
+        price=price,
+    )
+    db.flush()
+
+    records = db.scalars(select(UsageRecord)).all()
+    assert len(records) == 2 and direct in records
+    for record in records:
+        assert (record.input_tokens, record.output_tokens) == (1_000_000, 500_000)
+        assert (record.cache_read_tokens, record.cache_write_tokens) == (800_000, 100_000)
+        assert record.cost == expected_cost
+
+
+def test_malformed_cache_counts_never_record_as_provider_cost(
+    client: TestClient, csrf: str, db: Session
+) -> None:
+    def use_openai(server: FakeOpenAI) -> None:
+        registry = FakeRegistry(OpenAIProvider("sk-test", max_retries=0, transport=server))
+        client.app.dependency_overrides[get_provider_registry] = lambda: registry  # type: ignore[attr-defined]
+
+    # Without any emitted text: error and zero usage records.
+    use_openai(FakeOpenAI([final(usage=(10, 5), input_tokens_details={"cached_tokens": 20})]))
+    stream = events(send(client, csrf, new_conversation(client, csrf), "Bad 1"))
+    assert stream[-1][0] == "error" and stream[-1][1]["code"] == "provider_unknown"
+    assert db.scalars(select(UsageRecord)).all() == []
+
+    # With partial text before the malformed final event: estimated fallback only, never malformed.
+    use_openai(
+        FakeOpenAI(
+            [delta("Partial"), final(usage=(10, 5), input_tokens_details={"cached_tokens": -1})]
+        )
+    )
+    stream = events(send(client, csrf, new_conversation(client, csrf), "Bad 2"))
+    assert stream[-1][0] == "error" and stream[-1][1]["code"] == "provider_unknown"
+    record = db.scalars(select(UsageRecord)).one()
+    assert record.usage_source == "estimated"
+    assert (record.cache_read_tokens, record.cache_write_tokens) == (0, 0)

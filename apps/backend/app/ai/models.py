@@ -115,6 +115,9 @@ class UsageRecord(Base):
     model: Mapped[str] = mapped_column(String(100))
     input_tokens: Mapped[int] = mapped_column(Integer)
     output_tokens: Mapped[int] = mapped_column(Integer)
+    # Parts of `input_tokens` that went through the provider's prompt cache.
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # "provider": counts reported by the provider. "estimated": derived from text length
     # because the provider reported nothing (for example, an interrupted stream).
     usage_source: Mapped[str] = mapped_column(String(16))
