@@ -101,8 +101,14 @@ describe('command palette', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Search or run a command' }))
     const palette = screen.getByRole('dialog', { name: 'Command palette' })
+    // Every page of the menu can be reached from here.
+    for (const page of ['Email', 'Memory', 'Activity', 'Settings']) {
+      expect(
+        within(palette).getByRole('option', { name: new RegExp(`^${page}`) }),
+      ).toBeInTheDocument()
+    }
     await userEvent.keyboard('{ArrowDown}{ArrowUp}{ArrowUp}')
-    expect(within(palette).getByRole('option', { name: /Settings/ })).toHaveAttribute(
+    expect(within(palette).getByRole('option', { name: /Tasks due today/ })).toHaveAttribute(
       'aria-selected',
       'true',
     )

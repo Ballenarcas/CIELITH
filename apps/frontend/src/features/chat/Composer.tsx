@@ -43,10 +43,10 @@ export function Composer({
   }
 
   return (
-    <form onSubmit={(event) => void submit(event)} className="border-t border-border/70 p-3 sm:p-4">
+    <form onSubmit={(event) => void submit(event)} className="pt-2">
       <div
         className={cn(
-          'flex items-end gap-2 rounded-xl border border-border bg-background px-3 py-2 transition-colors focus-within:border-accent/60',
+          'flex items-end gap-2 rounded-xl border border-border bg-surface px-3 py-2 transition-colors focus-within:border-accent',
           disabledReason && 'opacity-70',
         )}
       >
@@ -78,23 +78,13 @@ export function Composer({
             type="submit"
             disabled={!canSend}
             aria-label="Send message"
-            title="Send (Enter)"
-            className="liquid-glass-primary grid size-9 shrink-0 place-items-center rounded-xl transition-[background-color,transform] duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
+            title="Send (Enter). Shift+Enter starts a new line."
+            className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-background transition-colors hover:bg-accent-hover focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
           >
             <ArrowUp className="size-4" aria-hidden />
           </button>
         )}
       </div>
-      <p className="mt-2 px-1 text-xs text-subtle">
-        <kbd className="rounded border border-border bg-elevated px-1 py-0.5 font-mono text-[10px] text-muted">
-          Enter
-        </kbd>{' '}
-        to send ·{' '}
-        <kbd className="rounded border border-border bg-elevated px-1 py-0.5 font-mono text-[10px] text-muted">
-          Shift+Enter
-        </kbd>{' '}
-        for a new line
-      </p>
     </form>
   )
 }

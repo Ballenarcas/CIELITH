@@ -77,32 +77,26 @@ export function ActivityPage() {
         </Card>
       ) : (
         <>
-          <Card>
-            <ul aria-label="Activity" className="divide-y divide-border">
-              {items.map((item) => (
-                <li
-                  key={item.seq}
-                  className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-baseline sm:gap-4"
-                >
-                  <span className="min-w-0 flex-1 text-sm break-words text-foreground">
-                    {describe(item)}
-                  </span>
-                  {item.provenance !== 'owner' && (
-                    <Badge variant="warning" className="self-start">
-                      After reading your {item.provenance.replace('+', ' and ')}
-                    </Badge>
-                  )}
-                  <time dateTime={item.created_at} className="shrink-0 text-xs text-subtle">
-                    {formatDateTime(
-                      item.created_at,
-                      auth?.settings.locale,
-                      auth?.settings.timezone,
-                    )}
-                  </time>
-                </li>
-              ))}
-            </ul>
-          </Card>
+          <ul aria-label="Activity" className="divide-y divide-border border-y border-border">
+            {items.map((item) => (
+              <li
+                key={item.seq}
+                className="flex flex-col gap-1 px-2 py-3 sm:flex-row sm:items-baseline sm:gap-4"
+              >
+                <span className="min-w-0 flex-1 text-sm break-words text-foreground">
+                  {describe(item)}
+                </span>
+                {item.provenance !== 'owner' && (
+                  <Badge variant="warning" className="self-start">
+                    After reading your {item.provenance.replace('+', ' and ')}
+                  </Badge>
+                )}
+                <time dateTime={item.created_at} className="shrink-0 text-xs text-subtle">
+                  {formatDateTime(item.created_at, auth?.settings.locale, auth?.settings.timezone)}
+                </time>
+              </li>
+            ))}
+          </ul>
           {activity.isFetchNextPageError && (
             <p role="alert" className="text-sm text-danger">
               Older activity could not be loaded. Try again.

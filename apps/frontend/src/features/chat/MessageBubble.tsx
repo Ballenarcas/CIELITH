@@ -17,6 +17,8 @@ interface MessageBubbleProps {
   status?: Message['status']
   /** A reply still being generated. */
   streaming?: boolean
+  /** What the reply did or asks to do. */
+  cards?: ReactNode
   /** Controls shown under a stored message, e.g. "Save to memory". */
   actions?: ReactNode
 }
@@ -26,6 +28,7 @@ export function MessageBubble({
   content,
   status = 'completed',
   streaming,
+  cards,
   actions,
 }: MessageBubbleProps) {
   const contentId = useId()
@@ -33,18 +36,18 @@ export function MessageBubble({
 
   if (role === 'user') {
     return (
-      <li className="flex flex-col items-end gap-1">
-        <div className="max-w-[85%] rounded-2xl rounded-br-md border border-accent/20 bg-accent/10 px-4 py-2.5 text-sm leading-7 break-words whitespace-pre-wrap text-foreground">
+      <li className="message flex flex-col items-end gap-1">
+        <div className="max-w-[85%] rounded-xl bg-elevated px-3.5 py-2 text-sm leading-6 break-words whitespace-pre-wrap text-foreground">
           <span className="sr-only">You: </span>
           {content}
         </div>
-        {actions}
+        {actions && <div className="message-actions">{actions}</div>}
       </li>
     )
   }
 
   return (
-    <li className="flex justify-start">
+    <li className="message flex justify-start">
       <div className="max-w-full min-w-0 text-sm break-words text-foreground/90 sm:max-w-[92%]">
         <span className="sr-only">Assistant: </span>
         {content ? (
@@ -66,8 +69,9 @@ export function MessageBubble({
             {note}
           </p>
         )}
+        {cards && <div className="mt-2 empty:hidden">{cards}</div>}
         {!streaming && (content || actions) && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <div className="message-actions mt-1 -ml-2 flex flex-wrap items-center gap-2">
             {content && <CopyButton targetId={contentId} label="Copy" />}
             {actions}
           </div>

@@ -39,7 +39,7 @@ export function TaskItem({ task, today, locale, onToggle, onOpen }: TaskItemProp
           className={cn(
             'grid size-5 place-items-center rounded-md border transition-colors',
             done
-              ? 'border-accent bg-accent text-white'
+              ? 'border-accent bg-accent text-background'
               : task.priority === 'high'
                 ? 'border-danger/70 text-transparent group-hover/check:bg-danger/10 group-hover/check:text-danger/70'
                 : 'border-subtle/70 text-transparent group-hover/check:border-accent group-hover/check:text-accent/70',

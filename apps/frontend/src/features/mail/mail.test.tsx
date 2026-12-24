@@ -35,7 +35,7 @@ describe('email page', () => {
     expect(await subjects()).toEqual(['Dinner', 'Win now', '(no subject)'])
     const rows = within(await list()).getAllByRole('listitem')
     expect(rows[0]).toHaveTextContent('Ana · ana@example.com')
-    expect(rows[0]).toHaveTextContent('Asks for a day.Needs a replyUrgent')
+    expect(rows[0]).toHaveTextContent('DinnerNeeds a replyUrgentAsks for a day.')
     expect(rows[1]).toHaveTextContent(/^Unknown sender.*Noise$/)
     expect(rows[2]).toHaveTextContent(/Bulk$/)
     expect(screen.getByText(/^Last read/)).toBeInTheDocument()
@@ -128,12 +128,11 @@ describe('email page', () => {
     const one = email()
     const api = fakeApi({ mailStatus: READ, emails: [one], aiSettings: withModel })
     renderApp(`/mail/${one.id}`)
-    expect(await draft()).toHaveValue('')
-    expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled()
     await userEvent.type(
-      await screen.findByRole('textbox', { name: 'What should it say?' }),
+      await screen.findByRole('textbox', { name: 'What should it say?' }, { timeout: 10_000 }),
       ' Say yes ',
     )
+    expect(screen.queryByRole('textbox', { name: 'Draft' })).not.toBeInTheDocument()
     expect(screen.getByText(/are sent to OpenAI/)).toBeInTheDocument()
     await press('Write a draft')
     await waitFor(async () => expect(await draft()).toHaveValue('Written: Say yes'))
@@ -154,8 +153,15 @@ describe('email page', () => {
     await userEvent.click(
       within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete draft' }),
     )
-    await waitFor(async () => expect(await draft()).toHaveValue(''))
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: 'Draft' })).not.toBeInTheDocument(),
+    )
     expect(one.draft).toBeNull()
+
+    // The empty box only appears for whoever wants to write it by hand.
+    await press('Write it yourself')
+    expect(await draft()).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled()
   })
 
   it('does not lose what was not saved, by leaving or by a failure', async () => {

@@ -1,5 +1,5 @@
-import { AlertTriangle, Check, KeyRound } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { AlertTriangle, KeyRound } from 'lucide-react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 
 import { ApiError } from '@/api/client'
 import { Badge } from '@/components/ui/Badge'
@@ -62,11 +62,8 @@ export function SettingsPage() {
   const { data: auth } = useCurrentUser()
 
   return (
-    <div className="flex flex-col gap-8">
-      <PageHeader
-        title="Settings"
-        description="Choose which AI provider and model the assistant uses, how much it may spend, and when it stays quiet."
-      />
+    <div className="flex flex-col gap-10">
+      <PageHeader title="Settings" />
 
       {settings.isPending ? (
         <Card role="status" className="h-48 animate-pulse bg-surface/60">
@@ -107,6 +104,41 @@ export function SettingsPage() {
   )
 }
 
+/** Title on the left and controls on the right, or stacked on small screens. */
+function Section({
+  id,
+  title,
+  description,
+  children,
+}: {
+  id: string
+  title: string
+  description: string
+  children: ReactNode
+}) {
+  return (
+    <section
+      aria-labelledby={id}
+      className="grid items-start gap-x-12 gap-y-5 border-t border-border pt-8 lg:grid-cols-[15rem_minmax(0,1fr)]"
+    >
+      <SectionHeader id={id} title={title} description={description} />
+      <div className="flex min-w-0 flex-col gap-5">{children}</div>
+    </section>
+  )
+}
+
+/** Detail that explains a figure, kept one click away. */
+function More({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <details className="text-xs leading-relaxed text-subtle">
+      <summary className="w-fit cursor-pointer rounded text-muted hover:text-foreground">
+        {label}
+      </summary>
+      <div className="mt-3 flex flex-col gap-3">{children}</div>
+    </details>
+  )
+}
+
 function QuietHoursSection({ settings }: { settings: UserSettings }) {
   const update = useUpdateUserSettings()
   const [timezone, setTimezone] = useState(settings.timezone)
@@ -133,96 +165,93 @@ function QuietHoursSection({ settings }: { settings: UserSettings }) {
   }
 
   return (
-    <section aria-labelledby="quiet-heading" className="space-y-4">
-      <SectionHeader
-        id="quiet-heading"
-        title="Time zone and quiet hours"
-        description="During quiet hours, background notices wait until the end. Your reminders still arrive at the time you chose."
-      />
-      <Card className="p-5">
-        <form onSubmit={submit} className="flex flex-col gap-5">
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="timezone" className="text-sm font-medium text-foreground">
-              Time zone
-            </label>
-            <Select
-              id="timezone"
-              value={timezone}
-              onChange={(event) => setTimezone(event.target.value)}
-              className="sm:max-w-md"
-            >
-              {zones.map((zone) => (
-                <option key={zone} value={zone}>
-                  {zone.replaceAll('_', ' ')}
-                </option>
-              ))}
-            </Select>
-          </div>
-
-          <label className="flex items-center gap-3 text-sm text-foreground">
-            <input
-              type="checkbox"
-              checked={quiet}
-              onChange={(event) => setQuiet(event.target.checked)}
-              className="size-4 accent-[var(--color-accent)]"
-            />
-            Keep quiet hours every day
+    <Section
+      id="quiet-heading"
+      title="Time zone and quiet hours"
+      description="During quiet hours, background notices wait until the end. Your reminders still arrive at the time you chose."
+    >
+      <form onSubmit={submit} className="flex flex-col gap-5">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="timezone" className="text-sm font-medium text-foreground">
+            Time zone
           </label>
+          <Select
+            id="timezone"
+            value={timezone}
+            onChange={(event) => setTimezone(event.target.value)}
+            className="sm:max-w-md"
+          >
+            {zones.map((zone) => (
+              <option key={zone} value={zone}>
+                {zone.replaceAll('_', ' ')}
+              </option>
+            ))}
+          </Select>
+        </div>
 
-          {quiet && (
-            <div className="grid gap-5 sm:max-w-md sm:grid-cols-2">
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="quiet-start" className="text-sm font-medium text-foreground">
-                  From
-                </label>
-                <Input
-                  id="quiet-start"
-                  type="time"
-                  required
-                  value={start}
-                  onChange={(event) => setStart(event.target.value)}
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="quiet-end" className="text-sm font-medium text-foreground">
-                  Until
-                </label>
-                <Input
-                  id="quiet-end"
-                  type="time"
-                  required
-                  value={end}
-                  onChange={(event) => setEnd(event.target.value)}
-                  aria-invalid={sameTime}
-                  aria-describedby={sameTime ? 'quiet-error' : undefined}
-                />
-              </div>
+        <label className="flex items-center gap-3 text-sm text-foreground">
+          <input
+            type="checkbox"
+            checked={quiet}
+            onChange={(event) => setQuiet(event.target.checked)}
+            className="size-4 accent-[var(--color-accent)]"
+          />
+          Keep quiet hours every day
+        </label>
+
+        {quiet && (
+          <div className="grid gap-5 sm:max-w-md sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="quiet-start" className="text-sm font-medium text-foreground">
+                From
+              </label>
+              <Input
+                id="quiet-start"
+                type="time"
+                required
+                value={start}
+                onChange={(event) => setStart(event.target.value)}
+              />
             </div>
-          )}
-
-          {sameTime && (
-            <p id="quiet-error" role="alert" className="text-sm text-danger">
-              Choose a different end time.
-            </p>
-          )}
-          {update.isError && (
-            <p role="alert" className="text-sm text-danger">
-              {errorMessage(update.error)}
-            </p>
-          )}
-          <div className="flex items-center gap-3 border-t border-border/70 pt-4">
-            <Button type="submit" disabled={!dirty || sameTime || update.isPending}>
-              {update.isPending ? 'Saving…' : 'Save quiet hours'}
-            </Button>
-            {update.isSuccess && !dirty && (
-              <span role="status" className="text-xs text-success">
-                Saved
-              </span>
-            )}
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="quiet-end" className="text-sm font-medium text-foreground">
+                Until
+              </label>
+              <Input
+                id="quiet-end"
+                type="time"
+                required
+                value={end}
+                onChange={(event) => setEnd(event.target.value)}
+                aria-invalid={sameTime}
+                aria-describedby={sameTime ? 'quiet-error' : undefined}
+              />
+            </div>
           </div>
-        </form>
-      </Card>
-    </section>
+        )}
+
+        {sameTime && (
+          <p id="quiet-error" role="alert" className="text-sm text-danger">
+            Choose a different end time.
+          </p>
+        )}
+        {update.isError && (
+          <p role="alert" className="text-sm text-danger">
+            {errorMessage(update.error)}
+          </p>
+        )}
+        <div className="flex items-center gap-3">
+          <Button type="submit" disabled={!dirty || sameTime || update.isPending}>
+            {update.isPending ? 'Saving…' : 'Save quiet hours'}
+          </Button>
+          {update.isSuccess && !dirty && (
+            <span role="status" className="text-xs text-success">
+              Saved
+            </span>
+          )}
+        </div>
+      </form>
+    </Section>
   )
 }
 
@@ -232,12 +261,11 @@ function ProviderSection({ settings }: { settings: AiSettings }) {
   const current = active?.models.find((m) => m.id === settings.model)
 
   return (
-    <section aria-labelledby="provider-heading" className="space-y-4">
-      <SectionHeader
-        id="provider-heading"
-        title="Provider and model"
-        description="One provider is active at a time. If it fails, the assistant says so instead of switching silently."
-      />
+    <Section
+      id="provider-heading"
+      title="Provider and model"
+      description="One provider is active at a time. If it fails, the assistant says so instead of switching silently."
+    >
       {current && !current.available && (
         // The stored choice is kept as it is; nothing is selected in its place.
         <p role="alert" className="text-sm text-danger">
@@ -245,7 +273,11 @@ function ProviderSection({ settings }: { settings: AiSettings }) {
           {unavailableReasonText(current.unavailable_reason)}. Choose another model.
         </p>
       )}
-      <div role="radiogroup" aria-label="AI provider" className="grid gap-3 sm:grid-cols-2">
+      <div
+        role="radiogroup"
+        aria-label="AI provider"
+        className="divide-y divide-border overflow-hidden rounded-xl border border-border"
+      >
         {settings.providers.map((provider) => {
           const selected = provider.id === settings.provider
           return (
@@ -257,23 +289,27 @@ function ProviderSection({ settings }: { settings: AiSettings }) {
               disabled={!provider.available || update.isPending}
               onClick={() => !selected && update.mutate({ provider: provider.id })}
               className={cn(
-                'flex flex-col gap-2 rounded-xl border p-4 text-left transition-colors focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none',
-                selected
-                  ? 'border-accent/50 bg-accent/[0.06]'
-                  : 'border-border bg-surface hover:border-accent/30',
-                !provider.available && 'cursor-not-allowed opacity-70 hover:border-border',
+                'flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-left transition-colors focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none focus-visible:ring-inset',
+                selected ? 'bg-surface' : 'hover:bg-surface',
+                !provider.available && 'cursor-not-allowed opacity-70 hover:bg-transparent',
               )}
             >
-              <span className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-foreground">{provider.label}</span>
-                {selected && <Check className="size-4 text-accent" aria-label="Active" />}
+              <span
+                aria-hidden
+                className={cn(
+                  'grid size-4 shrink-0 place-items-center rounded-full border',
+                  selected ? 'border-accent' : 'border-subtle',
+                )}
+              >
+                {selected && <span className="size-2 rounded-full bg-accent" />}
               </span>
+              <span className="flex-1 text-sm font-medium text-foreground">{provider.label}</span>
               {!hasVerifiedModel(provider) ? (
                 <>
                   <Badge variant="warning" className="w-fit">
                     Not verified
                   </Badge>
-                  <span className="text-xs leading-relaxed text-subtle">
+                  <span className="basis-full pl-7 text-xs leading-relaxed text-subtle">
                     Implemented, but its models have not been verified against {provider.label}
                     &apos;s documentation, so it cannot be used yet.
                   </span>
@@ -290,7 +326,7 @@ function ProviderSection({ settings }: { settings: AiSettings }) {
                     <KeyRound className="size-3" aria-hidden />
                     API key missing
                   </Badge>
-                  <span className="text-xs leading-relaxed text-subtle">
+                  <span className="basis-full pl-7 text-xs leading-relaxed text-subtle">
                     Set <code className="font-mono">{ENV_VAR[provider.id] ?? 'the API key'}</code>{' '}
                     in the server environment and restart the backend.
                   </span>
@@ -302,7 +338,7 @@ function ProviderSection({ settings }: { settings: AiSettings }) {
       </div>
 
       {active && (
-        <Card className="flex flex-col gap-3 p-5">
+        <div className="flex flex-col gap-3">
           <label htmlFor="ai-model" className="text-sm font-medium text-foreground">
             Model
           </label>
@@ -330,26 +366,28 @@ function ProviderSection({ settings }: { settings: AiSettings }) {
                 . Access with your API key has not been tested yet.
               </p>
             )}
-          <p className="text-xs leading-relaxed text-subtle">
-            Prices come from the pricing catalog on the server (version {settings.pricing_version}).
-            Converted at {settings.usd_to_eur} EUR per USD ({settings.fx.reference}
-            {settings.fx.as_of ? `, dated ${settings.fx.as_of}` : ''}), including a{' '}
-            {percentLabel(settings.fx.margin)} safety margin. API keys are never shown here and
-            never leave the server.
-          </p>
+          <More label="Prices and keys">
+            <p>
+              Prices come from the pricing catalog on the server (version {settings.pricing_version}
+              ). Converted at {settings.usd_to_eur} EUR per USD ({settings.fx.reference}
+              {settings.fx.as_of ? `, dated ${settings.fx.as_of}` : ''}), including a{' '}
+              {percentLabel(settings.fx.margin)} safety margin. API keys are never shown here and
+              never leave the server.
+            </p>
+          </More>
           {estimateReason(settings.fx) && (
             <p role="note" className="text-xs leading-relaxed text-warning">
               {estimateReason(settings.fx)}
             </p>
           )}
-        </Card>
+        </div>
       )}
       {update.isError && (
         <p role="alert" className="text-sm text-danger">
           {errorMessage(update.error)}
         </p>
       )}
-    </section>
+    </Section>
   )
 }
 
@@ -396,114 +434,111 @@ function EmailSection({ settings }: { settings: AiSettings }) {
   }
 
   return (
-    <section aria-labelledby="email-heading" className="space-y-4">
-      <SectionHeader
-        id="email-heading"
-        title="Email"
-        description="A model reads each new email, tells you in the bell when one needs a reply and drafts it if you ask. It needs a mailbox, set up on the server."
-      />
-      <Card className="p-5">
-        <form onSubmit={submit} className="flex flex-col gap-5">
+    <Section
+      id="email-heading"
+      title="Email"
+      description="A model reads each new email, tells you in the bell when one needs a reply and drafts it if you ask. It needs a mailbox, set up on the server."
+    >
+      <form onSubmit={submit} className="flex flex-col gap-5">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="email-model" className="text-sm font-medium text-foreground">
+            Model that reads your email
+          </label>
+          <Select
+            id="email-model"
+            value={choice}
+            onChange={(event) => setChoice(event.target.value)}
+            aria-describedby="email-model-hint"
+            className="sm:max-w-md"
+          >
+            <option value="">None: email is not read by any model</option>
+            {choices.map(({ key, provider, model }) => (
+              <option key={key} value={key} disabled={!model.available}>
+                {provider.label}: {modelOption(model)}
+              </option>
+            ))}
+          </Select>
+          <p id="email-model-hint" className="text-xs leading-relaxed text-subtle">
+            {chosen
+              ? `The sender, the subject and the start of the text of each new email are sent to ${chosen.provider.label}. Bulk mail is not.`
+              : 'It sorts and summarizes each email, and writes a draft when you ask. A cheap model is enough to sort.'}
+          </p>
+          {chosen && !chosen.model.available && (
+            <p role="alert" className="text-sm text-danger">
+              {chosen.model.id} is not available:{' '}
+              {unavailableReasonText(chosen.model.unavailable_reason)}. Choose another model.
+            </p>
+          )}
+        </div>
+        {chosen && (
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="email-model" className="text-sm font-medium text-foreground">
-              Model that reads your email
+            <label htmlFor="writer-model" className="text-sm font-medium text-foreground">
+              Model that writes your drafts
             </label>
             <Select
-              id="email-model"
-              value={choice}
-              onChange={(event) => setChoice(event.target.value)}
-              aria-describedby="email-model-hint"
+              id="writer-model"
+              value={writerChoice}
+              onChange={(event) => setWriterChoice(event.target.value)}
+              aria-describedby="writer-model-hint"
               className="sm:max-w-md"
             >
-              <option value="">None: email is not read by any model</option>
+              <option value="">The same model</option>
               {choices.map(({ key, provider, model }) => (
                 <option key={key} value={key} disabled={!model.available}>
                   {provider.label}: {modelOption(model)}
                 </option>
               ))}
             </Select>
-            <p id="email-model-hint" className="text-xs leading-relaxed text-subtle">
-              {chosen
-                ? `The sender, the subject and the start of the text of each new email are sent to ${chosen.provider.label}. Bulk mail is not.`
-                : 'It sorts and summarizes each email, and writes a draft when you ask. A cheap model is enough to sort.'}
+            <p id="writer-model-hint" className="text-xs leading-relaxed text-subtle">
+              {`If you ask for a draft, the text of that email, your name and your instructions are sent to ${(writer ?? chosen).provider.label}.`}
+              {writer &&
+                writer.key !== chosen.key &&
+                ' It also reads the emails that the first model cannot sort, within the daily limit.'}
             </p>
-            {chosen && !chosen.model.available && (
+            {writer && !writer.model.available && (
               <p role="alert" className="text-sm text-danger">
-                {chosen.model.id} is not available:{' '}
-                {unavailableReasonText(chosen.model.unavailable_reason)}. Choose another model.
+                {writer.model.id} is not available:{' '}
+                {unavailableReasonText(writer.model.unavailable_reason)}. Choose another model.
               </p>
             )}
           </div>
-          {chosen && (
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="writer-model" className="text-sm font-medium text-foreground">
-                Model that writes your drafts
-              </label>
-              <Select
-                id="writer-model"
-                value={writerChoice}
-                onChange={(event) => setWriterChoice(event.target.value)}
-                aria-describedby="writer-model-hint"
-                className="sm:max-w-md"
-              >
-                <option value="">The same model</option>
-                {choices.map(({ key, provider, model }) => (
-                  <option key={key} value={key} disabled={!model.available}>
-                    {provider.label}: {modelOption(model)}
-                  </option>
-                ))}
-              </Select>
-              <p id="writer-model-hint" className="text-xs leading-relaxed text-subtle">
-                {`If you ask for a draft, the text of that email, your name and your instructions are sent to ${(writer ?? chosen).provider.label}.`}
-                {writer &&
-                  writer.key !== chosen.key &&
-                  ' It also reads the emails that the first model cannot sort, within the daily limit.'}
-              </p>
-              {writer && !writer.model.available && (
-                <p role="alert" className="text-sm text-danger">
-                  {writer.model.id} is not available:{' '}
-                  {unavailableReasonText(writer.model.unavailable_reason)}. Choose another model.
-                </p>
-              )}
-            </div>
-          )}
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="email-daily" className="text-sm font-medium text-foreground">
-              Daily limit (EUR)
-            </label>
-            <Input
-              id="email-daily"
-              type="number"
-              inputMode="decimal"
-              min={limits.min_background_daily_eur}
-              max={limits.max_background_daily_eur}
-              step="0.01"
-              required
-              value={daily}
-              onChange={(event) => setDaily(event.target.value)}
-              aria-describedby="email-daily-hint"
-              className="sm:max-w-40"
-            />
-            <p id="email-daily-hint" className="text-xs leading-relaxed text-subtle">
-              For sorting. It always applies, and what is spent also counts towards the monthly
-              budget. At the limit, email waits until the next day. Drafts you ask for only count
-              towards the monthly budget.
-            </p>
-          </div>
+        )}
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="email-daily" className="text-sm font-medium text-foreground">
+            Daily limit (EUR)
+          </label>
+          <Input
+            id="email-daily"
+            type="number"
+            inputMode="decimal"
+            min={limits.min_background_daily_eur}
+            max={limits.max_background_daily_eur}
+            step="0.01"
+            required
+            value={daily}
+            onChange={(event) => setDaily(event.target.value)}
+            aria-describedby="email-daily-hint"
+            className="sm:max-w-40"
+          />
+          <p id="email-daily-hint" className="text-xs leading-relaxed text-subtle">
+            For sorting. It always applies, and what is spent also counts towards the monthly
+            budget. At the limit, email waits until the next day. Drafts you ask for only count
+            towards the monthly budget.
+          </p>
+        </div>
 
-          {update.isError && (
-            <p role="alert" className="text-sm text-danger">
-              {errorMessage(update.error)}
-            </p>
-          )}
-          <div className="flex items-center gap-3 border-t border-border/70 pt-4">
-            <Button type="submit" disabled={!dirty || update.isPending}>
-              {update.isPending ? 'Saving…' : 'Save email settings'}
-            </Button>
-          </div>
-        </form>
-      </Card>
-    </section>
+        {update.isError && (
+          <p role="alert" className="text-sm text-danger">
+            {errorMessage(update.error)}
+          </p>
+        )}
+        <div className="flex items-center gap-3">
+          <Button type="submit" disabled={!dirty || update.isPending}>
+            {update.isPending ? 'Saving…' : 'Save email settings'}
+          </Button>
+        </div>
+      </form>
+    </Section>
   )
 }
 
@@ -539,14 +574,12 @@ function BudgetSection({
   }
 
   return (
-    <section aria-labelledby="budget-heading" className="space-y-4">
-      <SectionHeader
-        id="budget-heading"
-        title="Budget and limits"
-        description="Spending is estimated from the tokens each request used."
-      />
-
-      <Card className="flex flex-col gap-4 p-5">
+    <Section
+      id="budget-heading"
+      title="Budget and limits"
+      description="Spending is estimated from the tokens each request used."
+    >
+      <div className="flex flex-col gap-3">
         {usage ? (
           <UsageSummary usage={usage} locale={locale} />
         ) : (
@@ -554,94 +587,92 @@ function BudgetSection({
             {usageFailed ? 'Usage could not be loaded.' : 'Loading usage…'}
           </p>
         )}
-      </Card>
+      </div>
 
-      <Card className="p-5">
-        <form onSubmit={submit} className="flex flex-col gap-5">
-          <div className="grid gap-5 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="ai-budget" className="text-sm font-medium text-foreground">
-                Monthly budget (EUR)
-              </label>
-              <Input
-                id="ai-budget"
-                type="number"
-                inputMode="decimal"
-                min={limits.min_budget_eur}
-                max={limits.max_budget_eur}
-                step="0.5"
-                required
-                value={budget}
-                onChange={(event) => setBudget(event.target.value)}
-                aria-describedby="ai-budget-hint"
-              />
-              <p id="ai-budget-hint" className="text-xs text-subtle">
-                €5–15 is a sensible range for personal use.
-              </p>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="ai-tokens" className="text-sm font-medium text-foreground">
-                Maximum output tokens per reply
-              </label>
-              <Input
-                id="ai-tokens"
-                type="number"
-                inputMode="numeric"
-                min={limits.min_output_tokens}
-                max={limits.max_output_tokens}
-                step="1"
-                required
-                value={tokens}
-                onChange={(event) => setTokens(event.target.value)}
-                aria-describedby="ai-tokens-hint"
-              />
-              <p id="ai-tokens-hint" className="text-xs text-subtle">
-                Longer replies cost more; a reply that hits the limit is cut off.
-              </p>
-            </div>
-          </div>
-
-          <label className="flex items-start gap-3 text-sm text-foreground">
-            <input
-              type="checkbox"
-              checked={capped}
-              onChange={(event) => setCapped(event.target.checked)}
-              className="mt-0.5 size-4 accent-[var(--color-accent)]"
+      <form onSubmit={submit} className="flex flex-col gap-5">
+        <div className="grid gap-5 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="ai-budget" className="text-sm font-medium text-foreground">
+              Monthly budget (EUR)
+            </label>
+            <Input
+              id="ai-budget"
+              type="number"
+              inputMode="decimal"
+              min={limits.min_budget_eur}
+              max={limits.max_budget_eur}
+              step="0.5"
+              required
+              value={budget}
+              onChange={(event) => setBudget(event.target.value)}
+              aria-describedby="ai-budget-hint"
             />
-            <span>
-              Block new requests when the monthly budget is reached
-              <span className="mt-0.5 block text-xs leading-relaxed text-subtle">
-                {capped
-                  ? 'Requests that could take you over budget are refused with an explanation.'
-                  : 'Off: the assistant keeps working past the budget. Spending is still shown.'}
-              </span>
-            </span>
-          </label>
-
-          {update.isError && (
-            <p role="alert" className="text-sm text-danger">
-              {errorMessage(update.error)}
+            <p id="ai-budget-hint" className="text-xs text-subtle">
+              €5–15 is a sensible range for personal use.
             </p>
-          )}
-          <div className="flex items-center gap-3 border-t border-border/70 pt-4">
-            <Button type="submit" disabled={!dirty || update.isPending}>
-              {update.isPending ? 'Saving…' : 'Save changes'}
-            </Button>
-            {update.isSuccess && !dirty && (
-              <span role="status" className="text-xs text-success">
-                Saved
-              </span>
-            )}
           </div>
-        </form>
-      </Card>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="ai-tokens" className="text-sm font-medium text-foreground">
+              Maximum output tokens per reply
+            </label>
+            <Input
+              id="ai-tokens"
+              type="number"
+              inputMode="numeric"
+              min={limits.min_output_tokens}
+              max={limits.max_output_tokens}
+              step="1"
+              required
+              value={tokens}
+              onChange={(event) => setTokens(event.target.value)}
+              aria-describedby="ai-tokens-hint"
+            />
+            <p id="ai-tokens-hint" className="text-xs text-subtle">
+              Longer replies cost more; a reply that hits the limit is cut off.
+            </p>
+          </div>
+        </div>
+
+        <label className="flex items-start gap-3 text-sm text-foreground">
+          <input
+            type="checkbox"
+            checked={capped}
+            onChange={(event) => setCapped(event.target.checked)}
+            className="mt-0.5 size-4 accent-[var(--color-accent)]"
+          />
+          <span>
+            Block new requests when the monthly budget is reached
+            <span className="mt-0.5 block text-xs leading-relaxed text-subtle">
+              {capped
+                ? 'Requests that could take you over budget are refused with an explanation.'
+                : 'Off: the assistant keeps working past the budget. Spending is still shown.'}
+            </span>
+          </span>
+        </label>
+
+        {update.isError && (
+          <p role="alert" className="text-sm text-danger">
+            {errorMessage(update.error)}
+          </p>
+        )}
+        <div className="flex items-center gap-3">
+          <Button type="submit" disabled={!dirty || update.isPending}>
+            {update.isPending ? 'Saving…' : 'Save changes'}
+          </Button>
+          {update.isSuccess && !dirty && (
+            <span role="status" className="text-xs text-success">
+              Saved
+            </span>
+          )}
+        </div>
+      </form>
 
       <p className="max-w-3xl text-xs leading-relaxed text-subtle">
         These figures are CIELITH's own estimate, not your provider's invoice. Provider billing can
         lag or differ, and usage made outside CIELITH is not counted, so the limit here is not a
         guaranteed cap. Set a spending limit in the provider's console as well.
       </p>
-    </section>
+    </Section>
   )
 }
 
@@ -654,9 +685,9 @@ function UsageSummary({ usage, locale }: { usage: Budget; locale: string | undef
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-xs text-subtle">Estimated spend, {usage.month}</p>
-          <p className="font-mono text-2xl font-medium tracking-tight text-foreground tabular-nums">
+          <p className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
             {formatEur(usage.spent_eur, locale)}
-            <span className="font-sans text-sm font-normal text-muted">
+            <span className="text-sm font-normal text-muted">
               {' '}
               of {formatEur(usage.budget_eur, locale)}
             </span>
@@ -724,47 +755,49 @@ function UsageSummary({ usage, locale }: { usage: Budget; locale: string | undef
       )}
 
       {usage.by_model.length > 0 && (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[28rem] text-left text-sm">
-            <caption className="sr-only">Usage by model this month</caption>
-            <thead className="text-xs text-subtle">
-              <tr>
-                <th scope="col" className="py-1.5 pr-3 font-medium">
-                  Model
-                </th>
-                <th scope="col" className="py-1.5 pr-3 text-right font-medium">
-                  Requests
-                </th>
-                <th scope="col" className="py-1.5 pr-3 text-right font-medium">
-                  Input tokens
-                </th>
-                <th scope="col" className="py-1.5 pr-3 text-right font-medium">
-                  Output tokens
-                </th>
-                <th scope="col" className="py-1.5 text-right font-medium">
-                  Estimated cost
-                </th>
-              </tr>
-            </thead>
-            <tbody className="text-muted tabular-nums">
-              {usage.by_model.map((row) => (
-                <tr key={`${row.provider}/${row.model}`} className="border-t border-border/60">
-                  <th scope="row" className="py-1.5 pr-3 font-normal text-foreground">
-                    {row.model}
+        <More label="Usage by model">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[28rem] text-left">
+              <caption className="sr-only">Usage by model this month</caption>
+              <thead className="text-xs text-subtle">
+                <tr>
+                  <th scope="col" className="py-1.5 pr-3 font-medium">
+                    Model
                   </th>
-                  <td className="py-1.5 pr-3 text-right">{row.requests}</td>
-                  <td className="py-1.5 pr-3 text-right">
-                    {row.input_tokens.toLocaleString(locale)}
-                  </td>
-                  <td className="py-1.5 pr-3 text-right">
-                    {row.output_tokens.toLocaleString(locale)}
-                  </td>
-                  <td className="py-1.5 text-right">{formatEur(row.cost_eur, locale)}</td>
+                  <th scope="col" className="py-1.5 pr-3 text-right font-medium">
+                    Requests
+                  </th>
+                  <th scope="col" className="py-1.5 pr-3 text-right font-medium">
+                    Input tokens
+                  </th>
+                  <th scope="col" className="py-1.5 pr-3 text-right font-medium">
+                    Output tokens
+                  </th>
+                  <th scope="col" className="py-1.5 text-right font-medium">
+                    Estimated cost
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="text-muted tabular-nums">
+                {usage.by_model.map((row) => (
+                  <tr key={`${row.provider}/${row.model}`} className="border-t border-border/60">
+                    <th scope="row" className="py-1.5 pr-3 font-normal text-foreground">
+                      {row.model}
+                    </th>
+                    <td className="py-1.5 pr-3 text-right">{row.requests}</td>
+                    <td className="py-1.5 pr-3 text-right">
+                      {row.input_tokens.toLocaleString(locale)}
+                    </td>
+                    <td className="py-1.5 pr-3 text-right">
+                      {row.output_tokens.toLocaleString(locale)}
+                    </td>
+                    <td className="py-1.5 text-right">{formatEur(row.cost_eur, locale)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </More>
       )}
     </>
   )

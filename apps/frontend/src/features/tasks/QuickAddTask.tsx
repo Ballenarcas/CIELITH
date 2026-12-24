@@ -32,7 +32,7 @@ export function QuickAddTask({
     <form onSubmit={submit} className={className}>
       <div
         className={cn(
-          'flex items-center gap-3 rounded-lg border border-dashed border-border px-3 transition-colors focus-within:border-accent/60 focus-within:bg-background/60 hover:border-subtle/60',
+          'flex items-center gap-3 rounded-lg border border-border bg-surface px-3 transition-colors focus-within:border-accent hover:border-subtle/50',
           create.isError && 'border-danger/60',
         )}
       >

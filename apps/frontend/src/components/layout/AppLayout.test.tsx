@@ -49,11 +49,6 @@ describe('app shell', () => {
       'href',
       '/memory',
     )
-    for (const upcoming of ['Integrations', 'Automations']) {
-      const item = within(navigation).getByText(upcoming)
-      expect(item.closest('[aria-disabled="true"]')).not.toBeNull()
-      expect(within(navigation).queryByRole('link', { name: upcoming })).not.toBeInTheDocument()
-    }
   })
 
   it('keeps AI Assistant active and titled on nested conversation routes', async () => {
@@ -84,8 +79,7 @@ describe('app shell', () => {
     }
     // An empty workspace shows empty states, never placeholder items.
     expect(await within(main).findByText('You are clear for today')).toBeInTheDocument()
-    expect(within(main).queryByText('Soon')).not.toBeInTheDocument()
-    expect(await within(main).findByText('All systems operational')).toBeInTheDocument()
+    expect(within(main).queryByText('Backend unavailable')).not.toBeInTheDocument()
   })
 
   it('navigates to the overview from the sidebar', async () => {

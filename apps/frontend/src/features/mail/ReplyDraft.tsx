@@ -32,7 +32,7 @@ const CONFIRM = {
 } as const
 
 export function ReplyDraft({ email }: { email: EmailDetail }) {
-  const { data: ai } = useAiSettings()
+  const { data: ai, isPending: loadingAi } = useAiSettings()
   const ask = useAskForDraft(email.id)
   const save = useSaveDraft(email.id)
   const remove = useDeleteDraft(email.id)
@@ -41,6 +41,7 @@ export function ReplyDraft({ email }: { email: EmailDetail }) {
   const changes = [ask, save, remove, addFiles, removeFile]
   const [instructions, setInstructions] = useState('')
   const [edited, setEdited] = useState<string | null>(null) // null: as it is saved
+  const [byHand, setByHand] = useState(false)
   const [confirming, setConfirming] = useState<'replace' | 'delete' | null>(null)
 
   const saved = email.draft?.text ?? ''
@@ -51,6 +52,14 @@ export function ReplyDraft({ email }: { email: EmailDetail }) {
   // Without a model that reads email there are no drafts, even if one to write is still chosen.
   const writer = ai && ai.background_provider && (ai.writer_provider ?? ai.background_provider)
   const provider = ai?.providers.find((p) => p.id === writer)?.label
+  const canAsk = email.text !== null && provider !== undefined
+  // An empty box is only in the way while a model can write the draft.
+  const showDraft =
+    byHand ||
+    edited !== null ||
+    email.draft !== null ||
+    email.files.length > 0 ||
+    (!loadingAi && !canAsk)
 
   const blocker = useBlocker(unsaved)
   useBeforeUnload((event) => {
@@ -90,7 +99,7 @@ export function ReplyDraft({ email }: { email: EmailDetail }) {
 
   return (
     <section aria-labelledby="reply-heading" className="space-y-2">
-      <h2 id="reply-heading" className="text-sm font-medium text-foreground">
+      <h2 id="reply-heading" className="text-base font-medium text-foreground">
         Your reply
       </h2>
       <p className="text-xs text-subtle">
@@ -119,9 +128,21 @@ export function ReplyDraft({ email }: { email: EmailDetail }) {
               This email, your name and what you write here are sent to {provider}. Your tasks and
               memories are not.
             </p>
-            <Button type="submit" variant="secondary" className="self-start" disabled={busy}>
-              {ask.isPending ? 'Writing…' : text.trim() ? 'Write it again' : 'Write a draft'}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="submit" variant={showDraft ? 'secondary' : 'primary'} disabled={busy}>
+                {ask.isPending ? 'Writing…' : text.trim() ? 'Write it again' : 'Write a draft'}
+              </Button>
+              {!showDraft && (
+                <>
+                  <Button variant="ghost" disabled={busy} onClick={() => setByHand(true)}>
+                    Write it yourself
+                  </Button>
+                  <span role="status" className="text-xs text-subtle">
+                    {ask.isPending && 'This can take a minute.'}
+                  </span>
+                </>
+              )}
+            </div>
           </form>
         ) : (
           ai && (
@@ -135,54 +156,62 @@ export function ReplyDraft({ email }: { email: EmailDetail }) {
           )
         )}
 
-        <form onSubmit={submitSave} className="flex flex-col gap-2">
-          <label htmlFor="draft-text" className="text-sm text-foreground">
-            Draft
-          </label>
-          <Textarea
-            id="draft-text"
-            className="min-h-40"
-            maxLength={DRAFT_MAX}
-            value={text}
-            disabled={busy}
-            onChange={(e) => setEdited(e.target.value)}
-          />
-          <DraftFiles
-            files={email.files}
-            canAdd={email.can_send}
-            adding={addFiles.isPending}
-            disabled={busy}
-            onAdd={(chosen) => {
-              clearErrors()
-              const present = email.files.reduce((total, file) => total + file.size, 0)
-              addFiles.mutate({ present, chosen })
-            }}
-            onRemove={(id) => {
-              clearErrors()
-              removeFile.mutate(id)
-            }}
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="submit" disabled={busy || !unsaved || !text.trim()}>
-              {save.isPending ? 'Saving…' : 'Save draft'}
-            </Button>
-            {email.can_send && email.draft && (
-              <SendReply email={email} disabled={busy || unsaved} />
-            )}
-            {email.draft && (
-              <Button variant="ghost" disabled={busy} onClick={() => setConfirming('delete')}>
-                {remove.isPending ? 'Deleting…' : 'Delete draft'}
+        {showDraft && (
+          <form onSubmit={submitSave} className="flex flex-col gap-2">
+            <label htmlFor="draft-text" className="text-sm text-foreground">
+              Draft
+            </label>
+            <Textarea
+              id="draft-text"
+              autoFocus={byHand}
+              className="min-h-40"
+              maxLength={DRAFT_MAX}
+              value={text}
+              disabled={busy}
+              onChange={(e) => setEdited(e.target.value)}
+            />
+            <DraftFiles
+              files={email.files}
+              canAdd={email.can_send}
+              adding={addFiles.isPending}
+              disabled={busy}
+              onAdd={(chosen) => {
+                clearErrors()
+                const present = email.files.reduce((total, file) => total + file.size, 0)
+                addFiles.mutate({ present, chosen })
+              }}
+              onRemove={(id) => {
+                clearErrors()
+                removeFile.mutate(id)
+              }}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="submit"
+                // Once saved, the next step is to review it.
+                variant={email.can_send && email.draft && !unsaved ? 'secondary' : 'primary'}
+                disabled={busy || !unsaved || !text.trim()}
+              >
+                {save.isPending ? 'Saving…' : 'Save draft'}
               </Button>
-            )}
-            <span role="status" className="text-xs text-subtle">
-              {ask.isPending
-                ? 'This can take a minute.'
-                : unsaved
-                  ? 'Not saved'
-                  : email.draft && 'Saved'}
-            </span>
-          </div>
-        </form>
+              {email.can_send && email.draft && (
+                <SendReply email={email} disabled={busy || unsaved} />
+              )}
+              {email.draft && (
+                <Button variant="ghost" disabled={busy} onClick={() => setConfirming('delete')}>
+                  {remove.isPending ? 'Deleting…' : 'Delete draft'}
+                </Button>
+              )}
+              <span role="status" className="text-xs text-subtle">
+                {ask.isPending
+                  ? 'This can take a minute.'
+                  : unsaved
+                    ? 'Not saved'
+                    : email.draft && 'Saved'}
+              </span>
+            </div>
+          </form>
+        )}
         {error && (
           <p role="alert" className="text-sm text-danger">
             {error.message}

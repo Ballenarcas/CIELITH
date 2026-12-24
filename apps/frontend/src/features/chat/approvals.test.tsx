@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import type { Approval } from '@/features/chat/api'
-import { chatApproval, conversation, fakeApi, message } from '@/test/fakeApi'
+import { chatAction, chatApproval, conversation, fakeApi, message } from '@/test/fakeApi'
 import { renderApp } from '@/test/renderApp'
 
 /** The real page, on a stored reply that asked for one change. */
@@ -25,6 +25,30 @@ const inReply = async () =>
   within((await screen.findByText('It waits for you.', {}, { timeout: 10_000 })).closest('li')!)
 
 describe('approval cards', () => {
+  it('scrolls to the very bottom, also when the cards load after the messages', async () => {
+    // jsdom has no layout: every row counts as 100 px.
+    const height = vi
+      .spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
+      .mockImplementation(function (this: HTMLElement) {
+        return this.querySelectorAll('[aria-label="Messages"] li').length * 100
+      })
+    const c = conversation()
+    const reply = message({ conversation_id: c.id, role: 'assistant', content: 'It is done.' })
+    const done = chatAction({ conversation_id: c.id, message_id: reply.id })
+    let answer: (cards: Response) => void = () => {}
+    fakeApi(
+      { conversations: [c], messages: [reply] },
+      { 'GET /ai/actions': () => new Promise<Response>((resolve) => (answer = resolve)) },
+    )
+    renderApp(`/assistant/${c.id}`)
+    await screen.findByText('It is done.', {}, { timeout: 10_000 })
+    await waitFor(() => expect(document.querySelector('.chat-scroller')?.scrollTop).toBe(100))
+    answer(Response.json({ items: [done], total: 1, limit: 100, offset: 0 }))
+    await screen.findByRole('button', { name: /^Undo/ })
+    await waitFor(() => expect(document.querySelector('.chat-scroller')?.scrollTop).toBe(200))
+    height.mockRestore()
+  })
+
   it('approves a deletion with the hash that was shown, and then offers Undo', async () => {
     const { api, asked } = open()
     const reply = await inReply()
