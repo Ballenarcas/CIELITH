@@ -60,6 +60,8 @@ class AiSettings(Base):
     )
     provider: Mapped[str] = mapped_column(String(32))
     model: Mapped[str] = mapped_column(String(100))
+    # How much the chat model thinks. Null: the default of that model in the catalog.
+    reasoning_effort: Mapped[str | None] = mapped_column(String(16), default=None)
     monthly_budget_eur: Mapped[Decimal] = mapped_column(Numeric(8, 2))
     # When true, requests that would exceed the monthly budget are refused.
     hard_limit_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())

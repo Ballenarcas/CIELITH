@@ -258,7 +258,9 @@ def prepare_turn(
             max_output_tokens=settings.max_output_tokens,
             timeout_seconds=float(config.ai_request_timeout_seconds),
             temperature=config.ai_temperature if price.supports_temperature else None,
-            reasoning_effort=price.default_reasoning_effort,
+            reasoning_effort=settings.reasoning_effort
+            if settings.reasoning_effort in (price.reasoning_efforts or ())
+            else price.default_reasoning_effort,
             tools=tools,
             cache=price.caches,
         ),

@@ -235,6 +235,7 @@ export function aiSettings(overrides: Partial<AiSettings> = {}): AiSettings {
   return {
     provider: 'openai',
     model: 'gpt-6-luna',
+    reasoning_effort: null,
     max_output_tokens: 4096,
     monthly_budget_eur: 10,
     hard_limit_enabled: true,
@@ -745,12 +746,13 @@ export function fakeApi(
         }
         const { monthly_budget_eur, hard_limit_enabled, max_output_tokens } = changes
         const { background_provider, background_model, background_daily_eur } = changes
-        const { writer_provider, writer_model } = changes
+        const { writer_provider, writer_model, reasoning_effort } = changes
         db.aiSettings = {
           ...db.aiSettings,
           ...(monthly_budget_eur !== undefined && { monthly_budget_eur }),
           ...(hard_limit_enabled !== undefined && { hard_limit_enabled }),
           ...(max_output_tokens !== undefined && { max_output_tokens }),
+          ...(reasoning_effort !== undefined && { reasoning_effort }),
           ...(background_provider !== undefined && { background_provider }),
           ...(background_model !== undefined && { background_model }),
           ...(writer_provider !== undefined && { writer_provider }),

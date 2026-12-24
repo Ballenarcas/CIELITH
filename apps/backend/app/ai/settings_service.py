@@ -12,7 +12,12 @@ from typing import Any, Literal
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.ai.errors import ModelNotVerifiedError, ProviderNotConfiguredError, UnknownModelError
+from app.ai.errors import (
+    ModelNotVerifiedError,
+    ProviderNotConfiguredError,
+    UnknownModelError,
+    UnsupportedEffortError,
+)
 from app.ai.models import MAX_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS, AiSettings
 from app.ai.pricing import Catalog, ModelPrice
 from app.ai.providers.registry import ProviderRegistry
@@ -20,6 +25,7 @@ from app.core.config import Settings
 from app.modules.users.models import User
 
 _PLAIN_FIELDS = (
+    "reasoning_effort",
     "monthly_budget_eur",
     "hard_limit_enabled",
     "max_output_tokens",
@@ -173,6 +179,8 @@ def update_ai_settings(
 
     A provider/model change is checked in a fixed order — unknown_model, then
     model_not_verified, then provider_not_configured — and nothing is written on refusal.
+    The effort must be one the resulting model offers; changing to a model without the stored
+    one returns it to the default.
     A change that touches only the budget or limits leaves the stored selection as it is.
     """
     unknown = changes.keys() - UPDATABLE_FIELDS
@@ -186,7 +194,9 @@ def update_ai_settings(
                 changes[f"{role}_provider"], changes[f"{role}_model"], catalog, registry
             )
 
-    if "provider" in changes or "model" in changes:
+    provider, model = settings.provider, settings.model
+    switching = "provider" in changes or "model" in changes
+    if switching:
         provider = changes.get("provider", settings.provider)
         if provider not in catalog.providers:
             raise UnknownModelError(f"Unknown provider: {provider}.")
@@ -195,11 +205,17 @@ def update_ai_settings(
         elif provider != settings.provider:
             # The provider's configured model, as named; never a substitute.
             model = configured_model(config, provider)
-        else:
-            model = settings.model
         _check_selectable(provider, model, catalog, registry)
-        settings.provider = provider
-        settings.model = model
+
+    effort = changes.get("reasoning_effort", settings.reasoning_effort)
+    price = catalog.find(provider, model)
+    if effort is not None and effort not in ((price and price.reasoning_efforts) or ()):
+        if "reasoning_effort" in changes:
+            raise UnsupportedEffortError(f"{model} does not offer the effort {effort}.")
+        if switching:
+            changes = {**changes, "reasoning_effort": None}
+
+    settings.provider, settings.model = provider, model
 
     for field in UPDATABLE_FIELDS - {"provider", "model"}:
         if field in changes:

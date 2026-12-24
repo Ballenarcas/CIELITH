@@ -78,6 +78,8 @@ class FxOut(BaseModel):
 class AiSettingsOut(BaseModel):
     provider: str
     model: str
+    # Of the chat; null is the model's own default.
+    reasoning_effort: str | None
     max_output_tokens: int
     monthly_budget_eur: float
     hard_limit_enabled: bool
@@ -104,6 +106,8 @@ class AiSettingsUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     provider: str | None = Field(default=None, min_length=1, max_length=32)
     model: str | None = Field(default=None, min_length=1, max_length=100)
+    # One the model offers; null returns to its default.
+    reasoning_effort: str | None = Field(default=None, min_length=1, max_length=16)
     monthly_budget_eur: Decimal | None = Field(
         default=None, ge=MIN_BUDGET_EUR, le=MAX_BUDGET_EUR, decimal_places=2
     )

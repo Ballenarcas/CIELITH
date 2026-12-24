@@ -80,6 +80,7 @@ def _out(
     return AiSettingsOut(
         provider=settings.provider,
         model=settings.model,
+        reasoning_effort=settings.reasoning_effort,
         max_output_tokens=settings.max_output_tokens,
         monthly_budget_eur=float(settings.monthly_budget_eur),
         hard_limit_enabled=settings.hard_limit_enabled,
