@@ -10,7 +10,7 @@ Browser ──► frontend (Vite dev server :5173) ──/api proxy──► bac
                                            mail (optional, reads the inbox) ──────────┘
 ```
 
-Only the backend, the worker and the optional mail reader, which share one image and code base, talk to the database. The frontend uses relative URLs (`/api/v1/...`); in development the Vite proxy forwards `/api` to `API_PROXY_TARGET`, and in production a reverse proxy is expected to do the same, so no application code changes.
+Only the backend, the worker and the optional mail reader, which share one image and code base, talk to the database. The frontend uses relative URLs (`/api/v1/...`); in development the Vite proxy forwards `/api` to `API_PROXY_TARGET`, and in production the web server of the frontend image (`apps/frontend/nginx.conf`) does the same, so no application code changes.
 
 ## Backend (`apps/backend/app`)
 
@@ -138,7 +138,7 @@ Routes: `/login`, `/` (dashboard), `/tasks`, `/mail/:emailId?` (received email, 
 
 ## Known limitations
 
-- No production deployment: both images run development servers, and there is no reverse proxy, HTTPS termination or backup job in this repository (see [DOCKER_DEPLOYMENT.md](../deployment/DOCKER_DEPLOYMENT.md)).
+- The production stack ([HOMELAB.md](../deployment/HOMELAB.md)) saves the database only before each update, on the same disk. Scheduled backups arrive in v0.9.0.
 - The assistant can look up and change your tasks and reminders (every change is shown in the chat and can be undone; deleting, or changing anything after reading the calendar, needs your approval in the chat) and reads the memories you pin; it saves and edits memories when you state something lasting (shown in the chat and undoable) but cannot delete them, and cannot change settings, and its only network access is the optional calendar. At most 6 changes per message. There is no retrieval. Its spending figures are estimates, not a guaranteed cap. Details and further limits are in [AI_FOUNDATION.md](AI_FOUNDATION.md).
 - The worker runs one job at a time. Only reminders, email that needs a reply and the simulated events of the demo create jobs. A handler that hangs is not interrupted.
 - Email can be read and answered here, but not archived or marked as read, and its text is not searched. Only replies to one address, without a quote of the original or copies, and with 15 MB of files at most. Whether the Sent folder keeps them depends on the provider. What could not be sorted in 2 days, for example because of the daily limit, stays unsorted. One mailbox, with a password (no OAuth, so no Outlook.com), and only its inbox. While the mail server cannot be reached there is no notice, only a line in the log.

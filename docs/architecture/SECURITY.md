@@ -43,4 +43,4 @@ Verify after deploying: send several bad logins from one machine and confirm you
 - No MFA, password reset or password-change feature yet; there is no CLI to change a password.
 - Sessions are not bound to IP or user agent.
 - The Origin check allows requests that carry no `Origin` header (non-browser clients); those still need the CSRF token for authenticated routes, but `login` itself needs only valid credentials.
-- Deploy behind HTTPS and set security headers (HSTS, CSP) at the reverse proxy.
+- HTTPS is not part of the stack: Tailscale Serve provides it on a private server ([HOMELAB.md](../deployment/HOMELAB.md)). The production web server sets HSTS, a Content-Security-Policy that only allows its own scripts, `nosniff` and `no-referrer`, and the production stack configures `TRUSTED_PROXY_IPS` itself.

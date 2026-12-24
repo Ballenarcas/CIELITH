@@ -27,7 +27,7 @@ A self-hosted personal AI agent being built around four promises:
 | Calendar | Optional, read-only, from one or more iCal links. Recurring events appear only on their first date |
 | Email | Optional: stores the text of new email from one inbox over IMAP, without changing it. A model you choose sorts it, and the bell says when one needs a reply. You read it as plain text on the Email page, and the assistant can list it but never sees the text. You can import the last 7 or 30 days, which no model reads on its own. That model, or another you choose, drafts a reply when you ask, for you to edit. It is sent over SMTP only after you approve the exact recipient, subject, text and files, and never twice by itself |
 | Accounts | Server-side sessions, CSRF protection, login limits and invite-only registration |
-| Production deployment | Not yet: the Compose stack runs development servers |
+| Production deployment | On a private server with Portainer and Tailscale, updated by each release: [how](docs/deployment/HOMELAB.md). Not yet used for real |
 
 ## Try the demo
 
@@ -71,7 +71,8 @@ Open http://localhost:5173. To use the assistant, set `OPENAI_API_KEY` or `ANTHR
 | v0.3.0 (released) | Risk tiers, approvals, audit log and the prompt-injection suite |
 | v0.4.0 (released) | Email: triage, drafts and approved sending |
 | v0.5.0 (released) | Model routing, prompt caching and providers over raw HTTP |
-| v0.6.0 | Hybrid memory, importing older email when you ask, and each release deployed to a homelab with Portainer, with private access from the phone |
+| v0.5.1 | Importing older email when you ask, and each release deployed to a homelab with Portainer, with private access from the phone |
+| v0.6.0 | Hybrid memory |
 | v0.7.0 | An app you can install on your computer and phone, notifications with the app closed, and briefings |
 | v0.8.0 | Voice in the browser and phone calls |
 | v0.9.0 | Production hardening, scheduled backups and benchmarks |
@@ -82,7 +83,7 @@ Open http://localhost:5173. To use the assistant, set `OPENAI_API_KEY` or `ANTHR
 - [Decisions (ADRs)](docs/adr/README.md)
 - [System architecture](docs/architecture/SYSTEM_ARCHITECTURE.md) · [AI layer](docs/architecture/AI_FOUNDATION.md) · [Database](docs/architecture/DATABASE.md)
 - [Security design](docs/architecture/SECURITY.md) · [Authentication](docs/architecture/AUTHENTICATION.md)
-- [Development setup](docs/development/DEVELOPMENT_SETUP.md) · [Coding standards](docs/development/CODING_STANDARDS.md) · [Docker](docs/deployment/DOCKER_DEPLOYMENT.md)
+- [Development setup](docs/development/DEVELOPMENT_SETUP.md) · [Coding standards](docs/development/CODING_STANDARDS.md) · [Docker](docs/deployment/DOCKER_DEPLOYMENT.md) · [Homelab](docs/deployment/HOMELAB.md)
 
 ## License
 

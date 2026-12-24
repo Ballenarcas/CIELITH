@@ -1,0 +1,60 @@
+# Publishes the images of a version and then points the `deploy` branch to them, which is what
+# the owner's server watches. See ADR 0016.
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # the deploy branch
+      packages: write # the images
+    env:
+      REGISTRY: ghcr.io/ballenarcas
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Only what is in main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: Sign in to the registry
+        env:
+          TOKEN: ${{ github.token }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Build and publish the images
+        run: |
+          for name in backend frontend; do
+            image="$REGISTRY/cielith-$name:${GITHUB_REF_NAME#v}"
+            docker build --platform linux/amd64 \
+              --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+              -t "$image" -f "infra/docker/$name.Dockerfile" "apps/$name"
+            docker push "$image"
+            # The digest: whatever happens to the tag later, this is what is deployed.
+            echo "${name^^}_IMAGE=$(docker inspect -f '{{index .RepoDigests 0}}' "$image")" >> "$GITHUB_ENV"
+          done
+      - name: Point the deploy branch to them
+        run: |
+          python3 infra/scripts/render_stack.py > "$RUNNER_TEMP/docker-compose.yml"
+          file=$(git hash-object -w "$RUNNER_TEMP/docker-compose.yml")
+          tree=$(printf '100644 blob %s\tdocker-compose.yml\n' "$file" | git mktree)
+          parent=$(git rev-parse -q --verify origin/deploy || true)
+          export GIT_AUTHOR_NAME="github-actions[bot]" GIT_COMMITTER_NAME="github-actions[bot]"
+          export GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+          export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+          commit=$(git commit-tree "$tree" ${parent:+-p "$parent"} -m "Deploy $GITHUB_REF_NAME")
+          git push origin "$commit:refs/heads/deploy"

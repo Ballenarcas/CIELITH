@@ -1,8 +1,8 @@
 # 0016. Deploy each release to a homelab with Portainer
 
 - **Status:** accepted, 2026-12-24
-- **Delivered in:** v0.6.0
-- **Amends:** [0013](0013-installable-app.md) (private HTTPS access moves from v0.7.0 to v0.6.0, and deployment from v0.9.0)
+- **Delivered in:** v0.5.1
+- **Amends:** [0013](0013-installable-app.md) (private HTTPS access moves from v0.7.0 to v0.5.1, and deployment from v0.9.0)
 
 ## Context
 
