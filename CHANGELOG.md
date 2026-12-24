@@ -4,6 +4,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- A second model for email, chosen in Settings. It writes your drafts and looks once more at the emails the first model cannot sort, within the same daily limit. Until you choose one, nothing changes. Migration `0023` only adds columns.
+
 ### Changed
 
 - OpenAI and Claude are called over HTTP, without their SDKs. The backend uses about 60 MB less memory, and a reply that never ends is cut at twice `AI_REQUEST_TIMEOUT_SECONDS`.
