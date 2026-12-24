@@ -1,0 +1,177 @@
+# Written by the release workflow from docker-compose.prod.yml. Do not edit.
+name: cielith-prod
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }
+
+x-app: &app
+  image: ghcr.io/ballenarcas/cielith-backend@sha256:4f6f061f76e54c7d45d6aaa2a0db2eb4af19d10b138095c4b0d8864b4939878e
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks: [internal]
+  logging: *logging
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+
+x-app-env: &app-env
+  ENVIRONMENT: production
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  LOG_JSON: ${LOG_JSON:-false}
+  POSTGRES_HOST: database
+  POSTGRES_DB: cielith
+  POSTGRES_USER: cielith
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+
+x-ai-env: &ai-env
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  AI_REQUEST_TIMEOUT_SECONDS: ${AI_REQUEST_TIMEOUT_SECONDS:-120}
+  AI_USD_TO_EUR: ${AI_USD_TO_EUR:-}
+  AI_USD_TO_EUR_AS_OF: ${AI_USD_TO_EUR_AS_OF:-}
+  AI_FX_MARGIN: ${AI_FX_MARGIN:-}
+  AI_FX_MAX_AGE_DAYS: ${AI_FX_MAX_AGE_DAYS:-30}
+
+services:
+  database:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cielith
+      POSTGRES_USER: cielith
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      # Over the network: while the server prepares a new database it only listens inside.
+      test: ["CMD-SHELL", "pg_isready -U cielith -d cielith -h 127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+    networks: [internal]
+    logging: *logging
+
+  # Before each update: a copy of the database, then its migrations. If either fails, the new
+  # version does not start.
+  backup:
+    image: postgres:17-alpine
+    environment:
+      PGHOST: database
+      PGUSER: cielith
+      PGDATABASE: cielith
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+    command:
+      - sh
+      - -euc
+      - |
+        umask 077
+        file=/backups/cielith-$$(date -u +%Y%m%dT%H%M%SZ).dump
+        pg_dump -Fc -f "$$file.part"
+        mv "$$file.part" "$$file"
+        echo "Saved $$file"
+    volumes:
+      - backups:/backups
+    depends_on:
+      database:
+        condition: service_healthy
+    networks: [internal]
+    logging: *logging
+
+  migrate:
+    <<: *app
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    environment: *app-env
+    depends_on:
+      backup:
+        condition: service_completed_successfully
+
+  backend:
+    <<: *app
+    environment:
+      <<: [*app-env, *ai-env]
+      SESSION_TTL_MINUTES: ${SESSION_TTL_MINUTES:-10080}
+      SESSION_IDLE_TIMEOUT_MINUTES: ${SESSION_IDLE_TIMEOUT_MINUTES:-1440}
+      SESSION_COOKIE_SAMESITE: ${SESSION_COOKIE_SAMESITE:-lax}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set ALLOWED_ORIGINS to the https address of CIELITH}
+      LOGIN_MAX_ATTEMPTS: ${LOGIN_MAX_ATTEMPTS:-5}
+      LOGIN_WINDOW_SECONDS: ${LOGIN_WINDOW_SECONDS:-900}
+      # The web server and the host, which forwards what comes from Tailscale.
+      TRUSTED_PROXY_IPS: ${CIELITH_SUBNET:-172.30.77.0/24}
+      REGISTRATION_CODE: ${REGISTRATION_CODE:-}
+      CALENDAR_ICS_URL: ${CALENDAR_ICS_URL:-}
+      CALENDAR_ICS_USER_EMAIL: ${CALENDAR_ICS_USER_EMAIL:-}
+      AI_DEFAULT_PROVIDER: ${AI_DEFAULT_PROVIDER:-openai}
+      AI_ANTHROPIC_MODEL: ${AI_ANTHROPIC_MODEL:-claude-opus-5-5}
+      AI_OPENAI_MODEL: ${AI_OPENAI_MODEL:-gpt-6-luna}
+      AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-4096}
+      AI_MONTHLY_BUDGET_EUR: ${AI_MONTHLY_BUDGET_EUR:-10}
+      AI_WARNING_THRESHOLDS: ${AI_WARNING_THRESHOLDS:-50,80,100}
+      AI_CONTEXT_MAX_CHARS: ${AI_CONTEXT_MAX_CHARS:-24000}
+      AI_REQUESTS_PER_MINUTE: ${AI_REQUESTS_PER_MINUTE:-20}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Background jobs. No provider keys: it does not use them.
+  worker:
+    <<: *app
+    command: ["python", "-m", "app.worker"]
+    environment: *app-env
+
+  # The owner's inbox: the only service that gets its password. Off until MAIL_REPLICAS=1.
+  mail:
+    <<: *app
+    command: ["python", "-m", "app.mail_worker"]
+    deploy:
+      replicas: ${MAIL_REPLICAS:-0}
+    # So one that is being sent can finish: cut short, nobody knows whether it left.
+    stop_grace_period: 5m
+    environment:
+      <<: [*app-env, *ai-env]
+      MAIL_IMAP_HOST: ${MAIL_IMAP_HOST:-}
+      MAIL_IMAP_PORT: ${MAIL_IMAP_PORT:-993}
+      MAIL_SMTP_HOST: ${MAIL_SMTP_HOST:-}
+      MAIL_SMTP_PORT: ${MAIL_SMTP_PORT:-465}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_USER_EMAIL: ${MAIL_USER_EMAIL:-}
+
+  frontend:
+    image: ghcr.io/ballenarcas/cielith-frontend@sha256:a20c70eb0eab2c3b5811a5e71b9b45c4320ac5c487247e2c8e5c7c10e4882d10
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Only this machine: Tailscale Serve gives it HTTPS and the private network.
+    ports:
+      - "127.0.0.1:${CIELITH_PORT:-8420}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [internal]
+    logging: *logging
+
+volumes:
+  postgres_data:
+  backups:
+
+networks:
+  internal:
+    ipam:
+      config:
+        - subnet: ${CIELITH_SUBNET:-172.30.77.0/24}
