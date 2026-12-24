@@ -27,6 +27,8 @@ _INVISIBLE = re.compile(
     "[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff"
     "\U000e0000-\U000e007f]"
 )
+# Some programs send a whole page and call it plain text.
+_HTML_PAGE = re.compile(r"[\s\ufeff]*<(?:!doctype\s+html|html)\b", re.IGNORECASE)
 _AUTOMATIC_SENDER = re.compile(
     r"^(?:no-?_?reply|do-?_?not-?_?reply|mailer-daemon|postmaster|bounces?)\b", re.IGNORECASE
 )
@@ -140,7 +142,7 @@ def _body(message: EmailMessage) -> str:
             text = raw.decode(part.get_content_charset() or "utf-8", "replace")
         except LookupError:  # an unknown charset
             text = raw.decode("utf-8", "replace")
-        text = clean(_from_html(text) if kind == "html" else text)
+        text = clean(_from_html(text) if kind == "html" or _HTML_PAGE.match(text) else text)
         # Line by line: a pattern for trailing spaces would be quadratic on a long run of them.
         text = "\n".join(line.rstrip() for line in text.split("\n"))
         text = re.sub(r"\n{3,}", "\n\n", text).strip()

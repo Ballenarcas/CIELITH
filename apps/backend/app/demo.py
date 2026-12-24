@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import date, timedelta
 from email.message import EmailMessage
 
 from sqlalchemy import select
@@ -136,6 +136,9 @@ class DemoInbox(Inbox):
 
     def new_uids(self, after: int) -> list[int]:
         return list(range(after + 1, self.last_uid + 1))
+
+    def uids_since(self, day: date) -> list[int]:
+        return self.new_uids(0)
 
     def fetch(self, uid: int) -> Fetched:
         received = utcnow() - timedelta(hours=self.last_uid - uid)

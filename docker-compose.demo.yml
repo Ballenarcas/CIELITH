@@ -86,6 +86,7 @@ services:
     build:
       context: ./apps/frontend
       dockerfile: ../../infra/docker/frontend.Dockerfile
+      target: dev
     environment:
       API_PROXY_TARGET: http://backend:8000
     ports:

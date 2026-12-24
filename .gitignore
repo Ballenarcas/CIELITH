@@ -30,6 +30,9 @@ Thumbs.db
 .agents/
 .claude/
 .impeccable/
+.github/agents/impeccable-*
+.github/hooks/impeccable.json
+.github/skills/impeccable/
 skills-lock.json
 repomix-output.*
 

@@ -5,6 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
 
 import { AI_USAGE_KEY } from '@/features/ai/useAi'
 
@@ -18,6 +19,7 @@ import {
   fetchMailStatus,
   FILES_MAX_BYTES,
   formatSize,
+  importEmail,
   isLeaving,
   previewReply,
   removeFile,
@@ -28,7 +30,30 @@ import {
 } from './api'
 
 export function useMailStatus() {
-  return useQuery({ queryKey: ['mail', 'status'], queryFn: fetchMailStatus })
+  const client = useQueryClient()
+  const status = useQuery({
+    queryKey: ['mail', 'status'],
+    queryFn: fetchMailStatus,
+    refetchInterval: ({ state }) => (state.data?.importing ? 2_000 : false),
+  })
+  // The list grows with the import.
+  const count = status.data?.import_count
+  const shown = useRef(count)
+  useEffect(() => {
+    if (shown.current !== undefined && shown.current !== count) {
+      void client.invalidateQueries({ queryKey: ['mail', 'list'] })
+    }
+    shown.current = count
+  }, [client, count])
+  return status
+}
+
+export function useImportEmail() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: importEmail,
+    onSuccess: (status) => client.setQueryData(['mail', 'status'], status),
+  })
 }
 
 export function useEmails(params: EmailListParams) {

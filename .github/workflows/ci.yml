@@ -4,12 +4,13 @@ on:
   push:
     branches: [main, develop, "release/**"]
   pull_request:
+  workflow_call: # before a release
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.workflow }}
   cancel-in-progress: true
 
 jobs:
@@ -79,6 +80,26 @@ jobs:
       POSTGRES_PASSWORD: ci-only-password
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build the production images and use them
+        env:
+          BACKEND_IMAGE: cielith-backend:ci
+          FRONTEND_IMAGE: cielith-frontend:ci
+          ALLOWED_ORIGINS: http://localhost:8420
+        run: |
+          for name in backend frontend; do
+            docker build -t "cielith-$name:ci" -f "infra/docker/$name.Dockerfile" "apps/$name"
+          done
+          docker compose -f docker-compose.prod.yml up -d --wait
+          docker compose -f docker-compose.prod.yml logs backup migrate
+          curl -fsS http://localhost:8420/api/v1/health
+          curl -fsSI http://localhost:8420/mail | grep -i "content-security-policy: default-src 'none'"
+          docker compose -f docker-compose.prod.yml exec -T backend alembic check
+      - name: Fill in the images as a release does
+        run: |
+          digest="sha256:$(printf '0%.0s' {1..64})"
+          BACKEND_IMAGE="ghcr.io/x/b@$digest" FRONTEND_IMAGE="ghcr.io/x/f@$digest" \
+            python3 infra/scripts/render_stack.py > "$RUNNER_TEMP/stack.yml"
+          ALLOWED_ORIGINS=https://x docker compose -f "$RUNNER_TEMP/stack.yml" config --quiet
       - name: Validate Compose configuration
         run: |
           docker compose --profile mail config --quiet

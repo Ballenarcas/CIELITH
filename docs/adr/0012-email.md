@@ -3,6 +3,7 @@
 - **Status:** accepted, 2026-12-22
 - **Delivered in:** v0.4.0
 - **Amends:** [0007](0007-model-routing-and-budgets.md)
+- **Amended by:** [0015](0015-import-older-email.md) (older email is imported when the owner asks)
 
 ## Context
 

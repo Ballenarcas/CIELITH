@@ -4,6 +4,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-24
+
+Bring in the email you already had, and run CIELITH on your own server.
+
+To upgrade, back up the database, pull and run `docker compose up --build -d`, then `docker compose exec backend alembic upgrade head` and `docker compose restart worker mail`. Migration `0024` only adds columns. There are no new variables in `.env`.
+
+### Added
+
+- Import older email: on the Email page, ask for the last 7 or 30 days of your inbox, up to 500 at a time. No model reads the ones more than 2 days old unless you ask for a draft, and your mailbox does not change. Migration `0024` only adds columns.
+- Run CIELITH on your own server: a production stack for Portainer, with private HTTPS through Tailscale. Each version tag publishes its images and the server updates itself, after saving a copy of the database. See `docs/deployment/HOMELAB.md`.
+
+### Fixed
+
+- An email whose sender marks a whole HTML page as plain text is now shown as text, without its code.
+
 ## [0.5.0] - 2026-12-24
 
 Cheaper conversations, a model of your choice to write email, and a simpler interface.

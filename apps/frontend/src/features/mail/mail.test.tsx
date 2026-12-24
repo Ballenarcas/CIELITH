@@ -6,7 +6,14 @@ import { renderApp } from '@/test/renderApp'
 
 import type { MailStatus } from './api'
 
-const READ: MailStatus = { set_up: true, checked_at: '2026-12-22T09:00:00Z', last_error: null }
+const READ: MailStatus = {
+  set_up: true,
+  checked_at: '2026-12-22T09:00:00Z',
+  last_error: null,
+  importing: false,
+  import_count: null,
+  import_capped: false,
+}
 
 const list = () => screen.findByRole('list', { name: 'Email' }, { timeout: 10_000 })
 const subjects = async () =>
@@ -98,7 +105,7 @@ describe('email page', () => {
   })
 
   it('says when the inbox cannot be read and when no model sorts it', async () => {
-    fakeApi({ mailStatus: { set_up: true, checked_at: null, last_error: 'auth' } })
+    fakeApi({ mailStatus: { ...READ, checked_at: null, last_error: 'auth' } })
     renderApp('/mail')
     expect(await screen.findByRole('alert', {}, { timeout: 10_000 })).toHaveTextContent(
       /rejected the user name or the password.*has not been read yet/,
@@ -107,6 +114,27 @@ describe('email page', () => {
       'href',
       '/settings',
     )
+  })
+
+  it('imports older email, shows it as it arrives and says if some is left', async () => {
+    const emails = [email({ subject: 'New' })]
+    const api = fakeApi({ mailStatus: READ, emails })
+    renderApp('/mail')
+    expect(await subjects()).toEqual(['New'])
+    await userEvent.click(screen.getByRole('button', { name: 'Import older email' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Import older email' })
+    await userEvent.selectOptions(within(dialog).getByLabelText('Received in'), '30')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Import' }))
+    expect(await screen.findByText(/Importing older email… 0 so far/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Import older email' })).not.toBeInTheDocument()
+    expect(api.calls.find((call) => call.path === '/mail/import')?.body).toEqual({ days: 30 })
+
+    emails.push(email({ subject: 'Old' }))
+    Object.assign(api.db.mailStatus, { importing: false, import_count: 1, import_capped: true })
+    expect(
+      await screen.findByText(/imported: 1\. There is more/, {}, { timeout: 5_000 }),
+    ).toBeInTheDocument()
+    await waitFor(async () => expect(await subjects()).toEqual(['New', 'Old']))
   })
 
   const withModel = aiSettings({

@@ -10,6 +10,22 @@ class EmailNotFoundError(AppError):
         super().__init__("Email not found.")
 
 
+class NoMailboxError(AppError):
+    status_code = 409
+    code = "no_mailbox"
+
+    def __init__(self) -> None:
+        super().__init__("There is no mailbox to import from.")
+
+
+class ImportInProgressError(AppError):
+    status_code = 409
+    code = "import_in_progress"
+
+    def __init__(self) -> None:
+        super().__init__("Older email is already being imported. Wait until it ends.")
+
+
 class DraftFileNotFoundError(AppError):
     status_code = 404
     code = "not_found"

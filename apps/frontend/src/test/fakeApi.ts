@@ -394,6 +394,14 @@ export function fakeApi(
     aiSettings: seed.aiSettings ?? aiSettings(),
     budget: seed.budget ?? budget(),
     settings: AUTH.settings,
+    mailStatus: seed.mailStatus ?? {
+      set_up: false,
+      checked_at: null,
+      last_error: null,
+      importing: false,
+      import_count: null,
+      import_capped: false,
+    },
   }
   const replyChunks = seed.reply ?? ['Hello', ' **there**']
   const calls: Call[] = []
@@ -700,10 +708,10 @@ export function fakeApi(
     if (call.path === '/health') return Promise.resolve(json({ status: 'ok', database: 'up' }))
     if (call.path === '/search') return Promise.resolve(search(url.searchParams.get('q') ?? ''))
     if (call.path === '/ai/activity') return Promise.resolve(page(seed.activity ?? [], url))
-    if (call.path === '/mail/status') {
-      return Promise.resolve(
-        json(seed.mailStatus ?? { set_up: false, checked_at: null, last_error: null }),
-      )
+    if (call.path === '/mail/status') return Promise.resolve(json(db.mailStatus))
+    if (call.path === '/mail/import') {
+      db.mailStatus = { ...db.mailStatus, importing: true, import_count: 0, import_capped: false }
+      return Promise.resolve(json(db.mailStatus, 202))
     }
     if (call.path.startsWith('/mail/emails')) return Promise.resolve(mail(call))
     if (call.path === '/ai/activity/check') {

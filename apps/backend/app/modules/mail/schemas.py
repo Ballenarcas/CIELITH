@@ -16,6 +16,16 @@ class MailStatusOut(BaseModel):
     set_up: bool
     checked_at: UtcDatetime | None = None
     last_error: Literal["auth", "connection"] | None = None
+    # Of older email: whether one is under way, how many the last one added (null if there was
+    # none) and whether it left some out.
+    importing: bool = False
+    import_count: int | None = None
+    import_capped: bool = False
+
+
+class ImportAsk(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    days: Literal[7, 30]
 
 
 class EmailOut(BaseModel):
