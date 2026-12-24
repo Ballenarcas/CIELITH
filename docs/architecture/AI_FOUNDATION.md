@@ -6,9 +6,9 @@ Persistent conversations, Anthropic and OpenAI behind one contract, streamed rep
 
 ```
 app/ai/
-  providers/base.py                ChatProvider contract, events, ProviderError, SDK error mapping
+  providers/base.py                ChatProvider contract, events, ProviderError
   providers/transport.py           HTTP for the adapters: event stream, retries, timeouts, errors
-  providers/anthropic_provider.py  official `anthropic` SDK (Messages API, streaming)
+  providers/anthropic_provider.py  Claude over HTTP (Messages API, streaming)
   providers/openai_provider.py     OpenAI over HTTP (Responses API, streaming)
   providers/registry.py            which providers have an API key
   pricing.json / pricing.py        model catalog, prices and `currency` block; cost calculation
@@ -29,13 +29,13 @@ app/api/v1/conversations.py        conversation CRUD and the streaming endpoint
 app/api/v1/ai.py                   /ai/settings, /ai/usage, /ai/actions and undo, /ai/approvals
 ```
 
-Only the Anthropic adapter imports a provider SDK; OpenAI is called over HTTP and Anthropic will follow ([ADR 0010](../adr/0010-raw-http-providers.md)). Everything else uses the plain types in `base.py`, so the conversation code, persistence and frontend are identical for every provider. No LangChain or other orchestration framework is used. A turn is written as a small graph in plain Python: `TurnState` holds what the turn accumulates in memory, `_call_model` and `_run_tools` are its nodes, and `_next_tool_request` decides whether to run tools or finish (at most `MAX_TOOL_ROUNDS` rounds).
+Both providers are called over HTTP, without their SDKs ([ADR 0010](../adr/0010-raw-http-providers.md)), and only the two adapters know their APIs. Everything else uses the plain types in `base.py`, so the conversation code, persistence and frontend are identical for every provider. No LangChain or other orchestration framework is used. A turn is written as a small graph in plain Python: `TurnState` holds what the turn accumulates in memory, `_call_model` and `_run_tools` are its nodes, and `_next_tool_request` decides whether to run tools or finish (at most `MAX_TOOL_ROUNDS` rounds).
 
 ## Provider contract
 
 `ChatProvider.stream(request)` is an async iterator that yields `TextDelta` events and then exactly one `Completed(stop_reason, usage)`, or raises `ProviderError`.
 
-`ChatProvider.count_input_tokens(request)` returns the provider's own count of the input tokens that `stream(request)` would send: OpenAI's Responses input-token counter, Anthropic's `messages.count_tokens`. Both adapters build the model, instructions, messages and effort with the same function for counting and for generation, so the two cannot diverge. A failed request or a missing, zero or non-integer count raises `ProviderError`; there is no character-based or default count. Only `verify-provider` uses it today.
+`ChatProvider.count_input_tokens(request)` returns the provider's own count of the input tokens that `stream(request)` would send: OpenAI's Responses input-token counter, Anthropic's `/v1/messages/count_tokens`. Both adapters build the model, instructions, messages and effort with the same function for counting and for generation, so the two cannot diverge. A failed request or a missing, zero or non-integer count raises `ProviderError`; there is no character-based or default count. Only `verify-provider` uses it today.
 
 - `GenerationRequest`: model, system instructions, alternating messages, `max_output_tokens`, `timeout_seconds`, optional `temperature`.
 - `Completed.stop_reason`: `end`, `max_tokens` or `refusal`. `usage` is what the provider reported, or `None`; adapters never invent counts.
@@ -46,15 +46,15 @@ Provider specifics:
 
 | | Anthropic | OpenAI |
 |---|---|---|
-| API | `messages.stream()` | `POST /v1/responses` with `stream: true` |
+| API | `POST /v1/messages` with `stream: true` | `POST /v1/responses` with `stream: true` |
 | System prompt | `system` | `instructions` |
 | Output limit | `max_tokens` | `max_output_tokens` |
 | Reasoning | Model default (adaptive). The request's effort (the selected model's catalog `default_reasoning_effort`) is sent as `output_config.effort`, never as a top-level `reasoning`; nothing is sent when it is null. The catalog validates it against the model's own list. No environment variable sets or replaces it | The selected model's catalog `default_reasoning_effort` is sent as `reasoning.effort` (`gpt-6-luna`: `medium`); nothing is sent when it is null |
 | Temperature | Never sent (current Claude models reject sampling parameters) | Sent only if `AI_TEMPERATURE` is set and the catalog entry has `supports_temperature: true` |
 | Retention | Provider default | `store: false` |
-| Usage | `input_tokens` (+ cache tokens) and `output_tokens` from the final message | `input_tokens`, `output_tokens` from the completed event |
+| Usage | `input_tokens` (+ cache tokens) and `output_tokens` from `message_start`, replaced by the totals in `message_delta` | `input_tokens`, `output_tokens` from the completed event |
 
-**Connection to OpenAI** (`transport.py`): 10 seconds to connect, `AI_REQUEST_TIMEOUT_SECONDS` for each read and twice that for the whole call, retries included. A call is sent again once, and only if no answer had started: after a connection error, a timeout, or a 408, 409, 429 or 5xx status, unless `x-should-retry` says otherwise. `Retry-After` is respected up to 2 minutes. Redirects are not followed.
+**Connection** (`transport.py`): 10 seconds to connect, `AI_REQUEST_TIMEOUT_SECONDS` for each read and twice that for the whole call, retries included. A call is sent again once, and only if no answer had started: after a connection error, a timeout, or a 408, 409, 429 or 5xx status, unless `x-should-retry` says otherwise. `Retry-After` is respected up to 2 minutes. Redirects are not followed. Anthropic can also report an error in the middle of a reply; its type decides the `ProviderError.kind`, and it is not retried.
 
 Reasoning tokens are billed as output tokens by both providers and count against the output limit.
 
@@ -71,7 +71,7 @@ API keys are read from the server environment only. They are never stored in the
 | `AI_ANTHROPIC_MODEL` | `claude-opus-5-5` | Default Anthropic model. Must be in the catalog and verified when Anthropic is the default provider; otherwise tolerated (Anthropic then has no default) |
 | `AI_OPENAI_MODEL` | `gpt-6-luna` | Default OpenAI model. Must be in the catalog and verified while OpenAI is the default provider, or the backend refuses to start |
 | `AI_MAX_OUTPUT_TOKENS` | `4096` | Default output limit per reply (256–32 000) |
-| `AI_REQUEST_TIMEOUT_SECONDS` | `120` | How long to wait for the provider each time it is silent. A whole call to OpenAI can take twice that |
+| `AI_REQUEST_TIMEOUT_SECONDS` | `120` | How long to wait for the provider each time it is silent. A whole call can take twice that |
 | `AI_TEMPERATURE` | unset | See the table above |
 | `AI_CONTEXT_MAX_CHARS` | `24000` | Pinned memories (at most a quarter) plus history sent with each request |
 | `AI_REQUESTS_PER_MINUTE` | `20` | Per-user request throttle |

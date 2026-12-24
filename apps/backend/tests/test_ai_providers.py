@@ -3,13 +3,11 @@
 import asyncio
 import inspect
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import nullcontext
 from dataclasses import replace
-from types import SimpleNamespace
 from typing import Any
 
-import anthropic
 import httpx
 import pytest
 from sqlalchemy.orm import Session
@@ -31,7 +29,6 @@ from app.ai.providers.base import (
     ToolSpec,
     Usage,
     generate,
-    normalize_sdk_error,
 )
 from app.ai.providers.openai_provider import OpenAIProvider
 from app.ai.providers.registry import ProviderRegistry
@@ -63,59 +60,182 @@ def collect(provider: ChatProvider, request: GenerationRequest = REQUEST) -> lis
     return asyncio.run(run())
 
 
-def bare(cls: type[Exception]) -> Exception:
-    """An SDK exception without its HTTP plumbing: only its class matters for mapping."""
-    return cls.__new__(cls)
-
-
-async def _aiter(items: list[Any]) -> AsyncIterator[Any]:
-    for item in items:
-        if isinstance(item, Exception):
-            raise item
-        yield item
-
-
 # --- Anthropic -----------------------------------------------------------------------
 
 
-class FakeAnthropicStream:
-    def __init__(self, chunks: list[Any], final: Any) -> None:
-        self.text_stream = _aiter(chunks)
-        self._final = final
+class FakeAnthropic(httpx.AsyncBaseTransport):
+    """Anthropic's side of the connection: records requests and replays SSE scripts.
 
-    async def __aenter__(self) -> "FakeAnthropicStream":
-        return self
+    An exception among the events breaks the stream at that point.
+    """
 
-    async def __aexit__(self, *exc: object) -> None:
-        return None
+    def __init__(
+        self,
+        events: Sequence[dict[str, Any] | Exception] = (),
+        *,
+        scripts: Sequence[Sequence[dict[str, Any] | Exception]] | None = None,
+        status: int = 200,
+        headers: dict[str, str] | None = None,
+        error_body: str = "",
+        open_error: Exception | None = None,
+        counted: Any = None,
+    ) -> None:
+        self.calls: list[dict[str, Any]] = []  # bodies of /v1/messages
+        self.counts: list[dict[str, Any]] = []  # bodies of /v1/messages/count_tokens
+        self.requests: list[httpx.Request] = []
+        self.closed = False
+        self.closed_count = 0
+        self._events = list(events)
+        self._scripts = [list(s) for s in scripts] if scripts is not None else None
+        self._status = status
+        self._headers = headers or {}
+        self._error_body = error_body
+        self._open_error = open_error
+        self._counted = counted
 
-    async def get_final_message(self) -> Any:
-        return self._final
-
-
-class FakeAnthropicClient:
-    def __init__(self, chunks: list[Any], final: Any = None, open_error: Exception | None = None):
-        self.calls: list[dict[str, Any]] = []
-        self._chunks, self._final, self._open_error = chunks, final, open_error
-        self.messages = SimpleNamespace(stream=self._stream)
-
-    def _stream(self, **params: Any) -> FakeAnthropicStream:
-        self.calls.append(params)
-        if self._open_error:
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        body = json.loads(await request.aread())
+        if request.url.path == "/v1/messages/count_tokens":
+            self.counts.append(body)
+            if self._open_error is not None:
+                raise self._open_error
+            if self._status >= 400 and self._error_body:
+                return httpx.Response(self._status, text=self._error_body, headers=self._headers)
+            return httpx.Response(self._status, json=self._counted, headers=self._headers)
+        assert request.url.path == "/v1/messages"
+        self.calls.append(body)
+        if self._open_error is not None:
             raise self._open_error
-        return FakeAnthropicStream(self._chunks, self._final)
+        if self._status >= 400:
+            return httpx.Response(self._status, text=self._error_body, headers=self._headers)
+        if self._scripts is not None:
+            script = self._scripts[min(len(self.calls) - 1, len(self._scripts) - 1)]
+        else:
+            script = self._events
+        return httpx.Response(
+            self._status, stream=_AnthropicBody(self, script), headers=self._headers
+        )
 
 
-def anthropic_final(stop: str = "end_turn", **usage: int) -> Any:
-    return SimpleNamespace(
-        stop_reason=stop,
-        usage=SimpleNamespace(
-            input_tokens=usage.get("input", 10),
-            output_tokens=usage.get("output", 20),
-            cache_creation_input_tokens=usage.get("cache_write"),
-            cache_read_input_tokens=usage.get("cache_read"),
-        ),
-    )
+class _AnthropicBody(httpx.AsyncByteStream):
+    def __init__(self, server: FakeAnthropic, events: Sequence[dict[str, Any] | Exception]) -> None:
+        self._server = server
+        self._events = events
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for event in self._events:
+            if isinstance(event, Exception):
+                raise event
+            event_type = event.get("type")
+            prefix = f"event: {event_type}\n" if isinstance(event_type, str) else ""
+            yield f"{prefix}data: {json.dumps(event)}\n\n".encode()
+
+    async def aclose(self) -> None:
+        self._server.closed = True
+        self._server.closed_count += 1
+
+
+def anthropic_provider(
+    server: httpx.AsyncBaseTransport,
+    *,
+    api_key: str = "sk-ant-test",
+    max_retries: int = 0,
+) -> AnthropicProvider:
+    return AnthropicProvider(api_key, max_retries=max_retries, transport=server)
+
+
+def anthropic_message_start(
+    *,
+    input_tokens: int = 10,
+    output_tokens: int = 1,
+    cache_write: int | None = None,
+    cache_read: int | None = None,
+    usage: Any = ...,
+) -> dict[str, Any]:
+    if usage is ...:
+        usage_dict: dict[str, Any] = {
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+        }
+        if cache_write is not None:
+            usage_dict["cache_creation_input_tokens"] = cache_write
+        if cache_read is not None:
+            usage_dict["cache_read_input_tokens"] = cache_read
+        usage = usage_dict
+    return {
+        "type": "message_start",
+        "message": {
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "content": [],
+            "model": "some-model",
+            "stop_reason": None,
+            "stop_sequence": None,
+            "usage": usage,
+        },
+    }
+
+
+def anthropic_block_start(index: int, content_block: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "content_block_start", "index": index, "content_block": content_block}
+
+
+def anthropic_block_delta(index: int, delta: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "content_block_delta", "index": index, "delta": delta}
+
+
+def anthropic_block_stop(index: int) -> dict[str, Any]:
+    return {"type": "content_block_stop", "index": index}
+
+
+def anthropic_message_delta(
+    stop_reason: str | None = "end_turn",
+    *,
+    usage: Any = ...,
+    output_tokens: int = 20,
+) -> dict[str, Any]:
+    if usage is ...:
+        usage = {"output_tokens": output_tokens}
+    return {
+        "type": "message_delta",
+        "delta": {"stop_reason": stop_reason, "stop_sequence": None},
+        "usage": usage,
+    }
+
+
+def anthropic_message_stop() -> dict[str, Any]:
+    return {"type": "message_stop"}
+
+
+def anthropic_stream(
+    *chunks: str | Exception,
+    stop: str | None = "end_turn",
+    input_tokens: int = 10,
+    output_tokens: int = 20,
+    cache_write: int | None = None,
+    cache_read: int | None = None,
+) -> list[dict[str, Any] | Exception]:
+    events: list[dict[str, Any] | Exception] = [
+        anthropic_message_start(
+            input_tokens=input_tokens,
+            output_tokens=1,
+            cache_write=cache_write,
+            cache_read=cache_read,
+        )
+    ]
+    if chunks:
+        events.append(anthropic_block_start(0, {"type": "text", "text": ""}))
+        for chunk in chunks:
+            if isinstance(chunk, Exception):
+                events.append(chunk)
+            else:
+                events.append(anthropic_block_delta(0, {"type": "text_delta", "text": chunk}))
+        events.append(anthropic_block_stop(0))
+    events.append(anthropic_message_delta(stop, output_tokens=output_tokens))
+    events.append(anthropic_message_stop())
+    return events
 
 
 ANTHROPIC_PAYLOAD = {
@@ -127,7 +247,7 @@ ANTHROPIC_PAYLOAD = {
         {"role": "assistant", "content": "Hello"},
         {"role": "user", "content": "?"},
     ],
-    "timeout": 30.0,
+    "stream": True,
 }
 # The Claude effort values. The catalog validates them, not the adapter.
 ANTHROPIC_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
@@ -138,25 +258,35 @@ def with_effort(effort: str | None) -> GenerationRequest:
 
 
 def test_anthropic_adapter_streams_and_reports_usage() -> None:
-    client = FakeAnthropicClient(["Hel", "lo"], anthropic_final(input=7, output=9, cache_read=3))
-    provider = AnthropicProvider("unused", client=client)
+    server = FakeAnthropic(
+        anthropic_stream("Hel", "lo", input_tokens=7, output_tokens=9, cache_read=3)
+    )
+    provider = anthropic_provider(server)
 
     assert collect(provider, with_effort("low")) == [
         TextDelta("Hel"),
         TextDelta("lo"),
         Completed(stop_reason="end", usage=Usage(input_tokens=10, output_tokens=9)),
     ]
-    (call,) = client.calls
-    # Exactly these fields: the effort goes in output_config, never as a top-level
-    # `reasoning`; sampling and thinking parameters are rejected by current Claude models.
+    (call,) = server.calls
+    # Exactly these fields: effort goes in output_config, never as a top-level `reasoning`;
+    # sampling and thinking parameters are rejected by current Claude models.
     assert call == {**ANTHROPIC_PAYLOAD, "output_config": {"effort": "low"}}
+    (request,) = server.requests
+    assert request.method == "POST"
+    assert str(request.url) == "https://api.anthropic.com/v1/messages"
+    assert request.headers["authorization"] == "Bearer sk-ant-test"
+    assert request.headers["anthropic-version"] == "2026-10-21"
+    assert request.headers["content-type"] == "application/json"
+    assert request.extensions["timeout"]["read"] == 30.0
+    assert server.closed is True
 
 
 @pytest.mark.parametrize("effort", ANTHROPIC_EFFORTS)
 def test_anthropic_sends_the_request_effort_as_output_config(effort: str) -> None:
-    client = FakeAnthropicClient([], anthropic_final())
-    collect(AnthropicProvider("unused", client=client), with_effort(effort))
-    assert client.calls == [{**ANTHROPIC_PAYLOAD, "output_config": {"effort": effort}}]
+    server = FakeAnthropic(anthropic_stream())
+    collect(anthropic_provider(server), with_effort(effort))
+    assert server.calls == [{**ANTHROPIC_PAYLOAD, "output_config": {"effort": effort}}]
 
 
 def test_anthropic_without_an_effort_sends_no_output_config() -> None:
@@ -164,9 +294,9 @@ def test_anthropic_without_an_effort_sends_no_output_config() -> None:
     # the same. Neither the adapter nor its constructor has an effort of its own.
     assert REQUEST.reasoning_effort is None
     for request in (REQUEST, with_effort(None)):
-        client = FakeAnthropicClient([], anthropic_final())
-        collect(AnthropicProvider("unused", client=client), request)
-        assert client.calls == [ANTHROPIC_PAYLOAD]
+        server = FakeAnthropic(anthropic_stream())
+        collect(anthropic_provider(server), request)
+        assert server.calls == [ANTHROPIC_PAYLOAD]
     assert "effort" not in inspect.signature(AnthropicProvider).parameters
 
 
@@ -179,53 +309,85 @@ def test_anthropic_effort_ignores_the_retired_environment_variable(
     monkeypatch.setenv("AI_ANTHROPIC_EFFORT", "max")
     settings = Settings()
     assert not hasattr(settings, "ai_anthropic_effort")
-    provider = ProviderRegistry(settings).get("anthropic")
+    provider = ProviderRegistry(settings, max_retries=0).get("anthropic")
     assert isinstance(provider, AnthropicProvider)
-    client = FakeAnthropicClient([], anthropic_final())
-    provider._client = client  # the real SDK client is never called
+    server = FakeAnthropic(anthropic_stream())
+    provider._http._client = httpx.AsyncClient(transport=server)  # never touch the real network
     collect(provider, with_effort(None))
     collect(provider, with_effort("medium"))
-    assert client.calls == [
+    assert server.calls == [
         ANTHROPIC_PAYLOAD,  # no effort requested: none sent, not "max"
         {**ANTHROPIC_PAYLOAD, "output_config": {"effort": "medium"}},  # not replaced by "max"
     ]
 
 
 @pytest.mark.parametrize(
-    ("stop", "expected"), [("max_tokens", "max_tokens"), ("refusal", "refusal"), (None, "end")]
+    ("stop", "expected"),
+    [
+        ("max_tokens", "max_tokens"),
+        ("refusal", "refusal"),
+        ("end_turn", "end"),
+        ("stop_sequence", "end"),
+        ("pause_turn", "end"),
+        (None, "end"),
+    ],
 )
 def test_anthropic_stop_reasons(stop: str | None, expected: str) -> None:
-    client = FakeAnthropicClient([], anthropic_final(stop))  # type: ignore[arg-type]
-    provider = AnthropicProvider("unused", client=client)
-    (completed,) = collect(provider)
+    server = FakeAnthropic(anthropic_stream(stop=stop))
+    (completed,) = collect(anthropic_provider(server))
     assert isinstance(completed, Completed) and completed.stop_reason == expected
-    assert "output_config" not in client.calls[0]  # no effort configured, none sent
+    assert "output_config" not in server.calls[0]  # no effort configured, none sent
+
+
+@pytest.mark.parametrize(
+    ("status", "kind"),
+    [
+        (401, "auth"),
+        (403, "auth"),
+        (402, "rate_limit"),
+        (429, "rate_limit"),
+        (400, "invalid_request"),
+        (404, "invalid_request"),
+        (500, "unavailable"),
+        (529, "unavailable"),
+        (418, "unknown"),
+    ],
+)
+def test_anthropic_http_status_errors_are_normalized(status: int, kind: str) -> None:
+    server = FakeAnthropic([], status=status, error_body="secret prompt echo")
+    with pytest.raises(ProviderError) as before:
+        collect(anthropic_provider(server), with_effort("high"))
+    assert before.value.kind == kind and before.value.provider == "anthropic"
+    assert "secret prompt echo" not in str(before.value)
+    assert "secret prompt echo" not in before.value.message
+    # The request reached the server with the request's effort; the error is still normalized.
+    assert server.calls == [{**ANTHROPIC_PAYLOAD, "output_config": {"effort": "high"}}]
 
 
 @pytest.mark.parametrize(
     ("error", "kind"),
     [
-        (anthropic.AuthenticationError, "auth"),
-        (anthropic.PermissionDeniedError, "auth"),
-        (anthropic.RateLimitError, "rate_limit"),
-        (anthropic.NotFoundError, "invalid_request"),
-        (anthropic.BadRequestError, "invalid_request"),
-        (anthropic.APITimeoutError, "timeout"),
-        (anthropic.APIConnectionError, "unavailable"),
+        (httpx.ConnectTimeout("secret"), "timeout"),
+        (httpx.ReadTimeout("secret"), "timeout"),
+        (httpx.ConnectError("secret"), "unavailable"),
+        (httpx.ReadError("secret"), "unavailable"),
     ],
 )
-def test_anthropic_errors_are_normalized(error: type[Exception], kind: str) -> None:
-    failing = FakeAnthropicClient([], open_error=bare(error))
+def test_anthropic_transport_errors_before_and_during_stream_are_normalized(
+    error: Exception, kind: str
+) -> None:
+    failing = FakeAnthropic([], open_error=error)
     with pytest.raises(ProviderError) as before:
-        collect(AnthropicProvider("unused", client=failing), with_effort("high"))
+        collect(anthropic_provider(failing), with_effort("high"))
     assert before.value.kind == kind and before.value.provider == "anthropic"
-    # The request reached the SDK with the request's effort; the error is still normalized.
-    assert failing.calls == [{**ANTHROPIC_PAYLOAD, "output_config": {"effort": "high"}}]
+    assert "secret" not in str(before.value) and "secret" not in before.value.message
 
-    midway = AnthropicProvider("unused", client=FakeAnthropicClient(["partial", bare(error)]))
+    midway = FakeAnthropic(anthropic_stream("partial", error))
     with pytest.raises(ProviderError) as during:
-        collect(midway)
-    assert during.value.kind == kind
+        collect(anthropic_provider(midway))
+    assert during.value.kind == kind and during.value.provider == "anthropic"
+    assert "secret" not in str(during.value) and "secret" not in during.value.message
+    assert midway.closed is True
 
 
 # --- OpenAI --------------------------------------------------------------------------
@@ -424,24 +586,15 @@ def test_openai_failures_before_and_during_the_answer_are_normalized() -> None:
 # --- shared contract -----------------------------------------------------------------
 
 
-def test_status_errors_map_by_status_code() -> None:
-    def status_error(code: int) -> Exception:
-        exc = bare(anthropic.APIStatusError)
-        exc.status_code = code  # type: ignore[attr-defined]
-        return exc
-
-    assert normalize_sdk_error(anthropic, "anthropic", status_error(529)).kind == "unavailable"
-    assert normalize_sdk_error(anthropic, "anthropic", status_error(402)).kind == "rate_limit"
-    assert normalize_sdk_error(anthropic, "anthropic", status_error(418)).kind == "unknown"
-    assert normalize_sdk_error(anthropic, "anthropic", RuntimeError("x")).kind == "unknown"
+def test_provider_error_retryable_and_safe_message() -> None:
     error = ProviderError("timeout", "openai", "APITimeoutError")
     assert error.retryable and "APITimeoutError" not in error.message
     assert not ProviderError("auth", "openai").retryable
 
 
 def test_generate_collects_a_full_response() -> None:
-    client = FakeAnthropicClient(["Full ", "text"], anthropic_final())
-    text, completed = asyncio.run(generate(AnthropicProvider("unused", client=client), REQUEST))
+    server = FakeAnthropic(anthropic_stream("Full ", "text"))
+    text, completed = asyncio.run(generate(anthropic_provider(server), REQUEST))
     assert text == "Full text" and completed.usage == Usage(10, 20)
 
 
@@ -461,28 +614,8 @@ def test_registry_only_offers_configured_providers(monkeypatch: pytest.MonkeyPat
 # --- input token counting --------------------------------------------------
 
 
-class Counter:
-    """A fake SDK token counter: records its arguments and returns a scripted result."""
-
-    def __init__(self, result: Any = None, error: Exception | None = None) -> None:
-        self.calls: list[dict[str, Any]] = []
-        self._result, self._error = result, error
-
-    async def __call__(self, **params: Any) -> Any:
-        self.calls.append(params)
-        if self._error:
-            raise self._error
-        return self._result
-
-
 def count(provider: ChatProvider, request: GenerationRequest) -> int:
     return asyncio.run(provider.count_input_tokens(request))
-
-
-def anthropic_with_counter(counter: Counter) -> tuple[AnthropicProvider, FakeAnthropicClient]:
-    client = FakeAnthropicClient(["Hi"], anthropic_final())
-    client.messages.count_tokens = counter
-    return AnthropicProvider("unused", client=client), client
 
 
 def test_openai_counts_exactly_the_generation_input() -> None:
@@ -500,23 +633,31 @@ def test_openai_counts_exactly_the_generation_input() -> None:
 
 
 def test_anthropic_counts_exactly_the_generation_input() -> None:
-    counter = Counter(SimpleNamespace(input_tokens=17))
-    provider, client = anthropic_with_counter(counter)
-    request = with_effort("high")
+    server = FakeAnthropic(anthropic_stream("Hi"), counted={"input_tokens": 17})
+    provider = anthropic_provider(server)
+    request = replace(REQUEST, reasoning_effort="high", temperature=0.5)
     assert count(provider, request) == 17
+    assert server.calls == []  # counting made no generation call
+    (count_req,) = server.requests
+    assert count_req.method == "POST"
+    assert str(count_req.url) == "https://api.anthropic.com/v1/messages/count_tokens"
+    assert count_req.headers["authorization"] == "Bearer sk-ant-test"
+    assert count_req.headers["anthropic-version"] == "2026-10-21"
+    assert count_req.headers["content-type"] == "application/json"
+    assert count_req.extensions["timeout"]["read"] == 30.0
     collect(provider, request)
-    (counted,), (generated,) = counter.calls, client.calls
-    shared = {"model", "system", "messages", "output_config"}
-    assert counted == {**{k: generated[k] for k in shared}, "timeout": 30.0}
+    (counted,), (generated,) = server.counts, server.calls
+    assert counted == {k: v for k, v in generated.items() if k not in ("max_tokens", "stream")}
+    assert "max_tokens" not in counted and "stream" not in counted
     # Without an effort in the request, the count carries none either.
-    without = Counter(SimpleNamespace(input_tokens=5))
-    count(anthropic_with_counter(without)[0], REQUEST)
-    assert "output_config" not in without.calls[0]
+    without = FakeAnthropic([], counted={"input_tokens": 5})
+    assert count(anthropic_provider(without), REQUEST) == 5
+    assert "output_config" not in without.counts[0]
 
 
-@pytest.mark.parametrize("value", [0, -3, None, "12", 12.0, True])
+@pytest.mark.parametrize("value", [0, -3, None, "12", 12.0, True, False])
 def test_an_invalid_count_is_an_error_never_zero(value: Any) -> None:
-    anthropic_, _ = anthropic_with_counter(Counter(SimpleNamespace(input_tokens=value)))
+    anthropic_ = anthropic_provider(FakeAnthropic([], counted={"input_tokens": value}))
     openai_ = openai_provider(FakeOpenAI([], counted={"input_tokens": value}))
     for provider in (anthropic_, openai_):
         with pytest.raises(ProviderError) as exc:
@@ -526,23 +667,22 @@ def test_an_invalid_count_is_an_error_never_zero(value: Any) -> None:
 
 @pytest.mark.parametrize("answer", [{"object": "response.input_tokens"}, ["not", "an", "object"]])
 def test_a_response_without_a_count_is_an_error(answer: Any) -> None:
-    with pytest.raises(ProviderError):
-        count(openai_provider(FakeOpenAI([], counted=answer)), REQUEST)
+    for provider in (
+        anthropic_provider(FakeAnthropic([], counted=answer)),
+        openai_provider(FakeOpenAI([], counted=answer)),
+    ):
+        with pytest.raises(ProviderError) as exc:
+            count(provider, REQUEST)
+        assert exc.value.kind == "unknown"
 
 
 def test_count_errors_are_normalized() -> None:
-    anthropic_, _ = anthropic_with_counter(Counter(error=bare(anthropic.RateLimitError)))
+    anthropic_ = anthropic_provider(FakeAnthropic([], status=429, counted={}))
     openai_ = openai_provider(FakeOpenAI([], status=429, counted={}))
     for provider in (anthropic_, openai_):
         with pytest.raises(ProviderError) as exc:
             count(provider, REQUEST)
         assert exc.value.kind == "rate_limit"
-
-
-def test_an_sdk_client_without_a_counter_is_an_error() -> None:
-    provider = AnthropicProvider("unused", client=FakeAnthropicClient([]))
-    with pytest.raises(ProviderError, match="no input token counter"):
-        count(provider, REQUEST)
 
 
 def test_registry_passes_the_retry_count(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -552,7 +692,7 @@ def test_registry_passes_the_retry_count(monkeypatch: pytest.MonkeyPatch) -> Non
         registry = ProviderRegistry(Settings(), max_retries=retries)
         anthropic_: Any = registry.get("anthropic")
         openai_: Any = registry.get("openai")
-        assert anthropic_._client.max_retries == retries
+        assert anthropic_._http._max_retries == retries
         assert openai_._http._max_retries == retries
 
 
@@ -709,47 +849,65 @@ def test_openai_counts_the_tools_it_will_send() -> None:
     assert "include" not in counted  # an output option, not part of the input
 
 
-def anthropic_final_with(content: list[Any], stop: str = "tool_use") -> Any:
-    message = anthropic_final(stop)
-    message.content = content
-    return message
-
-
-THINKING = SimpleNamespace(type="thinking", thinking="", signature="sig")
-TOOL_USE = SimpleNamespace(type="tool_use", id="toolu_1", name="list_tasks", input={"q": "ñ"})
+THINKING_BLOCK = {"type": "thinking", "thinking": "", "signature": "sig"}
+TOOL_USE_BLOCK = {"type": "tool_use", "id": "toolu_1", "name": "list_tasks", "input": {"q": "ñ"}}
 
 
 def test_anthropic_offers_tools_and_returns_the_calls_with_the_blocks_to_resend() -> None:
-    client = FakeAnthropicClient(["Let me look."], anthropic_final_with([THINKING, TOOL_USE]))
-    events = collect(AnthropicProvider("unused", client=client), replace(REQUEST, tools=(TOOL,)))
+    server = FakeAnthropic(
+        [
+            anthropic_message_start(),
+            anthropic_block_start(0, {"type": "thinking", "thinking": ""}),
+            anthropic_block_delta(0, {"type": "signature_delta", "signature": "sig"}),
+            anthropic_block_stop(0),
+            anthropic_block_start(1, {"type": "text", "text": ""}),
+            anthropic_block_delta(1, {"type": "text_delta", "text": "Let me look."}),
+            anthropic_block_stop(1),
+            anthropic_block_start(
+                2, {"type": "tool_use", "id": "toolu_1", "name": "list_tasks", "input": {}}
+            ),
+            anthropic_block_delta(2, {"type": "input_json_delta", "partial_json": '{"q": "ñ"}'}),
+            anthropic_block_stop(2),
+            anthropic_message_delta("tool_use"),
+            anthropic_message_stop(),
+        ]
+    )
+    events = collect(anthropic_provider(server), replace(REQUEST, tools=(TOOL,)))
+    assert events[:-1] == [TextDelta("Let me look.")]
     completed = events[-1]
     assert isinstance(completed, Completed) and completed.stop_reason == "tool_calls"
     (call,) = completed.tool_calls
     assert (call.call_id, call.name) == ("toolu_1", "list_tasks")
     assert json.loads(call.arguments) == {"q": "ñ"}
-    assert completed.continuation == (THINKING, TOOL_USE)  # thinking goes back unchanged
-    assert client.calls[0]["tools"] == [
+    # Thinking, text and tool_use blocks travel back in order as plain dicts.
+    assert completed.continuation == (
+        THINKING_BLOCK,
+        {"type": "text", "text": "Let me look."},
+        TOOL_USE_BLOCK,
+    )
+    assert server.calls[0]["tools"] == [
         {
             "name": "list_tasks",
             "description": "List tasks.",
             "input_schema": {"type": "object", "properties": {}},
         }
     ]
-    assert client.calls[0]["tool_choice"] == {"type": "auto"}
+    assert server.calls[0]["tool_choice"] == {"type": "auto"}
 
 
 def test_anthropic_resends_each_round_and_counts_the_same_input() -> None:
-    counter = Counter(SimpleNamespace(input_tokens=5))
-    provider, client = anthropic_with_counter(counter)
+    server = FakeAnthropic(anthropic_stream("Hi"), counted={"input_tokens": 5})
+    provider = anthropic_provider(server)
     round_ = ToolRound(
-        items=(THINKING, TOOL_USE), results=(ToolResult("toolu_1", "a"), ToolResult("toolu_2", "b"))
+        items=(THINKING_BLOCK, TOOL_USE_BLOCK),
+        results=(ToolResult("toolu_1", "a"), ToolResult("toolu_2", "b")),
     )
     request = replace(REQUEST, tools=(TOOL,), tool_rounds=(round_,), allow_tool_calls=False)
     collect(provider, request)
     assert count(provider, request) == 5
-    (sent,), (counted,) = client.calls, counter.calls
+    (sent,), (counted,) = server.calls, server.counts
     assert sent["messages"][-2:] == [
-        {"role": "assistant", "content": [THINKING, TOOL_USE]},
+        {"role": "assistant", "content": [THINKING_BLOCK, TOOL_USE_BLOCK]},
         {
             "role": "user",  # every result of the round in one message
             "content": [
@@ -759,13 +917,23 @@ def test_anthropic_resends_each_round_and_counts_the_same_input() -> None:
         },
     ]
     assert sent["tool_choice"] == {"type": "none"}  # the last call must answer in text
-    assert counted == {k: v for k, v in sent.items() if k != "max_tokens"}
+    assert counted == {k: v for k, v in sent.items() if k not in ("max_tokens", "stream")}
 
 
 def test_anthropic_never_runs_a_call_cut_off_by_the_output_limit() -> None:
-    client = FakeAnthropicClient([], anthropic_final_with([TOOL_USE], stop="max_tokens"))
-    (completed,) = collect(
-        AnthropicProvider("unused", client=client), replace(REQUEST, tools=(TOOL,))
+    server = FakeAnthropic(
+        [
+            anthropic_message_start(),
+            anthropic_block_start(
+                0, {"type": "tool_use", "id": "toolu_1", "name": "list_tasks", "input": {}}
+            ),
+            # Half-written JSON when max_tokens hits must not raise.
+            anthropic_block_delta(0, {"type": "input_json_delta", "partial_json": '{"q": "half'}),
+            anthropic_block_stop(0),
+            anthropic_message_delta("max_tokens"),
+            anthropic_message_stop(),
+        ]
     )
+    (completed,) = collect(anthropic_provider(server), replace(REQUEST, tools=(TOOL,)))
     assert isinstance(completed, Completed) and completed.stop_reason == "max_tokens"
     assert completed.tool_calls == () and completed.continuation == ()

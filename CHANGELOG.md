@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
-- OpenAI is called over HTTP, without its SDK. The backend uses about 13 MB less memory, and a reply that never ends is cut at twice `AI_REQUEST_TIMEOUT_SECONDS`.
+- OpenAI and Claude are called over HTTP, without their SDKs. The backend uses about 60 MB less memory, and a reply that never ends is cut at twice `AI_REQUEST_TIMEOUT_SECONDS`.
 
 ## [0.4.0] - 2026-12-22
 
