@@ -1,11 +1,13 @@
 import json
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from typing import Any
 
-import anthropic
+import httpx
 
 from app.ai.providers.base import (
     Completed,
+    ErrorKind,
     GenerationRequest,
     ProviderError,
     StopReason,
@@ -14,14 +16,31 @@ from app.ai.providers.base import (
     ToolCall,
     Usage,
     checked_token_count,
-    normalize_sdk_error,
 )
+from app.ai.providers.transport import ProviderTransport
+
+BASE_URL = "https://api.anthropic.com/v1"
 
 _STOP_REASONS: dict[str, StopReason] = {
     "max_tokens": "max_tokens",
     "refusal": "refusal",
     "tool_use": "tool_calls",
 }
+# An `error` event arrives after a 200, so its type stands in for the HTTP status.
+_ERROR_KINDS: dict[str, ErrorKind] = {
+    "authentication_error": "auth",
+    "permission_error": "auth",
+    "rate_limit_error": "rate_limit",
+    "billing_error": "rate_limit",
+    "timeout_error": "timeout",
+    "overloaded_error": "unavailable",
+    "api_error": "unavailable",
+    "invalid_request_error": "invalid_request",
+    "not_found_error": "invalid_request",
+    "request_too_large": "invalid_request",
+}
+_INPUT_COUNTS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+_CACHE = {"type": "ephemeral"}  # lasts 5 minutes from its last use
 
 
 def _input_params(request: GenerationRequest) -> dict[str, Any]:
@@ -42,9 +61,14 @@ def _input_params(request: GenerationRequest) -> dict[str, Any]:
                 ],
             }
         )
+    # The mark ends a prefix (tools, then system) that other conversations can reuse, and that
+    # the last call of a turn still reads although its `tool_choice` changes.
+    system: Any = request.system
+    if request.cache:
+        system = [{"type": "text", "text": system, "cache_control": _CACHE}]
     params: dict[str, Any] = {
         "model": request.model,
-        "system": request.system,
+        "system": system,
         "messages": messages,
     }
     if request.tools:
@@ -63,63 +87,148 @@ def _input_params(request: GenerationRequest) -> dict[str, Any]:
 
 
 class AnthropicProvider:
-    """Claude through the official Anthropic SDK (Messages API, streaming)."""
+    """Claude over HTTP (Messages API, streaming)."""
 
     name = "anthropic"
 
-    def __init__(self, api_key: str, *, client: Any = None, max_retries: int = 1) -> None:
-        # One SDK retry by default: enough for a blip, and it bounds the worst-case wait.
-        self._client: Any = client or anthropic.AsyncAnthropic(
-            api_key=api_key, max_retries=max_retries
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        max_retries: int = 1,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        # One retry by default: enough for a blip, and it bounds the worst-case wait.
+        self._http = ProviderTransport(
+            self.name,
+            BASE_URL,
+            {"Authorization": f"Bearer {api_key}", "anthropic-version": "2026-10-21"},
+            max_retries=max_retries,
+            transport=transport,
         )
 
     async def count_input_tokens(self, request: GenerationRequest) -> int:
-        """`messages.count_tokens` for exactly the input `stream` would send."""
-        counter = getattr(getattr(self._client, "messages", None), "count_tokens", None)
-        if counter is None:
-            raise ProviderError("unknown", self.name, "no input token counter in the SDK client")
-        try:
-            result = await counter(**_input_params(request), timeout=request.timeout_seconds)
-        except anthropic.APIError as exc:
-            raise normalize_sdk_error(anthropic, self.name, exc) from exc
-        return checked_token_count(self.name, getattr(result, "input_tokens", None))
+        """The Messages token count for exactly the input `stream` would send."""
+        result = await self._http.post(
+            "/messages/count_tokens", _input_params(request), request.timeout_seconds
+        )
+        return checked_token_count(self.name, result.get("input_tokens"))
 
     async def stream(self, request: GenerationRequest) -> AsyncIterator[StreamEvent]:
+        # Current Claude models reject sampling parameters, so temperature is never sent.
         params: dict[str, Any] = {
             **_input_params(request),
             "max_tokens": request.max_output_tokens,
-            "timeout": request.timeout_seconds,
+            "stream": True,
         }
-        # Current Claude models reject sampling parameters, so temperature is never sent.
-        try:
-            async with self._client.messages.stream(**params) as stream:
-                async for text in stream.text_stream:
+        if request.cache:
+            params["cache_control"] = _CACHE  # and the conversation so far
+        message = _Message()
+        completed: Completed | None = None
+        async with aclosing(
+            self._http.events("/messages", params, request.timeout_seconds)
+        ) as events:
+            async for event in events:
+                if event.get("type") == "error":
+                    raise self._stream_error(event)
+                try:
+                    text = message.add(event)
+                    if event.get("type") == "message_stop":
+                        completed = message.completed()
+                except (AttributeError, LookupError, TypeError, ValueError):
+                    raise ProviderError("unknown", self.name, "malformed event") from None
+                if text is not None:
                     yield TextDelta(text)
-                final = await stream.get_final_message()
-        except ProviderError:
-            raise
-        except anthropic.APIError as exc:
-            raise normalize_sdk_error(anthropic, self.name, exc) from exc
 
-        usage = final.usage
-        # Cached tokens are reported separately; this app does not use caching yet, so
-        # they are zero, but they are counted as input rather than silently dropped.
-        input_tokens = (
-            usage.input_tokens
-            + (getattr(usage, "cache_creation_input_tokens", None) or 0)
-            + (getattr(usage, "cache_read_input_tokens", None) or 0)
-        )
-        stop = _STOP_REASONS.get(final.stop_reason or "", "end")
-        # A call cut off by the output limit may have incomplete arguments: only a turn that
-        # ended by asking for tools runs them.
-        content = tuple(final.content) if stop == "tool_calls" else ()
-        yield Completed(
+        if completed is None:
+            raise ProviderError("unknown", self.name, "stream ended without a final event")
+        yield completed
+
+    def _stream_error(self, event: dict[str, Any]) -> ProviderError:
+        error = event.get("error")
+        name = error.get("type") if isinstance(error, dict) else None
+        if not isinstance(name, str) or name not in _ERROR_KINDS:
+            return ProviderError("unknown", self.name, "error event")
+        return ProviderError(_ERROR_KINDS[name], self.name, name)
+
+
+class _Message:
+    """The reply put together from its events. A malformed event raises a built-in error."""
+
+    def __init__(self) -> None:
+        self._blocks: list[dict[str, Any]] = []
+        self._tool_json: dict[int, str] = {}
+        self._counts: dict[str, int] = {}
+        self._stop_reason: str | None = None
+
+    def add(self, event: dict[str, Any]) -> str | None:
+        """Take one event in; returns the text to show, if it brings any."""
+        kind = event.get("type")
+        if kind == "message_start":
+            self._count(event["message"].get("usage"))
+        elif kind == "content_block_start":
+            if event["index"] != len(self._blocks):
+                raise ValueError("block out of order")
+            self._blocks.append({**event["content_block"]})
+        elif kind == "content_block_delta":
+            return self._add_delta(event["index"], event["delta"])
+        elif kind == "message_delta":
+            self._stop_reason = event["delta"].get("stop_reason")
+            self._count(event.get("usage"))
+        return None
+
+    def _add_delta(self, index: int, delta: dict[str, Any]) -> str | None:
+        block = self._blocks[index]
+        kind = delta.get("type")
+        if kind == "text_delta":
+            text: str = delta["text"]
+            block["text"] += text
+            return text
+        if kind == "thinking_delta":
+            block["thinking"] += delta["thinking"]
+        elif kind == "signature_delta":
+            block["signature"] = "" + delta["signature"]  # it comes whole; must be text
+        elif kind == "input_json_delta":
+            self._tool_json[index] = self._tool_json.get(index, "") + delta["partial_json"]
+        return None
+
+    def _count(self, usage: dict[str, Any] | None) -> None:
+        """Counts are running totals: a later one replaces the earlier one."""
+        for name, value in (usage or {}).items():
+            if value is None or name not in (*_INPUT_COUNTS, "output_tokens"):
+                continue
+            if type(value) is not int or value < 0:
+                raise ValueError("token count is not a non-negative integer")
+            self._counts[name] = value
+
+    def completed(self) -> Completed:
+        usage = None
+        if "input_tokens" in self._counts and "output_tokens" in self._counts:
+            # The API's `input_tokens` leaves cached tokens out; ours is the total.
+            usage = Usage(
+                input_tokens=sum(self._counts.get(name, 0) for name in _INPUT_COUNTS),
+                output_tokens=self._counts["output_tokens"],
+                cache_read_tokens=self._counts.get("cache_read_input_tokens", 0),
+                cache_write_tokens=self._counts.get("cache_creation_input_tokens", 0),
+            )
+        stop = _STOP_REASONS.get(self._stop_reason or "", "end")
+        if stop != "tool_calls":
+            # A call cut off by the output limit may have incomplete arguments: only a turn
+            # that ended by asking for tools runs them.
+            return Completed(stop_reason=stop, usage=usage)
+        for index, text in self._tool_json.items():
+            if text:
+                arguments = json.loads(text)
+                if not isinstance(arguments, dict):
+                    raise TypeError("tool input is not an object")
+                self._blocks[index]["input"] = arguments
+        return Completed(
             stop_reason=stop,
-            usage=Usage(input_tokens=input_tokens, output_tokens=usage.output_tokens),
+            usage=usage,
             tool_calls=tuple(
-                ToolCall(call_id=b.id, name=b.name, arguments=json.dumps(b.input))
-                for b in content
-                if b.type == "tool_use"
+                ToolCall(call_id=b["id"], name=b["name"], arguments=json.dumps(b["input"]))
+                for b in self._blocks
+                if b["type"] == "tool_use"
             ),
-            continuation=content,
+            continuation=tuple(self._blocks),
         )

@@ -85,6 +85,8 @@ def _out(
         hard_limit_enabled=settings.hard_limit_enabled,
         background_provider=settings.background_provider,
         background_model=settings.background_model,
+        writer_provider=settings.writer_provider,
+        writer_model=settings.writer_model,
         background_daily_eur=float(settings.background_daily_eur),
         warning_thresholds=config.ai_warning_threshold_list,
         request_timeout_seconds=config.ai_request_timeout_seconds,

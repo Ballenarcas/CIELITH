@@ -57,6 +57,9 @@ const settingsSchema = z.object({
   // The model that works without the owner present; both null when it is off.
   background_provider: z.string().nullable(),
   background_model: z.string().nullable(),
+  // Writes the drafts and looks again at unsure email; both null: the same model.
+  writer_provider: z.string().nullable(),
+  writer_model: z.string().nullable(),
   background_daily_eur: z.number(),
   warning_thresholds: z.array(z.number()),
   request_timeout_seconds: z.number(),
@@ -114,6 +117,9 @@ export interface AiSettingsChanges {
   /** Sent together; both null turn it off. */
   background_provider?: string | null
   background_model?: string | null
+  /** Sent together; both null mean the background model. */
+  writer_provider?: string | null
+  writer_model?: string | null
   background_daily_eur?: number
 }
 

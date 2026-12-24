@@ -133,7 +133,7 @@ def test_shipped_models_are_documented_but_not_live_tested(
 
 def test_shipped_catalog_keeps_version_and_currency_block() -> None:
     catalog = load_catalog()
-    assert catalog.version == "2026-12-16"
+    assert catalog.version == "2026-12-24"
     assert catalog.currency.base_usd_to_eur == Decimal("1")
     assert catalog.currency.as_of is None
     assert catalog.currency.reference == "parity fallback: no verified reference rate configured"
@@ -145,6 +145,30 @@ def test_no_automatic_routing_anywhere_in_the_shipped_catalog() -> None:
     for entry in catalog.providers.values():
         assert entry.auto_routing is False
         assert all(m.auto_routable is False for m in entry.models)
+
+
+SHIPPED_CACHE_PRICES: dict[str, tuple[Decimal, Decimal]] = {
+    "claude-fable-5-2": (Decimal("0.20"), Decimal("10")),
+    "claude-opus-5-5": (Decimal("0.20"), Decimal("5")),
+    "claude-sonnet-5-5": (Decimal("0.10"), Decimal("2.50")),
+    "claude-haiku-5-5": (Decimal("0.01"), Decimal("0.125")),
+    "gpt-6.3-astra": (Decimal("0.40"), Decimal("10")),
+    "gpt-6.2-sol": (Decimal("0.10"), Decimal("2.50")),
+    "gpt-6.1-terra": (Decimal("0.05"), Decimal("1.25")),
+    "gpt-6-luna": (Decimal("0.01"), Decimal("0.125")),
+}
+
+
+def test_shipped_models_have_documented_cache_prices() -> None:
+    catalog = load_catalog()
+    seen: dict[str, tuple[Decimal | None, Decimal | None]] = {
+        model.id: (model.cache_read_per_mtok, model.cache_write_per_mtok)
+        for entry in catalog.providers.values()
+        for model in entry.models
+    }
+    assert set(seen) == set(SHIPPED_CACHE_PRICES)
+    for model_id, expected in SHIPPED_CACHE_PRICES.items():
+        assert seen[model_id] == expected, model_id
 
 
 # --- rules ---------------------------------------------------------------------------
@@ -260,7 +284,7 @@ TODAY = date(2026, 11, 13)
 
 def test_shipped_catalog_passes_v1_to_v9() -> None:
     catalog = load_catalog()  # V1, V3, V4, V6, V7, V8, V9: model validation
-    assert catalog.version == "2026-12-16"  # unchanged by V9
+    assert catalog.version == "2026-12-24"  # unchanged by V9
     check_catalog_at_startup(
         catalog, ProviderRegistry(defaults()).names(), date(2026, 12, 16)
     )  # V2, V5

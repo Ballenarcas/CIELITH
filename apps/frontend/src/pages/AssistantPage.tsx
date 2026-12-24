@@ -2,7 +2,6 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowLeft,
-  MessageSquare,
   MessageSquarePlus,
   Pencil,
   Trash2,
@@ -12,7 +11,6 @@ import { Link, NavLink, useNavigate, useParams } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
 import { Button, buttonVariants } from '@/components/ui/Button'
-import { Card } from '@/components/ui/Card'
 import { Dialog } from '@/components/ui/Dialog'
 import { Input } from '@/components/ui/Input'
 import { formatEur, unavailableReasonText } from '@/features/ai/api'
@@ -25,6 +23,7 @@ import { Composer } from '@/features/chat/Composer'
 import { MessageBubble } from '@/features/chat/MessageBubble'
 import { SaveToMemoryButton } from '@/features/memory/SaveToMemoryButton'
 import {
+  useActions,
   useApprovals,
   useChatStream,
   useConversations,
@@ -78,11 +77,14 @@ export function AssistantPage() {
   const scrollerRef = useRef<HTMLDivElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const messageCount = messages.data?.length ?? 0
-  // A card that waits for the owner lands after its reply; its buttons must be in view too.
-  const askedCount = useApprovals(conversationId).data?.filter((a) => a.message_id).length ?? 0
+  // Cards land after their reply; the buttons of the last one must be in view too.
+  const cardCount =
+    (useApprovals(conversationId).data?.length ?? 0) +
+    (useActions(conversationId).data?.length ?? 0)
   useEffect(() => {
-    endRef.current?.scrollIntoView?.({ block: 'end' })
-  }, [messageCount, askedCount, chat.text, chat.pending, conversationId])
+    const scroller = scrollerRef.current
+    if (scroller) scroller.scrollTop = scroller.scrollHeight
+  }, [messageCount, cardCount, chat.text, chat.pending, conversationId])
 
   // IntersectionObserver fallback for the jump-to-bottom button when CSS scroll-state queries are unavailable.
   useEffect(() => {
@@ -108,7 +110,8 @@ export function AssistantPage() {
   }, [conversationId, messageCount])
 
   const scrollToBottom = () => {
-    endRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
+    const scroller = scrollerRef.current
+    scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' })
   }
 
   const handleJumpBlur = (event: FocusEvent<HTMLButtonElement>) => {
@@ -140,9 +143,14 @@ export function AssistantPage() {
   const lastWarning = budget && !budget.blocked ? budget.reached.at(-1) : undefined
 
   return (
-    <div className="grid h-[calc(100dvh-8.5rem)] min-h-[26rem] gap-4 lg:h-[calc(100dvh-9.5rem)] lg:grid-cols-[17rem_minmax(0,1fr)]">
-      <Card className={cn('flex min-h-0 flex-col overflow-hidden', routeId && 'hidden lg:flex')}>
-        <div className="p-3">
+    <div className="grid h-[calc(100dvh-6.5rem)] min-h-[26rem] lg:grid-cols-[15rem_minmax(0,1fr)]">
+      <div
+        className={cn(
+          'flex min-h-0 flex-col overflow-hidden lg:border-r lg:border-border lg:pr-4',
+          routeId && 'hidden lg:flex',
+        )}
+      >
+        <div className="pb-3">
           <Link
             to="/assistant/new"
             className={cn(buttonVariants({ variant: 'secondary' }), 'w-full')}
@@ -151,7 +159,7 @@ export function AssistantPage() {
             New conversation
           </Link>
         </div>
-        <nav aria-label="Conversations" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        <nav aria-label="Conversations" className="min-h-0 flex-1 overflow-y-auto pb-2">
           {conversations.isPending ? (
             <p role="status" className="px-2 py-3 text-sm text-subtle">
               Loading conversations…
@@ -178,7 +186,7 @@ export function AssistantPage() {
                         'block truncate rounded-lg px-3 py-2 text-sm transition-colors focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none',
                         isActive
                           ? 'bg-elevated font-medium text-foreground'
-                          : 'text-muted hover:bg-white/[0.04] hover:text-foreground',
+                          : 'text-muted hover:bg-surface hover:text-foreground',
                       )
                     }
                   >
@@ -192,18 +200,23 @@ export function AssistantPage() {
         {budget && (
           <Link
             to="/settings"
-            className="border-t border-border/70 px-4 py-3 text-xs text-subtle transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none focus-visible:ring-inset"
+            className="rounded-lg px-3 py-2 text-xs text-subtle transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none focus-visible:ring-inset"
           >
-            <span className="block">This month</span>
-            <span className="font-mono text-muted tabular-nums">
+            This month:{' '}
+            <span className="tabular-nums">
               {formatEur(budget.spent_eur, locale)} of {formatEur(budget.budget_eur, locale)}
             </span>
           </Link>
         )}
-      </Card>
+      </div>
 
-      <Card className={cn('min-h-0 flex-col overflow-hidden', routeId ? 'flex' : 'hidden lg:flex')}>
-        <header className="flex items-center gap-2 border-b border-border/70 px-3 py-2.5 sm:px-4">
+      <div
+        className={cn(
+          'min-h-0 min-w-0 flex-col overflow-hidden lg:pl-4',
+          routeId ? 'flex' : 'hidden lg:flex',
+        )}
+      >
+        <header className="flex items-center gap-2 border-b border-border pb-2.5 lg:px-2">
           {routeId && (
             <Link
               to="/assistant"
@@ -261,7 +274,7 @@ export function AssistantPage() {
         <div
           ref={scrollerRef}
           tabIndex={-1}
-          className="chat-scroller min-h-0 flex-1 overflow-y-auto px-4 py-5 outline-none sm:px-6"
+          className="chat-scroller min-h-0 flex-1 overflow-y-auto px-1 py-5 outline-none lg:px-2"
         >
           {notFound ? (
             <p className="text-sm text-muted">
@@ -284,34 +297,28 @@ export function AssistantPage() {
             </div>
           ) : messageCount === 0 && !chat.pending && !(streamingHere && chat.isStreaming) ? (
             <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
-              <span className="grid size-10 place-items-center rounded-lg border border-border bg-elevated text-subtle">
-                <MessageSquare className="size-4" aria-hidden />
-              </span>
-              <h2 className="text-base font-medium text-foreground">How can I help?</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-foreground">
+                How can I help?
+              </h2>
               <p className="max-w-sm text-sm leading-relaxed text-muted">
-                Think something through, draft a text or ask a question. The assistant can read and
-                change your tasks when you ask, and knows your pinned memories. Every change it
-                makes appears here with Undo, and it asks you before deleting anything.
+                Ask a question or have it change your tasks. Every change appears here with Undo,
+                and it asks you before deleting anything.
               </p>
             </div>
           ) : (
-            <ul aria-label="Messages" className="mx-auto flex max-w-3xl flex-col gap-5 pb-12">
+            <ul aria-label="Messages" className="mx-auto flex max-w-3xl flex-col gap-3 pb-4">
               {messages.data?.map((message) => (
                 <MessageBubble
                   key={message.id}
                   role={message.role}
                   content={message.content}
                   status={message.status}
-                  actions={
-                    message.role === 'assistant' ? (
-                      <>
-                        <ActionCards conversationId={conversationId} messageId={message.id} />
-                        {message.content && <SaveToMemoryButton content={message.content} />}
-                      </>
-                    ) : (
-                      message.content && <SaveToMemoryButton content={message.content} />
+                  cards={
+                    message.role === 'assistant' && (
+                      <ActionCards conversationId={conversationId} messageId={message.id} />
                     )
                   }
+                  actions={message.content && <SaveToMemoryButton content={message.content} />}
                 />
               ))}
               {streamingHere && chat.pending && (
@@ -331,7 +338,7 @@ export function AssistantPage() {
                 onClick={scrollToBottom}
                 onBlur={handleJumpBlur}
                 aria-label="Jump to latest messages"
-                className="jump-to-bottom liquid-glass-control inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:text-accent focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none"
+                className="jump-to-bottom inline-flex border border-border bg-elevated shadow-lg shadow-black/40 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:text-accent focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none"
               >
                 <ArrowDown className="size-3.5" aria-hidden />
                 Latest
@@ -343,7 +350,7 @@ export function AssistantPage() {
         {streamingHere && chat.error && (
           <div
             role="alert"
-            className="mx-3 mb-1 flex flex-wrap items-center gap-3 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger sm:mx-4"
+            className="mb-1 flex flex-wrap items-center gap-3 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger"
           >
             <AlertTriangle className="size-4 shrink-0" aria-hidden />
             <span className="min-w-0 flex-1">{chat.error.message}</span>
@@ -367,7 +374,7 @@ export function AssistantPage() {
           </div>
         )}
         {!chat.error && disabledReason && (
-          <p role="status" className="mx-3 mb-1 text-sm text-warning sm:mx-4">
+          <p role="status" className="mb-1 text-sm text-warning">
             {disabledReason}.{' '}
             <Link to="/settings" className="underline underline-offset-2">
               Open settings
@@ -375,7 +382,7 @@ export function AssistantPage() {
           </p>
         )}
         {!chat.error && !disabledReason && lastWarning !== undefined && budget && (
-          <p role="status" className="mx-3 mb-1 text-xs text-warning sm:mx-4">
+          <p role="status" className="mb-1 text-xs text-warning">
             {Math.round(budget.percent)}% of this month's AI budget is used (
             {formatEur(budget.remaining_eur, locale)} left).
           </p>
@@ -390,7 +397,7 @@ export function AssistantPage() {
           disabledReason={switchModel.isPending ? 'Switching model…' : disabledReason}
           autoFocus
         />
-      </Card>
+      </div>
 
       <RenameDialog
         open={dialog === 'rename' && current !== undefined}

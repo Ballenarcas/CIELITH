@@ -4,6 +4,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-24
+
+Cheaper conversations, a model of your choice to write email, and a simpler interface.
+
+To upgrade, back up the database, pull and run `docker compose up --build -d`, then `docker compose exec backend alembic upgrade head`. Migrations `0022` and `0023` only add columns. There are no new variables in `.env`.
+
+### Added
+
+- A second model for email, chosen in Settings. It writes your drafts and looks once more at the emails the first model cannot sort, within the same daily limit. Until you choose one, nothing changes. Migration `0023` only adds columns.
+
+### Changed
+
+- A simpler interface: flat surfaces instead of glass and stars, lists without boxes, one main action per page and shorter texts. Settings folds away the details of prices and usage, an email shows the draft box only when there is a draft or you want to write one, and Copy and Save to memory appear when you point at a message. The search box (Ctrl K) opens every page. Integrations and Automations, which did nothing yet, are gone from the menu.
+- OpenAI and Claude are called over HTTP, without their SDKs. The backend uses about 60 MB less memory, and a reply that never ends is cut at twice `AI_REQUEST_TIMEOUT_SECONDS`.
+- The chat uses the provider's prompt cache, so the part of a conversation that was already sent costs much less while it lasts (5 minutes with Claude, 30 with OpenAI). Cached input is priced at its own rate, and the check before each reply assumes the highest one, so it can refuse slightly earlier when the budget is almost used up. Migration `0022` only adds columns.
+
+### Fixed
+
+- The pointer turns into a hand over everything that can be clicked.
+- The chat now scrolls all the way down, so the "Latest" button no longer covers the buttons to approve or reject a change.
+- OpenAI charges for caching by default, which the estimated cost did not count. Its real price is now used, and email calls turn caching off.
+
 ## [0.4.0] - 2026-12-22
 
 Email: a model you choose sorts what arrives and drafts replies, and nothing leaves until you approve exactly what will be sent.

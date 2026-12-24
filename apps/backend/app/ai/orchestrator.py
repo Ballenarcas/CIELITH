@@ -86,18 +86,18 @@ Event = tuple[str, dict[str, Any]]
 _HISTORY_LIMIT = 200
 
 
-def _worst_case_usage(estimated_input_tokens: int, max_output_tokens: int) -> Usage:
+def _worst_case_usage(estimated_input_tokens: int, max_output_tokens: int, cache: bool) -> Usage:
     """The most one turn can use: every allowed call, each re-sending what came before.
 
     A turn makes at most MAX_TOOL_ROUNDS + 1 provider calls. Each later call also carries
     the previous output and the largest possible tool results. Cost is linear in tokens, so
-    the sum can be priced as one usage.
+    the sum can be priced as one usage. With caching, any input token may be a cache write,
+    which costs more than plain input.
     """
     calls = MAX_TOOL_ROUNDS + 1
     carried = max_output_tokens + estimate_tokens("x" * (RESULT_MAX_CHARS * MAX_CALLS_PER_ROUND))
-    return Usage(
-        sum(estimated_input_tokens + i * carried for i in range(calls)), max_output_tokens * calls
-    )
+    total = sum(estimated_input_tokens + i * carried for i in range(calls))
+    return Usage(total, max_output_tokens * calls, cache_write_tokens=total if cache else 0)
 
 
 # --- throttling ---------------------------------------------------------------------
@@ -230,7 +230,9 @@ def prepare_turn(
     )
     tools_text = json.dumps([(t.name, t.description, t.parameters) for t in tools])
     estimated_input = estimate_tokens(system + tools_text + "".join(m.content for m in context))
-    worst_case = catalog.cost(price, _worst_case_usage(estimated_input, settings.max_output_tokens))
+    worst_case = catalog.cost(
+        price, _worst_case_usage(estimated_input, settings.max_output_tokens, price.caches)
+    )
     budget.check_request(db, user, settings, worst_case)
     # If the reply never starts, this runs out by itself.
     budget.reserve_chat(settings, worst_case, timedelta(seconds=longest_turn_seconds(config)))
@@ -258,6 +260,7 @@ def prepare_turn(
             temperature=config.ai_temperature if price.supports_temperature else None,
             reasoning_effort=price.default_reasoning_effort,
             tools=tools,
+            cache=price.caches,
         ),
         estimated_input_tokens=estimated_input,
         thresholds=config.ai_warning_threshold_list,

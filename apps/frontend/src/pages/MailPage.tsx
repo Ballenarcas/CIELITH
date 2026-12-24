@@ -93,9 +93,10 @@ function EmailList() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Email"
-        description="What arrived in your inbox, newest first. Categories and summaries come from a model and can be wrong."
+        description="Categories and summaries come from a model and can be wrong."
+        actions={status.data && <LastRead status={status.data} />}
       />
-      {status.data && <Status status={status.data} />}
+      {status.data && <Problems status={status.data} />}
 
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div
@@ -111,9 +112,7 @@ function EmailList() {
               onClick={() => update('view', id === 'all' ? undefined : id)}
               className={cn(
                 'h-8 flex-1 rounded-md px-3 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none lg:flex-none',
-                view.id === id
-                  ? 'bg-elevated text-foreground shadow-sm'
-                  : 'text-muted hover:text-foreground',
+                view.id === id ? 'bg-elevated text-foreground' : 'text-muted hover:text-foreground',
               )}
             >
               {label}
@@ -177,36 +176,36 @@ function EmailList() {
         </Card>
       ) : (
         <>
-          <Card>
-            <ul aria-label="Email" className="divide-y divide-border">
-              {emails.data.map((email) => (
-                <li key={email.id}>
-                  <Link
-                    to={`/mail/${email.id}`}
-                    state={{ from: params.toString() }}
-                    className="flex flex-col gap-1 px-4 py-3 transition-colors hover:bg-elevated/50 focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none focus-visible:ring-inset"
-                  >
-                    <span className="flex flex-col gap-x-4 gap-y-0.5 sm:flex-row sm:items-baseline sm:justify-between">
-                      <span className="min-w-0 truncate text-xs text-muted">
-                        {email.from_name && `${email.from_name} · `}
-                        {email.from_address || 'Unknown sender'}
-                      </span>
-                      <time dateTime={email.received_at} className="shrink-0 text-xs text-subtle">
-                        {dateTime(email.received_at)}
-                      </time>
+          <ul aria-label="Email" className="divide-y divide-border border-y border-border">
+            {emails.data.map((email) => (
+              <li key={email.id}>
+                <Link
+                  to={`/mail/${email.id}`}
+                  state={{ from: params.toString() }}
+                  className="flex flex-col gap-1 px-2 py-3.5 transition-colors hover:bg-surface focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none focus-visible:ring-inset"
+                >
+                  <span className="flex flex-col gap-x-4 gap-y-0.5 sm:flex-row sm:items-baseline sm:justify-between">
+                    <span className="min-w-0 truncate text-xs text-muted">
+                      {email.from_name && `${email.from_name} · `}
+                      {email.from_address || 'Unknown sender'}
                     </span>
-                    <span className="line-clamp-2 text-sm font-medium break-words text-foreground">
+                    <time dateTime={email.received_at} className="shrink-0 text-xs text-subtle">
+                      {dateTime(email.received_at)}
+                    </time>
+                  </span>
+                  <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="line-clamp-2 min-w-0 text-sm font-medium break-words text-foreground">
                       {email.subject || '(no subject)'}
                     </span>
-                    {email.summary && (
-                      <span className="text-sm break-words text-muted">{email.summary}</span>
-                    )}
                     <Badges email={email} />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </Card>
+                  </span>
+                  {email.summary && (
+                    <span className="text-sm break-words text-muted">{email.summary}</span>
+                  )}
+                </Link>
+              </li>
+            ))}
+          </ul>
           {emails.isFetchNextPageError && (
             <p role="alert" className="text-sm text-danger">
               Older email could not be loaded. Try again.
@@ -228,17 +227,27 @@ function EmailList() {
   )
 }
 
-function Status({ status }: { status: MailStatus }) {
+function useLastRead(status: MailStatus) {
   const dateTime = useDateTime()
-  const { data: ai } = useAiSettings()
-  const last = status.checked_at
+  return status.checked_at
     ? `Last read ${dateTime(status.checked_at)}.`
     : 'It has not been read yet.'
+}
+
+function LastRead({ status }: { status: MailStatus }) {
+  const last = useLastRead(status)
+  return status.last_error === null ? <p className="text-xs text-subtle">{last}</p> : null
+}
+
+/** What stops email from arriving or from being sorted; nothing when all is well. */
+function Problems({ status }: { status: MailStatus }) {
+  const last = useLastRead(status)
+  const { data: ai } = useAiSettings()
+  const unsorted = ai?.background_model === null
+  if (status.last_error === null && !unsorted) return null
   return (
     <div className="space-y-1 text-sm">
-      {status.last_error === null ? (
-        <p className="text-subtle">{last}</p>
-      ) : (
+      {status.last_error !== null && (
         <p role="alert" className="text-warning">
           {status.last_error === 'auth'
             ? 'Your mail server rejected the user name or the password. Check the MAIL_ variables on the server.'
@@ -246,7 +255,7 @@ function Status({ status }: { status: MailStatus }) {
           {last}
         </p>
       )}
-      {ai?.background_model === null && (
+      {unsorted && (
         <p className="text-subtle">
           No model sorts your email.{' '}
           <Link to="/settings" className="text-accent underline-offset-4 hover:underline">
@@ -304,9 +313,9 @@ function EmailContent({ email }: { email: EmailDetail }) {
   const elsewhere =
     email.reply_to !== null && email.reply_to.toLowerCase() !== email.from_address.toLowerCase()
   return (
-    <article className="flex flex-col gap-4">
+    <article className="flex max-w-3xl flex-col gap-6">
       <header className="space-y-2">
-        <h1 className="text-xl font-medium tracking-tight break-words text-foreground sm:text-2xl">
+        <h1 className="text-2xl font-semibold tracking-tight break-words text-foreground">
           {email.subject || '(no subject)'}
         </h1>
         <p className="text-sm break-words text-muted">
@@ -325,10 +334,10 @@ function EmailContent({ email }: { email: EmailDetail }) {
       </header>
 
       {email.summary && (
-        <Card className="p-4">
+        <div>
           <p className="text-xs text-subtle">Summary by a model. It can be wrong.</p>
-          <p className="mt-1 text-sm break-words text-foreground">{email.summary}</p>
-        </Card>
+          <p className="mt-1 text-sm break-words text-muted">{email.summary}</p>
+        </div>
       )}
 
       <Card className="p-4 sm:p-5">

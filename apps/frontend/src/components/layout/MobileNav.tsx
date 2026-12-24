@@ -32,7 +32,7 @@ export function MobileNav({
         data-testid="mobile-nav-backdrop"
         aria-hidden="true"
         onClick={onClose}
-        className="animate-fade-in absolute inset-0 bg-black/60 backdrop-blur-[2px]"
+        className="animate-fade-in absolute inset-0 bg-black/60"
       />
       <div
         ref={panelRef}
@@ -40,7 +40,7 @@ export function MobileNav({
         role="dialog"
         aria-modal="true"
         aria-label="Navigation"
-        className="animate-drawer-in absolute inset-y-0 left-0 flex w-[min(20rem,85vw)] flex-col border-r border-border bg-sidebar shadow-2xl shadow-black/50"
+        className="animate-drawer-in absolute inset-y-0 left-0 flex w-[min(20rem,85vw)] flex-col border-r border-border bg-sidebar"
       >
         <Sidebar
           displayName={displayName}

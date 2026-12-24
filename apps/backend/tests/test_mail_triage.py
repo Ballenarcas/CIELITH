@@ -2,8 +2,10 @@
 
 import json
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import timedelta
+from decimal import Decimal
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -26,7 +28,7 @@ from app.modules.mail.models import Email, Mailbox
 from app.modules.notifications.models import Notification
 from app.modules.users.models import User
 from app.worker import HANDLERS
-from tests.ai_fakes import FakeProvider, FakeRegistry, reply
+from tests.ai_fakes import FakeProvider, FakeRegistry, catalog_with_unverified_anthropic, reply
 from tests.conftest import EMAIL
 
 Sort = Callable[..., FakeProvider]
@@ -277,3 +279,406 @@ def test_an_unexpected_failure_neither_stops_the_process_nor_shows_the_email(
         lambda: False,
     )
     assert "sorting failed (RuntimeError)" in caplog.text and "When can we meet?" not in caplog.text
+
+
+# --- writer model and second look ----------------------------------------------------
+
+
+def _run_sort(
+    db: Session,
+    *providers: FakeProvider,
+    stopping: Callable[[], bool] = lambda: False,
+) -> None:
+    open_session = sessionmaker(bind=db.get_bind(), expire_on_commit=False)
+    model = BackgroundModel(
+        open_session,
+        config=get_settings(),
+        registry=cast(ProviderRegistry, FakeRegistry(*providers)),
+        load_catalog=lambda: get_catalog(get_settings()),
+    )
+    try:
+        db.commit()
+        sort_new(open_session, model, EMAIL, stopping)
+    finally:
+        model.close()
+    db.expire_all()
+
+
+def _provider(name: str, *answers: Any) -> FakeProvider:
+    scripts = [
+        a if isinstance(a, list) else ([a] if isinstance(a, Exception) else reply(a))
+        for a in answers or (said(),)
+    ]
+    return FakeProvider(name, calls=scripts)
+
+
+def _spend_now(
+    open_session: sessionmaker[Session],
+    user_id: uuid.UUID,
+    cost: Decimal,
+    *,
+    background: bool,
+) -> None:
+    with open_session() as own:
+        own.add(
+            UsageRecord(
+                user_id=user_id,
+                provider="anthropic",
+                model="claude-haiku-5-5",
+                input_tokens=1,
+                output_tokens=1,
+                usage_source="provider",
+                cost=cost,
+                currency="EUR",
+                pricing={},
+                duration_ms=1,
+                status="completed",
+                background=background,
+            )
+        )
+        own.commit()
+
+
+class HookProvider(FakeProvider):
+    """Runs a callback on each stream call before yielding events."""
+
+    def __init__(
+        self,
+        name: str,
+        calls: list[list[Any]],
+        on_call: Callable[[FakeProvider, Any], None],
+    ) -> None:
+        super().__init__(name, calls=calls)
+        self._on_call = on_call
+
+    async def stream(self, request: Any) -> AsyncIterator[Any]:
+        self._on_call(self, request)
+        async for event in super().stream(request):
+            yield event
+
+
+def test_nothing_is_sorted_without_sorter_even_when_writer_is_set(
+    db: Session, user: User, mailbox: Mailbox
+) -> None:
+    row = get_ai_settings(db, user, get_settings(), get_catalog(get_settings()))
+    row.background_provider = row.background_model = None
+    row.writer_provider, row.writer_model = "openai", "gpt-6.1-terra"
+    db.commit()
+
+    email = add(db, mailbox)
+    writer = _provider("openai", said("info"))
+    _run_sort(db, writer)
+    assert writer.requests == [] and email.category is None
+    assert db.scalars(select(UsageRecord)).all() == []
+
+
+def test_second_look_runs_after_first_pass_newest_first_with_same_prompt_and_commits_first(
+    db: Session, user: User, settings: AiSettings, mailbox: Mailbox
+) -> None:
+    settings.writer_provider, settings.writer_model = "openai", "gpt-6.1-terra"
+    db.commit()
+
+    e1 = add(db, mailbox, 1, subject="Oldest")
+    e2 = add(db, mailbox, 2, subject="Middle")
+    e3 = add(db, mailbox, 3, subject="Newest")
+
+    trace: list[tuple[str, str, str]] = []
+    committed_categories: list[str | None] = []
+    open_session = sessionmaker(bind=db.get_bind(), expire_on_commit=False)
+
+    def record(provider: FakeProvider, req: Any) -> None:
+        trace.append((provider.name, req.model, req.messages[0].content))
+        if provider.name == "openai":
+            target = e3.id if "Newest" in req.messages[0].content else e1.id
+            with open_session() as own:
+                stored = own.get(Email, target)
+                committed_categories.append(stored.category if stored else None)
+
+    sorter = HookProvider(
+        "anthropic",
+        [reply(said("unsure")), reply(said("info", False, "FYI")), reply(said("unsure"))],
+        record,
+    )
+    writer = HookProvider(
+        "openai",
+        [reply(said("reply", True, "Please answer")), reply(said("noise", False, "Promo"))],
+        record,
+    )
+    _run_sort(db, sorter, writer)
+
+    # All pending emails go through the sorter first, then unsure ones go to the writer.
+    assert [(p, m) for p, m, _ in trace] == [
+        ("anthropic", "claude-haiku-5-5"),
+        ("anthropic", "claude-haiku-5-5"),
+        ("anthropic", "claude-haiku-5-5"),
+        ("openai", "gpt-6.1-terra"),
+        ("openai", "gpt-6.1-terra"),
+    ]
+    assert "Newest" in trace[0][2] and "Middle" in trace[1][2] and "Oldest" in trace[2][2]
+    assert "Newest" in trace[3][2] and "Oldest" in trace[4][2]
+    # Sorter's "unsure" was already stored and committed when each second look began.
+    assert committed_categories == ["unsure", "unsure"]
+
+    # Writer receives the exact same system prompt and text as the sorter, with no tools.
+    assert writer.requests[0].system == sorter.requests[0].system
+    assert writer.requests[0].messages == sorter.requests[0].messages
+    assert writer.requests[1].system == sorter.requests[2].system
+    assert writer.requests[1].messages == sorter.requests[2].messages
+    assert all(r.tools == () for r in writer.requests)
+
+    assert (e3.category, e3.urgent, e3.summary) == ("reply", True, "Please answer")
+    assert (e2.category, e2.urgent, e2.summary) == ("info", False, "FYI")
+    assert (e1.category, e1.urgent, e1.summary) == ("noise", False, "Promo")
+
+    # Exactly one notice job, for the email that ended in "reply".
+    (job,) = db.scalars(select(Job))
+    assert (job.kind, job.urgent, job.user_id, job.payload) == (
+        mail.JOB_KIND,
+        False,
+        user.id,
+        {"email_id": str(e3.id)},
+    )
+
+    records = db.scalars(select(UsageRecord)).all()
+    assert len(records) == 5 and all(r.background is True for r in records)
+    assert [(r.provider, r.model) for r in records].count(("anthropic", "claude-haiku-5-5")) == 3
+    assert [(r.provider, r.model) for r in records].count(("openai", "gpt-6.1-terra")) == 2
+
+
+def test_second_look_skips_when_writer_equals_sorter_and_runs_when_model_differs(
+    db: Session, settings: AiSettings, mailbox: Mailbox
+) -> None:
+    settings.writer_provider, settings.writer_model = "anthropic", "claude-haiku-5-5"
+    db.commit()
+    same = add(db, mailbox, 1)
+    p1 = _provider("anthropic", said("unsure"), said("info"))
+    _run_sort(db, p1)
+    assert len(p1.requests) == 1 and same.category == "unsure"
+
+    settings.writer_provider, settings.writer_model = "anthropic", "claude-sonnet-5-5"
+    db.commit()
+    diff = add(db, mailbox, 2)
+    p2 = _provider("anthropic", said("unsure"), said("info", False, "Upgraded"))
+    _run_sort(db, p2)
+    assert [r.model for r in p2.requests] == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+    assert (diff.category, diff.summary) == ("info", "Upgraded")
+
+
+@pytest.mark.parametrize(
+    "sorter_script",
+    [
+        reply(said("unsure")),
+        reply("not json"),
+        reply(stop="refusal"),
+        reply('{"category": "rep', stop="max_tokens"),
+    ],
+)
+def test_second_look_triggers_for_every_sorter_unsure_answer(
+    db: Session, settings: AiSettings, mailbox: Mailbox, sorter_script: list[Any]
+) -> None:
+    settings.writer_provider, settings.writer_model = "openai", "gpt-6.1-terra"
+    db.commit()
+    email = add(db, mailbox)
+    sorter = _provider("anthropic", sorter_script)
+    writer = _provider("openai", said("info", False, "Resolved"))
+    _run_sort(db, sorter, writer)
+    assert len(writer.requests) == 1
+    assert (email.category, email.urgent, email.summary) == ("info", False, "Resolved")
+
+
+def test_email_unsure_after_three_sorter_failures_gets_no_second_look(
+    db: Session, settings: AiSettings, mailbox: Mailbox
+) -> None:
+    settings.writer_provider, settings.writer_model = "openai", "gpt-6.1-terra"
+    db.commit()
+    email = add(db, mailbox)
+    failure = ProviderError("invalid_request", "anthropic")
+    for _ in range(MAX_ATTEMPTS):
+        sorter = _provider("anthropic", failure)
+        writer = _provider("openai", said("info"))
+        _run_sort(db, sorter, writer)
+        assert writer.requests == []
+    assert (email.category, email.triage_attempts) == ("unsure", MAX_ATTEMPTS)
+
+
+@pytest.mark.parametrize(
+    "writer_script",
+    [
+        reply(said("unsure", False, "Other note")),
+        reply("nonsense"),
+        reply(stop="refusal"),
+        reply('{"category": "info', stop="max_tokens"),
+    ],
+)
+def test_second_look_non_decisive_answer_changes_nothing_and_is_not_retried(
+    db: Session, settings: AiSettings, mailbox: Mailbox, writer_script: list[Any]
+) -> None:
+    settings.writer_provider, settings.writer_model = "openai", "gpt-6.1-terra"
+    db.commit()
+    email = add(db, mailbox)
+    sorter = _provider("anthropic", said("unsure", True, "Sorter note"))
+    writer = _provider("openai", writer_script)
+    _run_sort(db, sorter, writer)
+    assert len(writer.requests) == 1
+    assert (email.category, email.urgent, email.summary) == ("unsure", True, "Sorter note")
+    assert db.scalars(select(Job)).all() == []
+
+    # Next pass does not look at it again.
+    sorter2 = _provider("anthropic", said("info"))
+    writer2 = _provider("openai", said("info"))
+    _run_sort(db, sorter2, writer2)
+    assert sorter2.requests == [] and writer2.requests == []
+
+
+@pytest.mark.parametrize("kind", ["auth", "rate_limit", "unavailable"])
+def test_second_look_down_provider_skips_rest_without_raising_or_blaming(
+    db: Session, settings: AiSettings, mailbox: Mailbox, kind: Any
+) -> None:
+    settings.writer_provider, settings.writer_model = "openai", "gpt-6.1-terra"
+    db.commit()
+    e1, e2 = add(db, mailbox, 1), add(db, mailbox, 2)
+    sorter = _provider("anthropic", said("unsure"))
+    writer = _provider("openai", ProviderError(kind, "openai"), said("info"))
+    _run_sort(db, sorter, writer)
+    assert len(writer.requests) == 1
+    assert (e2.category, e2.triage_attempts) == ("unsure", 0)
+    assert (e1.category, e1.triage_attempts) == ("unsure", 0)
+
+    # Not retried on the next pass.
+    writer2 = _provider("openai", said("info"))
+    _run_sort(db, _provider("anthropic"), writer2)
+    assert writer2.requests == []
+
+
+def test_second_look_other_provider_error_continues_without_changing_attempts(
+    db: Session, settings: AiSettings, mailbox: Mailbox
+) -> None:
+    settings.writer_provider, settings.writer_model = "openai", "gpt-6.1-terra"
+    db.commit()
+    e1, e2 = add(db, mailbox, 1), add(db, mailbox, 2)
+    sorter = _provider("anthropic", said("unsure"))
+    writer = _provider(
+        "openai", ProviderError("invalid_request", "openai"), said("info", False, "Second ok")
+    )
+    _run_sort(db, sorter, writer)
+    assert len(writer.requests) == 2
+    assert (e2.category, e2.triage_attempts) == ("unsure", 0)
+    assert (e1.category, e1.triage_attempts, e1.summary) == ("info", 0, "Second ok")
+
+
+def test_second_look_skips_remaining_when_daily_or_monthly_limit_is_reached(
+    db: Session, user: User, settings: AiSettings, mailbox: Mailbox
+) -> None:
+    settings.writer_provider, settings.writer_model = "openai", "gpt-6.1-terra"
+    db.commit()
+    open_session = sessionmaker(bind=db.get_bind(), expire_on_commit=False)
+
+    # Daily limit reached after first second look: second unsure email is skipped.
+    e1, e2 = add(db, mailbox, 1), add(db, mailbox, 2)
+    writer = HookProvider(
+        "openai",
+        [reply(said("info", False, "First ok")), reply(said("info"))],
+        lambda *_: _spend_now(
+            open_session, user.id, settings.background_daily_eur, background=True
+        ),
+    )
+    _run_sort(db, _provider("anthropic", said("unsure")), writer)
+    assert len(writer.requests) == 1
+    assert (e2.category, e1.category) == ("info", "unsure")
+
+    # Monthly limit reached before second look starts: writer is skipped without raising.
+    db.query(UsageRecord).delete()
+    db.commit()
+    e3 = add(db, mailbox, 3)
+    sorter = HookProvider(
+        "anthropic",
+        [reply(said("unsure"))],
+        lambda *_: _spend_now(open_session, user.id, settings.monthly_budget_eur, background=False),
+    )
+    writer2 = _provider("openai", said("info"))
+    _run_sort(db, sorter, writer2)
+    assert writer2.requests == [] and e3.category == "unsure"
+
+
+@pytest.mark.parametrize("reason", ["not_configured", "unknown_model", "unverified"])
+def test_second_look_skips_without_raising_when_writer_cannot_be_used(
+    db: Session,
+    user: User,
+    mailbox: Mailbox,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    reason: str,
+) -> None:
+    if reason == "unverified":
+        path = tmp_path / "pricing.json"
+        path.write_text(catalog_with_unverified_anthropic().model_dump_json(exclude={"fx"}))
+        monkeypatch.setenv("AI_PRICING_FILE", str(path))
+        get_settings.cache_clear()
+
+    row = get_ai_settings(db, user, get_settings(), get_catalog(get_settings()))
+    providers: tuple[FakeProvider, ...]
+    if reason == "unverified":
+        row.background_provider, row.background_model = "openai", "gpt-6-luna"
+        row.writer_provider, row.writer_model = "anthropic", "claude-sonnet-5-5"
+        providers = (_provider("openai", said("unsure")), _provider("anthropic", said("info")))
+    else:
+        row.background_provider, row.background_model = "anthropic", "claude-haiku-5-5"
+        row.writer_provider = "openai"
+        row.writer_model = "retired-model" if reason == "unknown_model" else "gpt-6.1-terra"
+        providers = (
+            (_provider("anthropic", said("unsure")),)
+            if reason == "not_configured"
+            else (_provider("anthropic", said("unsure")), _provider("openai", said("info")))
+        )
+    db.commit()
+
+    email = add(db, mailbox)
+    _run_sort(db, *providers)
+    assert email.category == "unsure"
+    if len(providers) == 2:
+        assert providers[1].requests == []
+
+
+@pytest.mark.parametrize("reason", ["stopping", "provider_down", "daily_limit"])
+def test_no_second_look_when_first_pass_stops_early(
+    db: Session, user: User, settings: AiSettings, mailbox: Mailbox, reason: str
+) -> None:
+    settings.writer_provider, settings.writer_model = "openai", "gpt-6.1-terra"
+    db.commit()
+    open_session = sessionmaker(bind=db.get_bind(), expire_on_commit=False)
+    e1, e2 = add(db, mailbox, 1), add(db, mailbox, 2)
+    writer = _provider("openai", said("info"))
+
+    if reason == "stopping":
+        turns = iter([False, True, False, False])
+        sorter = _provider("anthropic", said("unsure"))
+        _run_sort(db, sorter, writer, stopping=lambda: next(turns))
+    elif reason == "provider_down":
+        sorter = _provider("anthropic", said("unsure"), ProviderError("unavailable", "anthropic"))
+        _run_sort(db, sorter, writer)
+    else:
+        sorter = HookProvider(
+            "anthropic",
+            [reply(said("unsure")), reply(said("unsure"))],
+            lambda *_: _spend_now(
+                open_session, user.id, settings.background_daily_eur, background=True
+            ),
+        )
+        _run_sort(db, sorter, writer)
+
+    assert writer.requests == []
+    assert e2.category == "unsure" and e1.category is None
+
+
+def test_stopping_is_checked_before_each_second_look(
+    db: Session, settings: AiSettings, mailbox: Mailbox
+) -> None:
+    settings.writer_provider, settings.writer_model = "openai", "gpt-6.1-terra"
+    db.commit()
+    e1, e2 = add(db, mailbox, 1), add(db, mailbox, 2)
+    turns = iter([False, False, False, True])
+    sorter = _provider("anthropic", said("unsure"))
+    writer = _provider("openai", said("info", False, "First"), said("info"))
+    _run_sort(db, sorter, writer, stopping=lambda: next(turns))
+    assert len(sorter.requests) == 2 and len(writer.requests) == 1
+    assert (e2.category, e1.category) == ("info", "unsure")

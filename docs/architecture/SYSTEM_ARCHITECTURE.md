@@ -113,6 +113,8 @@ Errors use `{"error": {"code", "message"}}`. Only `model_not_verified` (422: the
 | `0019` | `email_drafts` |
 | `0020` | `email_replies`, and `send_from` in `mailboxes` |
 | `0021` | `email_draft_files`, and `files` in `email_replies` |
+| `0022` | `cache_read_tokens` and `cache_write_tokens` in `usage_records` |
+| `0023` | `writer_provider` and `writer_model` in `ai_settings` |
 
 ## Frontend (`apps/frontend/src`)
 

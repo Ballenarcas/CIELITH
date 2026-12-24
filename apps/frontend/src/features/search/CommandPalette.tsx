@@ -1,20 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
-import {
-  CornerDownLeft,
-  LayoutDashboard,
-  ListTodo,
-  MessageSquare,
-  Plus,
-  Search,
-  Settings,
-  type LucideIcon,
-} from 'lucide-react'
+import { CornerDownLeft, ListTodo, Plus, Search, type LucideIcon } from 'lucide-react'
 import { useId, useRef, useState, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { z } from 'zod'
 
 import { apiFetch } from '@/api/client'
 import { withQuery } from '@/api/query'
+import { navigation } from '@/components/layout/navigation'
 import { useDebounced } from '@/lib/useDebounced'
 import { useModal } from '@/lib/useModal'
 import { cn } from '@/lib/utils'
@@ -49,8 +41,7 @@ const ACTIONS: Command[] = [
     icon: Plus,
     to: '/assistant/new',
   },
-  { key: 'go-overview', label: 'Overview', hint: 'Go to', icon: LayoutDashboard, to: '/' },
-  { key: 'go-tasks', label: 'Tasks', hint: 'Go to', icon: ListTodo, to: '/tasks' },
+  ...navigation.map(({ label, icon, to }) => ({ key: to, label, hint: 'Go to', icon, to })),
   {
     key: 'go-today',
     label: 'Tasks due today',
@@ -58,14 +49,6 @@ const ACTIONS: Command[] = [
     icon: ListTodo,
     to: '/tasks?view=today',
   },
-  {
-    key: 'go-assistant',
-    label: 'AI Assistant',
-    hint: 'Go to',
-    icon: MessageSquare,
-    to: '/assistant',
-  },
-  { key: 'go-settings', label: 'Settings', hint: 'Go to', icon: Settings, to: '/settings' },
 ]
 
 const HIT: Record<Hit['type'], { icon: LucideIcon; hint: string; to: (id: string) => string }> = {
@@ -137,14 +120,14 @@ function Palette({
       <div
         aria-hidden="true"
         onClick={onClose}
-        className="animate-fade-in absolute inset-0 bg-black/60 backdrop-blur-[2px]"
+        className="animate-fade-in absolute inset-0 bg-black/60"
       />
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
-        className="animate-fade-in relative flex max-h-[70vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-border bg-panel shadow-2xl shadow-black/60"
+        className="animate-fade-in relative flex max-h-[70vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-xl shadow-black/40"
       >
         <div className="flex items-center gap-3 border-b border-border/70 px-4">
           <Search className="size-4 shrink-0 text-subtle" aria-hidden />

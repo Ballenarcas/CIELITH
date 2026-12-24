@@ -68,6 +68,10 @@ class AiSettings(Base):
     # owner chooses one, there is no such work.
     background_provider: Mapped[str | None] = mapped_column(String(32), default=None)
     background_model: Mapped[str | None] = mapped_column(String(100), default=None)
+    # Writes the drafts and looks again at what the model above could not sort (ADR 0007).
+    # Null: that same model.
+    writer_provider: Mapped[str | None] = mapped_column(String(32), default=None)
+    writer_model: Mapped[str | None] = mapped_column(String(100), default=None)
     background_daily_eur: Mapped[Decimal] = mapped_column(
         Numeric(6, 2),
         default=DEFAULT_BACKGROUND_DAILY_EUR,
@@ -115,6 +119,9 @@ class UsageRecord(Base):
     model: Mapped[str] = mapped_column(String(100))
     input_tokens: Mapped[int] = mapped_column(Integer)
     output_tokens: Mapped[int] = mapped_column(Integer)
+    # Parts of `input_tokens` that went through the provider's prompt cache.
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # "provider": counts reported by the provider. "estimated": derived from text length
     # because the provider reported nothing (for example, an interrupted stream).
     usage_source: Mapped[str] = mapped_column(String(16))

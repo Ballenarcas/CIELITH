@@ -5,7 +5,7 @@ import { Avatar } from '@/components/ui/Avatar'
 import { Brand } from '@/components/ui/Brand'
 import { cn } from '@/lib/utils'
 
-import { navigationSections, type NavigationItem } from './navigation'
+import { navigation, type NavigationItem } from './navigation'
 
 interface SidebarProps {
   displayName: string
@@ -27,8 +27,8 @@ export function Sidebar({
   className,
 }: SidebarProps) {
   return (
-    <div className={cn('liquid-glass-chrome flex h-full flex-col', className)}>
-      <div className="flex h-16 shrink-0 items-center justify-between gap-2 px-4">
+    <div className={cn('flex h-full flex-col bg-sidebar', className)}>
+      <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-4">
         <Link
           to="/"
           onClick={onNavigate}
@@ -51,29 +51,18 @@ export function Sidebar({
       </div>
 
       <nav aria-label="Main navigation" className="flex-1 overflow-y-auto px-3 pb-4">
-        {navigationSections.map((section, index) => (
-          <div
-            key={section.title}
-            className={
-              index === navigationSections.length - 1
-                ? 'mt-4 border-t border-border pt-4'
-                : 'pt-1 first:pt-2'
-            }
-          >
-            <ul aria-label={section.title} className="space-y-1">
-              {section.items.map((item) => (
-                <li key={item.label}>
-                  <SidebarItem item={item} onNavigate={onNavigate} />
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
+        <ul className="space-y-0.5">
+          {navigation.map((item) => (
+            <li key={item.to}>
+              <SidebarItem item={item} onNavigate={onNavigate} />
+            </li>
+          ))}
+        </ul>
       </nav>
 
       <div className="shrink-0 border-t border-border p-3">
-        <div className="liquid-glass-control flex items-center gap-3 rounded-xl p-2.5">
-          <Avatar name={displayName} />
+        <div className="flex items-center gap-3 px-1">
+          <Avatar name={displayName} size="sm" />
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium text-foreground">{displayName}</p>
             <p className="truncate text-xs text-subtle">{email}</p>
@@ -103,46 +92,32 @@ function SidebarItem({
 }) {
   const Icon = item.icon
 
-  if (item.to) {
-    return (
-      <NavLink
-        to={item.to}
-        end={item.to === '/'}
-        onClick={onNavigate}
-        className={({ isActive }) =>
-          cn(
-            'group relative flex h-9 items-center gap-2.5 rounded-lg border px-3 text-sm transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none',
-            isActive
-              ? 'liquid-glass-control rounded-xl font-medium text-foreground'
-              : 'border-transparent text-muted hover:bg-white/[0.06] hover:text-foreground',
-          )
-        }
-      >
-        {({ isActive }) => (
-          <>
-            <Icon
-              aria-hidden
-              className={cn(
-                'size-4 shrink-0 transition-colors',
-                isActive ? 'text-accent' : 'text-subtle group-hover:text-muted',
-              )}
-            />
-            <span className="truncate">{item.label}</span>
-          </>
-        )}
-      </NavLink>
-    )
-  }
-
   return (
-    <span
-      aria-disabled="true"
-      title={item.soon ? 'Coming soon' : undefined}
-      className="flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm text-subtle select-none"
+    <NavLink
+      to={item.to}
+      end={item.to === '/'}
+      onClick={onNavigate}
+      className={({ isActive }) =>
+        cn(
+          'group flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none',
+          isActive
+            ? 'bg-elevated font-medium text-foreground'
+            : 'text-muted hover:bg-white/[0.04] hover:text-foreground',
+        )
+      }
     >
-      <Icon aria-hidden className="size-4 shrink-0 text-subtle/60" />
-      <span className="flex-1 truncate">{item.label}</span>
-      {item.soon && <span className="font-mono text-[11px] text-subtle">Soon</span>}
-    </span>
+      {({ isActive }) => (
+        <>
+          <Icon
+            aria-hidden
+            className={cn(
+              'size-4 shrink-0 transition-colors',
+              isActive ? 'text-accent' : 'text-subtle group-hover:text-muted',
+            )}
+          />
+          <span className="truncate">{item.label}</span>
+        </>
+      )}
+    </NavLink>
   )
 }

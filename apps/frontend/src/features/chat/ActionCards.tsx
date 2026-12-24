@@ -20,7 +20,7 @@ function ActionCard({ action }: { action: Action }) {
   const text = describe(action)
   const failure = undo.error instanceof ApiError ? undo.error.message : undefined
   return (
-    <li className="flex w-full flex-wrap items-center gap-2 rounded-lg border border-border bg-elevated px-3 py-1.5 text-xs text-muted">
+    <li className="flex w-full flex-wrap items-center gap-2 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-muted">
       <span className="min-w-0 break-words">{text}</span>
       {action.undone_at ? (
         <span className="text-subtle">Undone</span>

@@ -1,6 +1,6 @@
 """The contract every LLM provider adapter implements.
 
-Nothing outside `app/ai/providers` imports a provider SDK: the rest of the application
+Nothing outside `app/ai/providers` knows a provider's API: the rest of the application
 only sees these plain types, so providers can be added or swapped without touching
 conversations, persistence or the frontend.
 """
@@ -72,14 +72,20 @@ class GenerationRequest:
     tool_rounds: Sequence[ToolRound] = ()
     # False on the last call of a turn: the model must answer in text.
     allow_tool_calls: bool = True
+    # Keep the prompt in the provider's cache. A write costs more than plain input, so only
+    # for prompts that are sent again soon.
+    cache: bool = False
 
 
 @dataclass(frozen=True)
 class Usage:
     """Token counts as reported by the provider (never estimated here)."""
 
-    input_tokens: int
+    input_tokens: int  # all of it, cached or not
     output_tokens: int
+    # Parts of `input_tokens` that have their own price.
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
 
 
 @dataclass(frozen=True)
@@ -115,7 +121,7 @@ _MESSAGES: dict[ErrorKind, str] = {
 
 
 class ProviderError(Exception):
-    """A provider failure, normalized so callers never handle SDK exception classes."""
+    """A provider failure, normalized so callers never handle HTTP exceptions."""
 
     def __init__(self, kind: ErrorKind, provider: str, detail: str | None = None) -> None:
         self.kind = kind
@@ -166,29 +172,3 @@ async def generate(provider: ChatProvider, request: GenerationRequest) -> tuple[
     if completed is None:
         raise ProviderError("unknown", provider.name, "stream ended without a completion event")
     return "".join(parts), completed
-
-
-def normalize_sdk_error(sdk: Any, provider: str, exc: Exception) -> ProviderError:
-    """Map an official-SDK exception to a `ProviderError`.
-
-    The Anthropic and OpenAI SDKs share these class names. Order matters: most specific
-    first, and the timeout class is a subclass of the connection class.
-    """
-    detail = type(exc).__name__
-    if isinstance(exc, sdk.AuthenticationError | sdk.PermissionDeniedError):
-        return ProviderError("auth", provider, detail)
-    if isinstance(exc, sdk.RateLimitError):
-        return ProviderError("rate_limit", provider, detail)
-    if isinstance(exc, sdk.NotFoundError | sdk.BadRequestError):
-        return ProviderError("invalid_request", provider, detail)
-    if isinstance(exc, sdk.APITimeoutError):
-        return ProviderError("timeout", provider, detail)
-    if isinstance(exc, sdk.APIConnectionError):
-        return ProviderError("unavailable", provider, detail)
-    if isinstance(exc, sdk.APIStatusError):
-        status = int(getattr(exc, "status_code", 0))
-        if status == 402:  # billing problem on the provider account
-            return ProviderError("rate_limit", provider, f"{detail} {status}")
-        kind: ErrorKind = "unavailable" if status >= 500 else "unknown"
-        return ProviderError(kind, provider, f"{detail} {status}")
-    return ProviderError("unknown", provider, detail)

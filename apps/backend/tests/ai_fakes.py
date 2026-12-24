@@ -100,6 +100,16 @@ def catalog_with_unverified_anthropic() -> Catalog:
     return Catalog.model_validate(document)
 
 
+def catalog_without_cache_prices() -> Catalog:
+    """The shipped catalog with cache prices removed from every model."""
+    document = json.loads(load_catalog().model_dump_json(exclude={"fx"}))
+    for entry in document["providers"].values():
+        for model in entry["models"]:
+            model.pop("cache_read_per_mtok", None)
+            model.pop("cache_write_per_mtok", None)
+    return Catalog.model_validate(document)
+
+
 class FakeRegistry:
     def __init__(self, *providers: ChatProvider, known: Sequence[str] = ("anthropic", "openai")):
         self._providers = {p.name: p for p in providers}

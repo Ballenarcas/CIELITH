@@ -338,6 +338,44 @@ describe('AI settings', () => {
     )
   })
 
+  it('chooses another model to write, says what it gets, and goes back to the same one', async () => {
+    const api = fakeApi({
+      aiSettings: aiSettings({ background_provider: 'openai', background_model: 'gpt-6-luna' }),
+    })
+    renderApp('/settings')
+
+    const writer = await screen.findByLabelText('Model that writes your drafts')
+    expect(writer).toHaveValue('')
+    expect(writer).toHaveAccessibleDescription(/instructions are sent to OpenAI\.$/)
+    const other = within(writer)
+      .getAllByRole<HTMLOptionElement>('option')
+      .find((o) => !o.disabled && o.value !== '' && o.value !== 'openai/gpt-6-luna')!
+    await userEvent.selectOptions(writer, other)
+    expect(writer).toHaveAccessibleDescription(/cannot sort, within the daily limit/)
+    await userEvent.click(screen.getByRole('button', { name: 'Save email settings' }))
+    const [provider, model] = other.value.split('/')
+    await waitFor(() =>
+      expect(api.sent('PATCH', '/ai/settings')[0]?.body).toEqual({
+        writer_provider: provider,
+        writer_model: model,
+        background_daily_eur: 0.1,
+      }),
+    )
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save email settings' })).toBeDisabled(),
+    )
+    await userEvent.selectOptions(screen.getByLabelText('Model that writes your drafts'), '')
+    await userEvent.click(screen.getByRole('button', { name: 'Save email settings' }))
+    await waitFor(() =>
+      expect(api.sent('PATCH', '/ai/settings')[1]?.body).toEqual({
+        writer_provider: null,
+        writer_model: null,
+        background_daily_eur: 0.1,
+      }),
+    )
+  })
+
   it('says when the model that reads email stopped being available', async () => {
     const api = fakeApi({
       aiSettings: withoutKey(

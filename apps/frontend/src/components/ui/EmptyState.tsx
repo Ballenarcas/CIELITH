@@ -14,9 +14,7 @@ interface EmptyStateProps {
 export function EmptyState({ icon: Icon, title, description, action, className }: EmptyStateProps) {
   return (
     <div className={cn('flex flex-col items-start gap-3', className)}>
-      <span className="grid size-9 place-items-center rounded-lg border border-border bg-elevated/60 text-subtle">
-        <Icon className="size-4" aria-hidden />
-      </span>
+      <Icon className="size-5 text-subtle" aria-hidden />
       <div className="space-y-1">
         <h3 className="text-sm font-medium text-foreground">{title}</h3>
         <p className="max-w-prose text-sm leading-relaxed text-muted">{description}</p>

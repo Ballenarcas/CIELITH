@@ -2,7 +2,6 @@ import { CalendarCheck, CheckCircle2, ListTodo, Plus, Search, SearchX } from 'lu
 import { useSearchParams } from 'react-router-dom'
 
 import { Button } from '@/components/ui/Button'
-import { Card } from '@/components/ui/Card'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { Input } from '@/components/ui/Input'
 import { PageHeader } from '@/components/ui/PageHeader'
@@ -86,7 +85,6 @@ export function TasksPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Tasks"
-        description="Everything you have committed to, ordered by what is due first."
         actions={
           <Button onClick={() => update({ new: '1' })}>
             <Plus className="size-4" aria-hidden />
@@ -109,9 +107,7 @@ export function TasksPage() {
               onClick={() => update({ view: id === 'open' ? undefined : id })}
               className={cn(
                 'h-8 flex-1 rounded-md px-3 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none lg:flex-none',
-                view === id
-                  ? 'bg-elevated text-foreground shadow-sm'
-                  : 'text-muted hover:text-foreground',
+                view === id ? 'bg-elevated text-foreground' : 'text-muted hover:text-foreground',
               )}
             >
               {label}
@@ -135,7 +131,7 @@ export function TasksPage() {
         </div>
       </div>
 
-      <Card className="p-4 sm:p-5">
+      <div>
         {view !== 'done' && (
           <QuickAddTask
             defaults={quickDefaults}
@@ -165,7 +161,7 @@ export function TasksPage() {
             </div>
           }
         />
-      </Card>
+      </div>
 
       <TaskDialog
         open={isCreating}

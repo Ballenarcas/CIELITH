@@ -187,11 +187,20 @@ def unsorted(db: Session, owner: User) -> list[uuid.UUID]:
 
 
 def save_sorting(
-    db: Session, email_id: uuid.UUID, *, category: str, urgent: bool, summary: str
+    db: Session,
+    email_id: uuid.UUID,
+    *,
+    category: str,
+    urgent: bool,
+    summary: str,
+    replaces: str | None = None,
 ) -> None:
-    """Store what the model said, once, and tell the owner if someone waits for an answer."""
+    """Store what the model said, once, and tell the owner if someone waits for an answer.
+
+    Only if the category is still `replaces`: none, or the one a second look started from.
+    """
     email = db.scalar(select(Email).where(Email.id == email_id).with_for_update())
-    if email is None or email.category is not None:
+    if email is None or email.category != replaces:
         return
     email.category = category
     email.urgent = urgent

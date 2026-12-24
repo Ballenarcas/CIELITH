@@ -30,7 +30,7 @@ export function LoginPage() {
           <Brand />
         </div>
 
-        <div className="liquid-glass rounded-2xl p-6 sm:p-8">
+        <div className="rounded-xl border border-border bg-surface p-6 sm:p-8">
           <div className="mb-6 space-y-1">
             <h1 className="text-xl font-medium tracking-tight text-foreground">
               {creating ? 'Create account' : 'Sign in'}
@@ -52,8 +52,6 @@ export function LoginPage() {
             </button>
           )}
         </div>
-
-        <p className="mt-6 text-center text-xs text-subtle">Private workspace · Secure session</p>
       </main>
     </div>
   )

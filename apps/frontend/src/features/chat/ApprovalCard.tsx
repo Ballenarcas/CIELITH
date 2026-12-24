@@ -51,7 +51,7 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
   const reason = decide.data?.error
   const failure = decide.error instanceof ApiError ? decide.error.message : undefined
   return (
-    <li className="flex w-full flex-col gap-2 rounded-lg border border-border bg-elevated px-3 py-2.5 text-xs text-muted">
+    <li className="flex w-full flex-col gap-2 rounded-lg border border-border bg-surface px-3 py-2.5 text-xs text-muted">
       <p className="min-w-0 text-sm font-medium break-words text-foreground">{text}</p>
       {approval.provenance !== 'owner' && (
         <p className="text-warning">
