@@ -11,7 +11,7 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
 WORKDIR /srv
 
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-install-project
+RUN uv sync --frozen --no-dev --no-install-project
 
 COPY alembic.ini ./
 COPY alembic ./alembic
@@ -23,4 +23,4 @@ USER cielith
 EXPOSE 8000
 # --no-proxy-headers: uvicorn must not trust X-Forwarded-For itself; the app does that
 # only for TRUSTED_PROXY_IPS (see docs/architecture/SECURITY.md).
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers", "--reload", "--reload-dir", "/srv/app"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]

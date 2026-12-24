@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - Import older email: on the Email page, ask for the last 7 or 30 days of your inbox, up to 500 at a time. No model reads the ones more than 2 days old unless you ask for a draft, and your mailbox does not change. Migration `0024` only adds columns.
+- Run CIELITH on your own server: a production stack for Portainer, with private HTTPS through Tailscale. Each version tag publishes its images and the server updates itself, after saving a copy of the database. See `docs/deployment/HOMELAB.md`.
 
 ### Fixed
 

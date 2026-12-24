@@ -1,7 +1,7 @@
 # 0015. Import older email when the owner asks
 
 - **Status:** accepted, 2026-12-24
-- **Delivered in:** v0.6.0
+- **Delivered in:** v0.5.1
 - **Amends:** [0012](0012-email.md)
 
 ## Context

@@ -20,5 +20,5 @@ One file per decision: context, options, trade-offs, decision. An accepted ADR i
 | [0012](0012-email.md) | Email: IMAP and SMTP, a reader without tools, approved replies; the daily cap of 0007 moves here | v0.4.0 |
 | [0013](0013-installable-app.md) | One installable web app for desktop and phone, with notifications; browser voice of 0009 moves to v0.8.0 | v0.7.0 |
 | [0014](0014-models-chosen-by-role.md) | The owner chooses the model of each role | v0.5.0 |
-| [0015](0015-import-older-email.md) | Import older email when the owner asks | v0.6.0 |
-| [0016](0016-homelab-deployment.md) | Deploy each release to a homelab with Portainer, reached through Tailscale | v0.6.0 |
+| [0015](0015-import-older-email.md) | Import older email when the owner asks | v0.5.1 |
+| [0016](0016-homelab-deployment.md) | Deploy each release to a homelab with Portainer, reached through Tailscale | v0.5.1 |

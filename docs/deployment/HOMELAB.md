@@ -1,0 +1,87 @@
+# Homelab with Portainer and Tailscale
+
+How to run CIELITH on a private server that updates itself with each release. The reasons are in [ADR 0016](../adr/0016-homelab-deployment.md).
+
+```mermaid
+flowchart LR
+    tag[Version tag] --> ci[GitHub: checks and images]
+    ci --> branch[deploy branch]
+    portainer[Portainer] -- looks every 5 minutes --> branch
+    portainer --> stack[CIELITH]
+    phone[Your devices] -- HTTPS, private network --> serve[Tailscale Serve] --> stack
+```
+
+The server only makes outgoing connections. Nothing is opened to the internet.
+
+You need an Intel or AMD server with Docker, Portainer (the Community edition is enough) and Tailscale.
+
+## 1. The first release
+
+The `deploy` branch and the images appear with the first version tag after v0.5.0. GitHub may create the images as private. To let the server download them, open `cielith-backend` and `cielith-frontend` under Packages in your GitHub profile and, in Package settings, make both public. They contain the code of this repository and no secrets.
+
+## 2. HTTPS with Tailscale
+
+1. In the Tailscale admin console, under DNS, turn on MagicDNS and HTTPS certificates. The name of the machine will appear in a public list of certificates: choose one that says nothing private.
+2. On the server, run `sudo tailscale serve --bg 8420`. It prints the address, such as `https://server.example.ts.net`. If Tailscale runs in a container, that container needs `network_mode: host`, and the command goes inside it.
+
+Do not use `tailscale funnel`: it would publish CIELITH to the internet.
+
+## 3. The stack in Portainer
+
+Stacks > Add stack > Repository:
+
+| Field | Value |
+|---|---|
+| Name | `cielith` |
+| Repository URL | `https://github.com/Ballenarcas/CIELITH` |
+| Repository reference | `refs/heads/deploy` |
+| Compose path | `docker-compose.yml` |
+| GitOps updates | On, polling, every `5m` |
+
+Environment variables:
+
+| Variable | Value |
+|---|---|
+| `POSTGRES_PASSWORD` | A new one, long and random. It cannot be changed here alone afterwards |
+| `ALLOWED_ORIGINS` | The address of step 2, without a final `/` |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | The ones you use |
+| `MAIL_REPLICAS` | `1` to read your email, with the `MAIL_` variables of [.env.example](../../.env.example) |
+
+The rest of [.env.example](../../.env.example) works too, except `POSTGRES_DB`, `POSTGRES_USER`, `TRUSTED_PROXY_IPS`, `COMPOSE_PROFILES` and the ports. `CIELITH_PORT` (8420) and `CIELITH_SUBNET` (`172.30.77.0/24`) change the port and the internal network if something else uses them.
+
+## 4. Your account
+
+To start from nothing, open a console in the `backend` container and run `python -m app.cli create-user --email you@example.com --name You`.
+
+To bring the data of another computer, both must run the same version:
+
+1. There, stop the mail process, so only one of the two reads the mailbox, and save a copy:
+   ```bash
+   docker compose stop mail worker backend
+   docker compose exec -T database sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > cielith.dump
+   ```
+   In PowerShell, use Git Bash for this: `>` damages the file.
+2. Copy `cielith.dump` to the server. It contains all your data: delete it when you finish.
+3. On the server, replace what the new stack has:
+   ```bash
+   docker stop cielith-backend-1 cielith-worker-1 cielith-mail-1
+   docker exec -i cielith-database-1 pg_restore -U cielith -d cielith --clean --if-exists \
+     --no-owner --no-privileges --single-transaction --exit-on-error < cielith.dump
+   docker start cielith-backend-1 cielith-worker-1 cielith-mail-1
+   ```
+
+## Updates
+
+Publishing a version tag is what updates the server: GitHub runs all the checks, publishes the images and moves the `deploy` branch. Portainer then downloads them, saves a copy of the database, applies the migrations and starts the new version. CIELITH is not available for some seconds.
+
+**If it does not start after an update,** look at the log of the `migrate` and `backup` containers. A migration that fails changes nothing in the database.
+
+**To go back to an earlier version:**
+
+1. In Portainer, stop the stack and turn off GitOps updates.
+2. Start only the database and restore the copy from before the update, as in step 4. The copies are in the `cielith_backups` volume, named by date.
+3. Edit the stack to use the images of the earlier version: they are in the history of the `deploy` branch.
+
+## Copies
+
+One is saved before each update and none is deleted: remove the old ones when you want. They are on the same disk as the database, so copy them somewhere else from time to time. Scheduled backups arrive in v0.9.0.
