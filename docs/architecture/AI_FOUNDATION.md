@@ -16,7 +16,7 @@ app/ai/
   models.py                        AiSettings, UsageRecord
   settings_service.py              per-user provider/model/budget/limits
   budget.py                        monthly aggregation, thresholds, pre-request check, daily background limit
-  background.py                    calls to the model chosen for email: no tools, own daily limit when the owner is not present
+  background.py                    calls to the models chosen for email: no tools, own daily limit when the owner is not present
   context.py                       system prompt and bounded history window
   orchestrator.py                  one chat turn: prepare, stream, run tools, persist, account
   tools.py                         lookups, the calendar, email and the write tools; validation; one commit per round
@@ -266,7 +266,7 @@ All figures are in EUR and are **estimates built from CIELITH's own usage record
 - **Prompt cache**: the chat re-sends the same instructions, tools and earlier messages in every call, so the provider keeps them and charges later reads far less. A write costs 25 % more than plain input, so a message sent after the cache has expired costs slightly more than without it. Email calls and `verify-provider` do not use it: their prompts are not repeated.
 - **Pre-request check**: the worst case (estimated input, at the cache-write price when the chat caches, plus the full output limit) must fit in what is left of the budget. If not, the request is refused with an explanation and nothing is sent.
 - **Two processes, one budget**: the row of `ai_settings` is locked during the check, and the worst case of a reply stays reserved there until its real cost is recorded. A reply that is lost stops being reserved after twice the request timeout plus a minute.
-- **Background work** (`app/ai/background.py`, [ADR 0012](../adr/0012-email.md)): calls that nobody is waiting for use a model of their own, never have tools and have a daily limit (€0.10, by UTC day) that turning off the spending cap does not lift. The worst case is recorded as spent before the call and corrected afterwards, so a process that dies, or a call that times out, counts as the most it could have cost. The model and the limit are chosen in Settings (`background_provider` and `background_model`, sent together, both null to turn it off; `background_daily_eur`, 0.01 to 5), with the same checks as the model of the chat. Sorting email is the only use today. The same model writes the drafts the owner asks for, which count for the month but not for the daily limit.
+- **Background work** (`app/ai/background.py`, [ADR 0012](../adr/0012-email.md)): calls that nobody is waiting for use a model of their own, never have tools and have a daily limit (€0.10, by UTC day) that turning off the spending cap does not lift. The worst case is recorded as spent before the call and corrected afterwards, so a process that dies, or a call that times out, counts as the most it could have cost. The model and the limit are chosen in Settings (`background_provider` and `background_model`, sent together, both null to turn it off; `background_daily_eur`, 0.01 to 5), with the same checks as the model of the chat. Sorting email is the only use today. A second model (`writer_provider` and `writer_model`, both null for the same one, [ADR 0014](../adr/0014-models-chosen-by-role.md)) writes the drafts the owner asks for, which count for the month but not for the daily limit, and looks again at the email the first could not sort, which does count for it.
 - **Spending cap**: on by default. The user can raise the budget or turn the cap off; with the cap off nothing is blocked, and spending is still shown. The cap is never bypassed silently.
 
 ### Sorting email
@@ -276,6 +276,7 @@ All figures are in EUR and are **estimates built from CIELITH's own usage record
 - **What is sent**: the sender, the subject, the number of attached files and the first 6,000 characters of the text. Never tasks, memories or the names of the files.
 - **What comes back**: exactly `category` (`reply`, `info`, `noise` or `unsure`), `urgent` and `summary`. Anything else is stored as `unsure`, never guessed. The answer can use 1,500 tokens, at low effort if the model has levels.
 - **What it causes**: only `reply` does something, a job that adds a notice to the bell. The job waits for the end of the quiet hours even if the email is urgent, because a stranger wrote the text that says so. The notice has our words, the sender and the subject, not the summary.
+- **Second look**: once the rest is sorted, each email the model answered as `unsure`, or whose answer was not valid, goes once to the model that writes, if the owner chose a different one. It gets the same text. Only a valid answer that is not `unsure` replaces the first; over a limit or if the call fails, the email stays `unsure`.
 - **When it fails**: over a limit, or if the provider is down, the rest waits for the next check. An email whose call fails by itself 3 times becomes `unsure`, so it cannot stop the others. Each of those calls may cost its worst case.
 
 A long email costs at most about €0.001 with `claude-haiku-5-5`, so the default limit is enough for about 90 of them a day.
@@ -284,7 +285,7 @@ A long email costs at most about €0.001 with `claude-haiku-5-5`, so the defaul
 
 `app/ai/mail_writer.py` runs when the owner asks for a draft on the Email page, never by itself.
 
-- **What is sent**: that email (sender, subject, the stored text and the number of files), the owner's name and their instructions, to the model chosen for email. Never tasks, memories, other email or the names of the files.
+- **What is sent**: that email (sender, subject, the stored text and the number of files), the owner's name and their instructions, to the model chosen to write, or the one that sorts if there is no other. Never tasks, memories, other email or the names of the files.
 - **Kept apart**: the instructions go in the system prompt and the email is the only message, so a stranger's text is never next to them. The model has no tools, so one that is deceived can only write a bad draft.
 - **What comes back**: plain text, cleaned like a received email and stored in `email_drafts` in place of the previous draft. If the call fails, is refused or does not fit in 4,000 tokens, the previous draft stays (`draft_failed`).
 - **Limits**: the rate limit of the chat and the monthly budget.
@@ -307,7 +308,7 @@ With the defaults, a typical turn on `gpt-6-luna` (about 3 000 input and 1 000 o
 
 - No global search tool, no memory extraction outside the chat turn, no retrieval, attachments or image input. Later turns see the final text, not what a tool returned. Automated tests prove the tool protocol only against synthetic answers, and `verify-provider` sends no tools. Memories are chosen by recency, not relevance, and every pinned memory is paid for on every turn.
 - The throttle and the one-at-a-time guard are in memory, so they assume a single backend process (like the login limiter).
-- Prompt caching has only been tested with synthetic answers. It cannot help below the provider's minimum prompt (512 tokens at Anthropic, 1,024 at OpenAI). Once a conversation is long enough to lose its oldest messages, only the instructions and tools are read from the cache. Cached tokens are stored but not shown in the interface.
+- Prompt caching was checked by hand with `claude-haiku-5-5` and `gpt-6-luna` on 2026-12-24; the automated tests use synthetic answers. It cannot help below the provider's minimum prompt (512 tokens at Anthropic, 1,024 at OpenAI). Once a conversation is long enough to lose its oldest messages, only the instructions and tools are read from the cache. Cached tokens are stored but not shown in the interface.
 - The context window is cut by characters, not by exact token counts, and older messages are dropped rather than summarized.
 - Only the newest 100 messages of a conversation are shown.
 - Message order (shown and sent to the model) relies on strictly increasing `created_at` per conversation (see [DATABASE.md](DATABASE.md)); it can run a few microseconds ahead of the wall clock after a tie or a clock step back.

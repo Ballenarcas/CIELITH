@@ -19,3 +19,4 @@ One file per decision: context, options, trade-offs, decision. An accepted ADR i
 | [0011](0011-v0-3-scope.md) | What v0.3.0 delivers of 0005 and 0006: isolation in v0.4.0, the insert-only role in v0.9.0 | v0.3.0 |
 | [0012](0012-email.md) | Email: IMAP and SMTP, a reader without tools, approved replies; the daily cap of 0007 moves here | v0.4.0 |
 | [0013](0013-installable-app.md) | One installable web app for desktop and phone, with notifications; browser voice of 0009 moves to v0.8.0 | v0.7.0 |
+| [0014](0014-models-chosen-by-role.md) | The owner chooses the model of each role | v0.5.0 |

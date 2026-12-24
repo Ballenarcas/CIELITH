@@ -68,6 +68,10 @@ class AiSettings(Base):
     # owner chooses one, there is no such work.
     background_provider: Mapped[str | None] = mapped_column(String(32), default=None)
     background_model: Mapped[str | None] = mapped_column(String(100), default=None)
+    # Writes the drafts and looks again at what the model above could not sort (ADR 0007).
+    # Null: that same model.
+    writer_provider: Mapped[str | None] = mapped_column(String(32), default=None)
+    writer_model: Mapped[str | None] = mapped_column(String(100), default=None)
     background_daily_eur: Mapped[Decimal] = mapped_column(
         Numeric(6, 2),
         default=DEFAULT_BACKGROUND_DAILY_EUR,

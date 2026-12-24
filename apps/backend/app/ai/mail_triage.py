@@ -1,7 +1,8 @@
 """Sort new email: which needs a reply, which is worth knowing. See ADR 0012.
 
 A model without tools reads each email and answers with three fields. A stranger wrote what it
-reads, so the most a deceived model can do is put one email in the wrong place.
+reads, so the most a deceived model can do is put one email in the wrong place. What it cannot
+sort goes to the model that writes, if the owner chose another one (ADR 0007).
 """
 
 import logging
@@ -12,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.ai.background import BackgroundModel
 from app.ai.errors import BackgroundOffError
+from app.ai.models import AiSettings
 from app.ai.orchestrator import SessionOpener
 from app.ai.providers.base import ProviderError
 from app.core.errors import AppError
@@ -27,6 +29,8 @@ TEXT_CHARS = 6_000
 # Includes what the model thinks before answering.
 OUTPUT_TOKENS = 1_500
 MAX_ATTEMPTS = 3
+# Nothing to do with one email: all of them wait.
+_PROVIDER_DOWN = ("auth", "rate_limit", "unavailable")
 
 SYSTEM = f"""\
 You sort the email of one person, the owner of the mailbox. The user message is one email they \
@@ -104,6 +108,7 @@ def sort_new(
         pending = mail.unsorted(db, owner) if owner is not None else []
     if owner is None:
         return
+    doubtful = []
     for number, email_id in enumerate(pending):
         if stopping():
             return
@@ -122,12 +127,60 @@ def sort_new(
             logger.warning("Mail: %d not sorted (%s)", len(pending) - number, error.code)
             return
         except ProviderError as error:
-            if error.kind in ("auth", "rate_limit", "unavailable"):
-                return  # nothing to do with this email: all of them wait
+            if error.kind in _PROVIDER_DOWN:
+                return
             if not _failed_for_good(open_session, email_id):
                 continue
-            answer = None
-        sorting = parse_answer(answer)
+            sorting = UNSURE
+        else:
+            sorting = parse_answer(answer)
+            if sorting.category == "unsure":
+                doubtful.append(email_id)
         with open_session() as db:
             mail.save_sorting(db, email_id, **sorting.model_dump())
             db.commit()
+    # Last, so that it never takes from the daily limit what sorting the rest needs.
+    _look_again(open_session, model, owner.id, doubtful, stopping)
+
+
+def _look_again(
+    open_session: SessionOpener,
+    model: BackgroundModel,
+    owner_id: uuid.UUID,
+    doubtful: list[uuid.UUID],
+    stopping: Callable[[], bool],
+) -> None:
+    """One attempt with the model that writes. Whatever goes wrong, the email stays `unsure`."""
+    with open_session() as db:
+        settings = db.get(AiSettings, owner_id)
+        if settings is None or settings.writer_model is None:
+            return
+        if (settings.writer_provider, settings.writer_model) == (
+            settings.background_provider,
+            settings.background_model,
+        ):
+            return
+    for number, email_id in enumerate(doubtful):
+        if stopping():
+            return
+        with open_session() as db:
+            email = db.get(Email, email_id)
+            if email is None:
+                continue
+            text = as_text(email, TEXT_CHARS)
+        try:
+            answer = model.complete(
+                owner_id, system=SYSTEM, text=text, max_output_tokens=OUTPUT_TOKENS, writer=True
+            )
+        except AppError as error:
+            logger.warning("Mail: %d left unsure (%s)", len(doubtful) - number, error.code)
+            return
+        except ProviderError as error:
+            if error.kind in _PROVIDER_DOWN:
+                return
+            continue
+        sorting = parse_answer(answer)
+        if sorting.category != "unsure":
+            with open_session() as db:
+                mail.save_sorting(db, email_id, **sorting.model_dump(), replaces="unsure")
+                db.commit()

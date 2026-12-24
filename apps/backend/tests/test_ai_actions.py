@@ -15,12 +15,12 @@ from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, Integer, create_engine, event, func, inspect, select, text
+from sqlalchemy import Engine, Integer, String, create_engine, event, func, inspect, select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.ai import actions, tools
-from app.ai.models import Approval, AssistantAction, UsageRecord
+from app.ai.models import AiSettings, Approval, AssistantAction, UsageRecord
 from app.database.session import Base
 from app.modules.conversations import service as conversations
 from app.modules.conversations.models import Conversation
@@ -645,13 +645,76 @@ def test_deleting_the_conversation_deletes_its_actions_and_snapshots(
 VERSIONS = Path(__file__).resolve().parent.parent / "alembic" / "versions"
 
 
-def test_there_is_a_single_head_and_it_is_0022() -> None:
+def test_there_is_a_single_head_and_it_is_0023() -> None:
     script = ScriptDirectory.from_config(Config("alembic.ini"))
-    assert script.get_heads() == ["0022"]
+    assert script.get_heads() == ["0023"]
+    rev_0023 = script.get_revision("0023")
+    assert rev_0023 is not None and rev_0023.down_revision == "0022"
     rev_0022 = script.get_revision("0022")
     assert rev_0022 is not None and rev_0022.down_revision == "0021"
     revision = script.get_revision("0015")
     assert revision is not None and revision.down_revision == "0014"
+
+
+def test_the_0023_migration_adds_writer_columns_and_downgrades_cleanly() -> None:
+    script = ScriptDirectory.from_config(Config("alembic.ini"))
+    rev_0022 = script.get_revision("0022")
+    rev_0023 = script.get_revision("0023")
+    assert rev_0022 is not None
+    assert rev_0023 is not None and rev_0023.down_revision == "0022"
+
+    def load_migration(name: str, path: Path | str) -> Any:
+        spec = importlib.util.spec_from_file_location(name, path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    m0005 = load_migration("migration_0005", VERSIONS / "0005_ai_conversations.py")
+    m0017 = load_migration("migration_0017", VERSIONS / "0017_background_models.py")
+    m0022 = load_migration("migration_0022", rev_0022.path)
+    m0023 = load_migration("migration_0023", rev_0023.path)
+
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    Base.metadata.create_all(engine, tables=[Base.metadata.tables["users"]])
+    with engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
+        m0005.upgrade()
+        m0017.upgrade()
+        m0022.upgrade()
+        before_tables = set(inspect(conn).get_table_names())
+        before_cols = [c["name"] for c in inspect(conn).get_columns("ai_settings")]
+        before_usage_cols = [c["name"] for c in inspect(conn).get_columns("usage_records")]
+
+        conn.execute(
+            text(
+                "INSERT INTO ai_settings "
+                "(user_id, provider, model, monthly_budget_eur, max_output_tokens, "
+                "created_at, updated_at) "
+                "VALUES (:uid, 'openai', 'gpt-6-luna', 10.00, 4096, "
+                "'2026-12-24 00:00:00', '2026-12-24 00:00:00')"
+            ),
+            {"uid": uuid.uuid4().hex},
+        )
+
+        m0023.upgrade()
+        found = inspect(conn)
+        assert set(found.get_table_names()) == before_tables
+        assert [c["name"] for c in found.get_columns("usage_records")] == before_usage_cols
+        cols = {c["name"]: c for c in found.get_columns("ai_settings")}
+        assert set(cols) - set(before_cols) == {"writer_provider", "writer_model"}
+        for name, length in (("writer_provider", 32), ("writer_model", 100)):
+            kind = cols[name]["type"]
+            assert isinstance(kind, String) and kind.length == length
+            assert cols[name]["nullable"] is True
+            orm_col = AiSettings.__table__.columns[name]
+            assert isinstance(orm_col.type, String) and orm_col.type.length == length
+            assert orm_col.nullable is True and orm_col.default is None
+
+        row = conn.execute(text("SELECT writer_provider, writer_model FROM ai_settings")).one()
+        assert tuple(row) == (None, None)
+
+        m0023.downgrade()
+        assert [c["name"] for c in inspect(conn).get_columns("ai_settings")] == before_cols
 
 
 def test_the_0022_migration_adds_cache_token_columns_and_downgrades_cleanly() -> None:

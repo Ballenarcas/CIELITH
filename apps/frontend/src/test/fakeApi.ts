@@ -240,6 +240,8 @@ export function aiSettings(overrides: Partial<AiSettings> = {}): AiSettings {
     hard_limit_enabled: true,
     background_provider: null,
     background_model: null,
+    writer_provider: null,
+    writer_model: null,
     background_daily_eur: 0.1,
     warning_thresholds: [50, 80, 100],
     request_timeout_seconds: 120,
@@ -735,6 +737,7 @@ export function fakeApi(
         }
         const { monthly_budget_eur, hard_limit_enabled, max_output_tokens } = changes
         const { background_provider, background_model, background_daily_eur } = changes
+        const { writer_provider, writer_model } = changes
         db.aiSettings = {
           ...db.aiSettings,
           ...(monthly_budget_eur !== undefined && { monthly_budget_eur }),
@@ -742,6 +745,8 @@ export function fakeApi(
           ...(max_output_tokens !== undefined && { max_output_tokens }),
           ...(background_provider !== undefined && { background_provider }),
           ...(background_model !== undefined && { background_model }),
+          ...(writer_provider !== undefined && { writer_provider }),
+          ...(writer_model !== undefined && { writer_model }),
           ...(background_daily_eur !== undefined && { background_daily_eur }),
         }
         if (changes.monthly_budget_eur !== undefined) {

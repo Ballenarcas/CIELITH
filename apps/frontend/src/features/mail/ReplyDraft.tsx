@@ -48,7 +48,9 @@ export function ReplyDraft({ email }: { email: EmailDetail }) {
   const unsaved = edited !== null && edited.trim() !== saved
   const busy = changes.some((change) => change.isPending) || isLeaving(email.replies[0])
   const error = changes.find((change) => change.error)?.error
-  const provider = ai?.providers.find((p) => p.id === ai.background_provider)?.label
+  // Without a model that reads email there are no drafts, even if one to write is still chosen.
+  const writer = ai && ai.background_provider && (ai.writer_provider ?? ai.background_provider)
+  const provider = ai?.providers.find((p) => p.id === writer)?.label
 
   const blocker = useBlocker(unsaved)
   useBeforeUnload((event) => {

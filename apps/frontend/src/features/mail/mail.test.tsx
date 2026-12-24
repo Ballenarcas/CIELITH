@@ -116,6 +116,14 @@ describe('email page', () => {
   const draft = () => screen.findByRole('textbox', { name: 'Draft' }, { timeout: 10_000 })
   const press = async (name: string) => userEvent.click(await screen.findByRole('button', { name }))
 
+  it('names the provider of the model that writes, not of the one that sorts', async () => {
+    const one = email()
+    const other = { writer_provider: 'anthropic', writer_model: 'claude-haiku-5-5' }
+    fakeApi({ mailStatus: READ, emails: [one], aiSettings: { ...withModel, ...other } })
+    renderApp(`/mail/${one.id}`)
+    expect(await screen.findByText(/are sent to Anthropic/)).toBeInTheDocument()
+  })
+
   it('asks a model for a draft, lets the owner edit it and asks before replacing it', async () => {
     const one = email()
     const api = fakeApi({ mailStatus: READ, emails: [one], aiSettings: withModel })

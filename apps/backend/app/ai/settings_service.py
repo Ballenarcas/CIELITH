@@ -25,8 +25,11 @@ _PLAIN_FIELDS = (
     "max_output_tokens",
     "background_daily_eur",
 )
+# Each has a provider and a model that change together.
+_ROLES = ("background", "writer")
 UPDATABLE_FIELDS = frozenset(
-    {"provider", "model", "background_provider", "background_model", *_PLAIN_FIELDS}
+    {"provider", "model", *_PLAIN_FIELDS}
+    | {f"{role}_{part}" for role in _ROLES for part in ("provider", "model")}
 )
 UnavailableReason = Literal["metadata_unverified", "provider_not_configured"]
 
@@ -177,6 +180,12 @@ def update_ai_settings(
         raise ValueError(f"Not updatable: {sorted(unknown)}")
     settings = get_ai_settings(db, user, config, catalog)
 
+    for role in _ROLES:
+        if changes.get(f"{role}_model") is not None:
+            _check_selectable(
+                changes[f"{role}_provider"], changes[f"{role}_model"], catalog, registry
+            )
+
     if "provider" in changes or "model" in changes:
         provider = changes.get("provider", settings.provider)
         if provider not in catalog.providers:
@@ -192,14 +201,7 @@ def update_ai_settings(
         settings.provider = provider
         settings.model = model
 
-    if "background_model" in changes:
-        provider, model = changes["background_provider"], changes["background_model"]
-        if model is not None:
-            _check_selectable(provider, model, catalog, registry)
-        settings.background_provider = provider
-        settings.background_model = model
-
-    for field in _PLAIN_FIELDS:
+    for field in UPDATABLE_FIELDS - {"provider", "model"}:
         if field in changes:
             setattr(settings, field, changes[field])
     db.flush()

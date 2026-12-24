@@ -1145,6 +1145,109 @@ def test_a_background_model_must_be_verified(client: TestClient, csrf: str) -> N
     assert (res.status_code, code_of(res)) == (422, "model_not_verified")
 
 
+def test_the_writer_model_is_chosen_apart_and_turned_off(
+    client: TestClient, csrf: str, db: Session
+) -> None:
+    use(client, FakeProvider(), FakeProvider("anthropic"))
+
+    def patch(**body: Any) -> Any:
+        return client.patch(SETTINGS, json=body, headers={"X-CSRF-Token": csrf})
+
+    before = client.get(SETTINGS).json()
+    assert (before["writer_provider"], before["writer_model"]) == (None, None)
+
+    writer = {"writer_provider": "openai", "writer_model": "gpt-6.1-terra"}
+    after = patch(**writer).json()
+    assert after == before | writer  # chat and sorter stay untouched
+
+    # Changing chat and sorter (including clearing sorter) does not touch the writer.
+    res = patch(
+        model="gpt-6.2-sol",
+        background_provider="anthropic",
+        background_model="claude-haiku-5-5",
+    ).json()
+    assert (res["writer_provider"], res["writer_model"]) == ("openai", "gpt-6.1-terra")
+    assert (res["provider"], res["model"]) == ("openai", "gpt-6.2-sol")
+    assert (res["background_provider"], res["background_model"]) == (
+        "anthropic",
+        "claude-haiku-5-5",
+    )
+
+    cleared_sorter = patch(background_provider=None, background_model=None).json()
+    assert (cleared_sorter["writer_provider"], cleared_sorter["writer_model"]) == (
+        "openai",
+        "gpt-6.1-terra",
+    )
+
+    # Clearing the writer leaves chat and sorter untouched.
+    off = patch(writer_provider=None, writer_model=None).json()
+    assert (off["writer_provider"], off["writer_model"]) == (None, None)
+    assert (off["provider"], off["model"]) == ("openai", "gpt-6.2-sol")
+    assert (off["background_provider"], off["background_model"]) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"writer_provider": "openai"},
+        {"writer_model": "gpt-6-luna"},
+        {"writer_provider": None},
+        {"writer_model": None},
+        {"writer_provider": None, "writer_model": "gpt-6-luna"},
+        {"writer_provider": "openai", "writer_model": None},
+    ],
+)
+def test_writer_pair_requires_both_fields_and_writes_nothing_on_refusal(
+    client: TestClient, csrf: str, db: Session, body: dict[str, Any]
+) -> None:
+    use(client, FakeProvider(), FakeProvider("anthropic"))
+    client.get(SETTINGS)
+    before = settings_row(db)
+    res = client.patch(SETTINGS, json=body, headers={"X-CSRF-Token": csrf})
+    assert res.status_code == 422
+    assert settings_row(db) == before
+
+
+@pytest.mark.usefixtures("unverified_anthropic")
+def test_writer_patch_refusal_order_and_no_write(
+    client: TestClient, csrf: str, db: Session
+) -> None:
+    headers = {"X-CSRF-Token": csrf}
+    use(client, FakeProvider(), FakeProvider("anthropic"))
+    client.get(SETTINGS)
+    before = settings_row(db)
+
+    def patch(body: dict[str, Any]) -> Any:
+        return client.patch(SETTINGS, json=body, headers=headers)
+
+    # 1. unknown_model comes first, even for an unverified provider.
+    for body in (
+        {"writer_provider": "mistral", "writer_model": "nope"},
+        {"writer_provider": "anthropic", "writer_model": "nope"},
+        {"writer_provider": "openai", "writer_model": "claude-haiku-5-5"},
+    ):
+        res = patch(body)
+        assert (res.status_code, code_of(res)) == (422, "unknown_model"), body
+        assert settings_row(db) == before
+
+    # 2. model_not_verified second, whether or not Anthropic has a key.
+    for registry in ((FakeProvider(), FakeProvider("anthropic")), (FakeProvider(),)):
+        use(client, *registry)
+        res = patch({"writer_provider": "anthropic", "writer_model": "claude-haiku-5-5"})
+        assert (res.status_code, code_of(res)) == (422, "model_not_verified")
+        assert res.json()["error"]["details"] == {
+            "provider": "anthropic",
+            "model": "claude-haiku-5-5",
+        }
+        assert settings_row(db) == before
+
+    # 3. provider_not_configured last: a verified model, but no OpenAI key.
+    use(client, FakeProvider("anthropic"))
+    res = patch({"writer_provider": "openai", "writer_model": "gpt-6-luna"})
+    assert (res.status_code, code_of(res)) == (409, "provider_not_configured")
+    assert settings_row(db) == before
+
+
 # --- prompt caching ------------------------------------------------------------------
 
 
