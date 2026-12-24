@@ -216,4 +216,6 @@ class BackgroundModel:
     def _price(self, record: UsageRecord, call: _Call, usage: Usage) -> None:
         record.input_tokens = usage.input_tokens
         record.output_tokens = usage.output_tokens
+        record.cache_read_tokens = usage.cache_read_tokens
+        record.cache_write_tokens = usage.cache_write_tokens
         record.cost = call.catalog.cost(call.price, usage)

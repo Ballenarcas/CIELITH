@@ -202,6 +202,8 @@ def record_usage(
         model=data.model,
         input_tokens=data.usage.input_tokens,
         output_tokens=data.usage.output_tokens,
+        cache_read_tokens=data.usage.cache_read_tokens,
+        cache_write_tokens=data.usage.cache_write_tokens,
         usage_source=data.source,
         cost=catalog.cost(price, data.usage),
         currency=CURRENCY,

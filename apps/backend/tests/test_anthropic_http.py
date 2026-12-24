@@ -15,6 +15,7 @@ from app.ai.providers.anthropic_provider import AnthropicProvider
 from app.ai.providers.base import (
     Completed,
     ProviderError,
+    StreamEvent,
     TextDelta,
     ToolResult,
     ToolRound,
@@ -24,7 +25,9 @@ from app.ai.providers.transport import ProviderTransport
 from tests.test_ai_providers import (
     ANTHROPIC_PAYLOAD,
     REQUEST,
+    THINKING_BLOCK,
     TOOL,
+    TOOL_USE_BLOCK,
     FakeAnthropic,
     anthropic_block_delta,
     anthropic_block_start,
@@ -36,6 +39,7 @@ from tests.test_ai_providers import (
     anthropic_stream,
     collect,
     count,
+    has_key,
 )
 
 
@@ -105,7 +109,7 @@ def test_stream_ignores_pings_unknown_events_and_deltas_and_hides_thinking() -> 
     ("start_usage", "delta_usage", "expected"),
     [
         # Cache fields omitted in both; message_delta replaces output_tokens.
-        ({"input_tokens": 10, "output_tokens": 2}, {"output_tokens": 15}, Usage(10, 15)),
+        ({"input_tokens": 10, "output_tokens": 2}, {"output_tokens": 15}, (10, 15, 0, 0)),
         # Cache fields from message_start are summed into input_tokens when delta omits them.
         (
             {
@@ -115,7 +119,7 @@ def test_stream_ignores_pings_unknown_events_and_deltas_and_hides_thinking() -> 
                 "output_tokens": 1,
             },
             {"output_tokens": 9},
-            Usage(60, 9),
+            (60, 9, 30, 20),
         ),
         # Null cache fields count as zero.
         (
@@ -126,7 +130,7 @@ def test_stream_ignores_pings_unknown_events_and_deltas_and_hides_thinking() -> 
                 "output_tokens": 1,
             },
             {"output_tokens": 5},
-            Usage(10, 5),
+            (10, 5, 0, 0),
         ),
         # Null counts in message_delta keep message_start; non-null counts replace earlier ones.
         (
@@ -142,9 +146,9 @@ def test_stream_ignores_pings_unknown_events_and_deltas_and_hides_thinking() -> 
                 "cache_read_input_tokens": 50,
                 "output_tokens": 25,
             },
-            Usage(80, 25),
+            (80, 25, 50, 20),
         ),
-        # Explicit zero in message_delta replaces a non-zero message_start count.
+        # Explicit zero or updated write count in message_delta replaces message_start.
         (
             {
                 "input_tokens": 10,
@@ -158,7 +162,20 @@ def test_stream_ignores_pings_unknown_events_and_deltas_and_hides_thinking() -> 
                 "cache_read_input_tokens": 5,
                 "output_tokens": 40,
             },
-            Usage(105, 40),
+            (105, 40, 5, 0),
+        ),
+        (
+            {
+                "input_tokens": 10,
+                "cache_creation_input_tokens": 5,
+                "output_tokens": 1,
+            },
+            {
+                "cache_creation_input_tokens": 25,
+                "cache_read_input_tokens": 15,
+                "output_tokens": 12,
+            },
+            (50, 12, 15, 25),
         ),
         # Null usage on message_delta keeps message_start counts.
         (
@@ -169,12 +186,14 @@ def test_stream_ignores_pings_unknown_events_and_deltas_and_hides_thinking() -> 
                 "output_tokens": 4,
             },
             None,
-            Usage(60, 4),
+            (60, 4, 30, 20),
         ),
     ],
 )
 def test_usage_merges_message_start_and_message_delta(
-    start_usage: dict[str, Any], delta_usage: dict[str, Any] | None, expected: Usage
+    start_usage: dict[str, Any],
+    delta_usage: dict[str, Any] | None,
+    expected: tuple[int, int, int, int],
 ) -> None:
     server = FakeAnthropic(
         [
@@ -184,7 +203,9 @@ def test_usage_merges_message_start_and_message_delta(
         ]
     )
     (completed,) = collect(anthropic_provider(server))
-    assert isinstance(completed, Completed) and completed.usage == expected
+    inp, out, read, write = expected
+    assert isinstance(completed, Completed)
+    assert completed.usage == Usage(inp, out, cache_read_tokens=read, cache_write_tokens=write)
 
 
 def test_tool_input_json_fragments_empty_inputs_and_multiple_indices() -> None:
@@ -669,4 +690,96 @@ def test_connection_closes_when_consumer_stops_early() -> None:
             assert await anext(stream) == TextDelta("Hel")
 
     asyncio.run(stop_after_first())
+    assert server.closed is True
+
+
+def test_cache_true_sets_top_level_and_system_cache_control() -> None:
+    round_ = ToolRound(
+        items=(THINKING_BLOCK, TOOL_USE_BLOCK),
+        results=(ToolResult("toolu_1", '{"items":[]}'),),
+    )
+    server = FakeAnthropic(anthropic_stream("Hi"), counted={"input_tokens": 42})
+    provider = anthropic_provider(server)
+    request = replace(REQUEST, cache=True, tools=(TOOL,), tool_rounds=(round_,))
+
+    collect(provider, request)
+    assert count(provider, request) == 42
+    (sent,), (counted,) = server.calls, server.counts
+
+    expected_system = [
+        {"type": "text", "text": REQUEST.system, "cache_control": {"type": "ephemeral"}}
+    ]
+    assert sent["cache_control"] == {"type": "ephemeral"}
+    assert sent["system"] == expected_system
+    assert not has_key(sent, "ttl")
+    assert not has_key(sent["tools"], "cache_control")
+    assert not has_key(sent["messages"], "cache_control")
+
+    assert "cache_control" not in counted
+    assert counted["system"] == expected_system
+    assert not has_key(counted, "ttl")
+    assert counted == {
+        k: v for k, v in sent.items() if k not in ("max_tokens", "stream", "cache_control")
+    }
+
+
+def test_cache_false_keeps_plain_system_and_no_cache_control() -> None:
+    server = FakeAnthropic(anthropic_stream("Hi"), counted={"input_tokens": 12})
+    provider = anthropic_provider(server)
+    request = replace(REQUEST, cache=False, tools=(TOOL,))
+
+    collect(provider, request)
+    assert count(provider, request) == 12
+    (sent,), (counted,) = server.calls, server.counts
+
+    assert sent["system"] == REQUEST.system
+    for body in (sent, counted):
+        assert not has_key(body, "cache_control") and not has_key(body, "ttl")
+    assert counted == {k: v for k, v in sent.items() if k not in ("max_tokens", "stream")}
+
+
+@pytest.mark.parametrize("use_cache", [False, True])
+def test_usage_parses_cache_counts_regardless_of_cache_flag(use_cache: bool) -> None:
+    server = FakeAnthropic(
+        anthropic_stream("Hi", input_tokens=7, output_tokens=9, cache_write=12, cache_read=30)
+    )
+    events = collect(anthropic_provider(server), replace(REQUEST, cache=use_cache))
+    assert events[-1] == Completed(
+        stop_reason="end",
+        usage=Usage(49, 9, cache_read_tokens=30, cache_write_tokens=12),
+    )
+
+
+@pytest.mark.parametrize("where", ["start", "delta"])
+@pytest.mark.parametrize("field", ["cache_creation_input_tokens", "cache_read_input_tokens"])
+@pytest.mark.parametrize("bad", ["3", True, False, 1.5, -1])
+def test_malformed_cache_counts_raise_unknown_without_completed(
+    where: str, field: str, bad: Any
+) -> None:
+    if where == "start":
+        events = [
+            anthropic_message_start(usage={"input_tokens": 10, "output_tokens": 1, field: bad}),
+            anthropic_message_delta("end_turn", output_tokens=5),
+            anthropic_message_stop(),
+        ]
+    else:
+        events = [
+            anthropic_message_start(input_tokens=10, output_tokens=1),
+            anthropic_block_start(0, {"type": "text", "text": ""}),
+            anthropic_block_delta(0, {"type": "text_delta", "text": "Hi"}),
+            anthropic_block_stop(0),
+            anthropic_message_delta("end_turn", usage={"output_tokens": 5, field: bad}),
+            anthropic_message_stop(),
+        ]
+    server = FakeAnthropic(events)
+    seen: list[StreamEvent] = []
+
+    async def run() -> None:
+        async for event in anthropic_provider(server).stream(REQUEST):
+            seen.append(event)
+
+    with pytest.raises(ProviderError) as raised:
+        asyncio.run(run())
+    assert raised.value.kind == "unknown" and raised.value.provider == "anthropic"
+    assert not any(isinstance(event, Completed) for event in seen)
     assert server.closed is True

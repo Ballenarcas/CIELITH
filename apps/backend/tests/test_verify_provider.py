@@ -424,3 +424,11 @@ def test_default_report_path_is_outside_the_repository() -> None:
 def test_repo_root_in_a_checkout_and_in_the_image() -> None:
     assert vp.repo_root(Path("/code/apps/backend/app/ai/x.py")) == Path("/code")
     assert vp.repo_root(Path("/srv/app/ai/x.py")) == Path("/srv")
+
+
+def test_verify_provider_never_enables_caching() -> None:
+    provider = FakeProvider()
+    _, code, _ = run(vp.Options("openai", [LUNA], execute=True), provider=provider)
+    assert code == 0
+    assert provider.count_requests[0].cache is False
+    assert provider.requests[0].cache is False
