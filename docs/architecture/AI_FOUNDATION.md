@@ -308,7 +308,7 @@ With the defaults, a typical turn on `gpt-6-luna` (about 3 000 input and 1 000 o
 
 - No global search tool, no memory extraction outside the chat turn, no retrieval, attachments or image input. Later turns see the final text, not what a tool returned. Automated tests prove the tool protocol only against synthetic answers, and `verify-provider` sends no tools. Memories are chosen by recency, not relevance, and every pinned memory is paid for on every turn.
 - The throttle and the one-at-a-time guard are in memory, so they assume a single backend process (like the login limiter).
-- Prompt caching has only been tested with synthetic answers. It cannot help below the provider's minimum prompt (512 tokens at Anthropic, 1,024 at OpenAI). Once a conversation is long enough to lose its oldest messages, only the instructions and tools are read from the cache. Cached tokens are stored but not shown in the interface.
+- Prompt caching was checked by hand with `claude-haiku-5-5` and `gpt-6-luna` on 2026-12-24; the automated tests use synthetic answers. It cannot help below the provider's minimum prompt (512 tokens at Anthropic, 1,024 at OpenAI). Once a conversation is long enough to lose its oldest messages, only the instructions and tools are read from the cache. Cached tokens are stored but not shown in the interface.
 - The context window is cut by characters, not by exact token counts, and older messages are dropped rather than summarized.
 - Only the newest 100 messages of a conversation are shown.
 - Message order (shown and sent to the model) relies on strictly increasing `created_at` per conversation (see [DATABASE.md](DATABASE.md)); it can run a few microseconds ahead of the wall clock after a tie or a clock step back.
