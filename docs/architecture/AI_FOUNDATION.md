@@ -47,12 +47,13 @@ Provider specifics:
 | | Anthropic | OpenAI |
 |---|---|---|
 | API | `POST /v1/messages` with `stream: true` | `POST /v1/responses` with `stream: true` |
-| System prompt | `system` | `instructions` |
+| System prompt | `system` | `instructions`; a `developer` message at the start of `input` when caching |
+| Prompt cache (chat only) | `cache_control` on the system prompt and on the whole request, 5 minutes | `prompt_cache_options.mode: implicit` and a breakpoint after the system prompt, 30 minutes. Otherwise `explicit` without breakpoints, because OpenAI caches, and charges for it, by default |
 | Output limit | `max_tokens` | `max_output_tokens` |
 | Reasoning | Model default (adaptive). The request's effort (the selected model's catalog `default_reasoning_effort`) is sent as `output_config.effort`, never as a top-level `reasoning`; nothing is sent when it is null. The catalog validates it against the model's own list. No environment variable sets or replaces it | The selected model's catalog `default_reasoning_effort` is sent as `reasoning.effort` (`gpt-6-luna`: `medium`); nothing is sent when it is null |
 | Temperature | Never sent (current Claude models reject sampling parameters) | Sent only if `AI_TEMPERATURE` is set and the catalog entry has `supports_temperature: true` |
 | Retention | Provider default | `store: false` |
-| Usage | `input_tokens` (+ cache tokens) and `output_tokens` from `message_start`, replaced by the totals in `message_delta` | `input_tokens`, `output_tokens` from the completed event |
+| Usage | `input_tokens` + `cache_creation_input_tokens` + `cache_read_input_tokens`, and `output_tokens`, from `message_start`, replaced by the totals in `message_delta` | `input_tokens` (cached ones included), `input_tokens_details` and `output_tokens` from the completed event |
 
 **Connection** (`transport.py`): 10 seconds to connect, `AI_REQUEST_TIMEOUT_SECONDS` for each read and twice that for the whole call, retries included. A call is sent again once, and only if no answer had started: after a connection error, a timeout, or a 408, 409, 429 or 5xx status, unless `x-should-retry` says otherwise. `Retry-After` is respected up to 2 minutes. Redirects are not followed. Anthropic can also report an error in the middle of a reply; its type decides the `ProviderError.kind`, and it is not retried.
 
@@ -144,14 +145,16 @@ With the shipped catalog and no environment rate, the effective rate is 1.05 (un
 
 **In the API.** `GET`/`PATCH /ai/settings` return `usd_to_eur` (the effective rate, the only rate published) and an `fx` object that explains it: `source`, `reference`, `as_of`, `estimated`, `stale`, `margin`, `max_age_days`. `GET /ai/usage` and the budget summary in the chat stream include `fx_estimated`, which describes the current rate used for new costs and for the cap check; past records keep their own rate. The Settings page shows the rate, its origin and, when it is an estimate, why.
 
-Shipped catalog (2026-12-16), prices in USD per million input / output tokens, all with metadata verified against the providers' documentation and live access unverified:
+Shipped catalog (2026-12-24), prices in USD per million input / cache read / cache write / output tokens, all with metadata verified against the providers' documentation and live access unverified:
 
 | Anthropic | Price | OpenAI | Price |
 |---|---|---|---|
-| `claude-fable-5-2` | $8 / $40 | `gpt-6.3-astra` | $8 / $40 |
-| `claude-opus-5-5` | $4 / $20 | `gpt-6.2-sol` | $2 / $10 |
-| `claude-sonnet-5-5` | $2 / $10 | `gpt-6.1-terra` | $1 / $5 |
-| `claude-haiku-5-5` | $0.10 / $0.50 | `gpt-6-luna` | $0.10 / $0.50 |
+| `claude-fable-5-2` | $8 / $0.20 / $10 / $40 | `gpt-6.3-astra` | $8 / $0.40 / $10 / $40 |
+| `claude-opus-5-5` | $4 / $0.20 / $5 / $20 | `gpt-6.2-sol` | $2 / $0.10 / $2.50 / $10 |
+| `claude-sonnet-5-5` | $2 / $0.10 / $2.50 / $10 | `gpt-6.1-terra` | $1 / $0.05 / $1.25 / $5 |
+| `claude-haiku-5-5` | $0.10 / $0.01 / $0.125 / $0.50 | `gpt-6-luna` | $0.10 / $0.01 / $0.125 / $0.50 |
+
+`cache_read_per_mtok` and `cache_write_per_mtok` are optional, but always together. The chat only caches with a model that has them.
 
 Context is 1,000,000 tokens (Anthropic) or 1,050,000 (OpenAI) and output 128,000. `gpt-6.2-sol` has no effort list because its documentation gives none. `long_context_threshold_tokens` is metadata only: above it OpenAI (272,000) and Claude Haiku 5.5 (100,000; the other Claude models have one price) charge more, and those prices are not modelled. The default context stays far below both; with `AI_CONTEXT_MAX_CHARS` near its maximum, Haiku's cost could be underestimated. Re-check the sources before relying on any of them.
 
@@ -254,13 +257,14 @@ The database is not held open while the model generates: the request session com
 
 All figures are in EUR and are **estimates built from CIELITH's own usage records**.
 
-- **Cost of a call** = (input tokens × input price + output tokens × output price) ÷ 1 000 000 × the effective USD→EUR rate, rounded half-up to 6 decimals once, at the end.
+- **Cost of a call** = (plain input tokens × input price + cache reads × read price + cache writes × write price + output tokens × output price) ÷ 1 000 000 × the effective USD→EUR rate, rounded half-up to 6 decimals once, at the end.
 - **Explainable**: each usage record stores the catalog version, the USD prices and the rate it used (see [DATABASE.md](DATABASE.md)).
 - **Usage source**: `provider` when the provider reported the counts; `estimated` when it did not (a cancelled or broken stream), using about 3 characters per token. Estimated spend is shown separately.
 - **Nothing is recorded** when the provider was never reached or failed before producing output.
 - **Monthly total**: the sum of usage records since the first day of the month, in UTC. Usage survives deleting its conversation.
 - **Warnings** at 50 %, 80 % and 100 % (configurable) appear in the chat and on the Settings page.
-- **Pre-request check**: the worst case (estimated input plus the full output limit) must fit in what is left of the budget. If not, the request is refused with an explanation and nothing is sent.
+- **Prompt cache**: the chat re-sends the same instructions, tools and earlier messages in every call, so the provider keeps them and charges later reads far less. A write costs 25 % more than plain input, so a message sent after the cache has expired costs slightly more than without it. Email calls and `verify-provider` do not use it: their prompts are not repeated.
+- **Pre-request check**: the worst case (estimated input, at the cache-write price when the chat caches, plus the full output limit) must fit in what is left of the budget. If not, the request is refused with an explanation and nothing is sent.
 - **Two processes, one budget**: the row of `ai_settings` is locked during the check, and the worst case of a reply stays reserved there until its real cost is recorded. A reply that is lost stops being reserved after twice the request timeout plus a minute.
 - **Background work** (`app/ai/background.py`, [ADR 0012](../adr/0012-email.md)): calls that nobody is waiting for use a model of their own, never have tools and have a daily limit (€0.10, by UTC day) that turning off the spending cap does not lift. The worst case is recorded as spent before the call and corrected afterwards, so a process that dies, or a call that times out, counts as the most it could have cost. The model and the limit are chosen in Settings (`background_provider` and `background_model`, sent together, both null to turn it off; `background_daily_eur`, 0.01 to 5), with the same checks as the model of the chat. Sorting email is the only use today. The same model writes the drafts the owner asks for, which count for the month but not for the daily limit.
 - **Spending cap**: on by default. The user can raise the budget or turn the cap off; with the cap off nothing is blocked, and spending is still shown. The cap is never bypassed silently.
@@ -303,7 +307,7 @@ With the defaults, a typical turn on `gpt-6-luna` (about 3 000 input and 1 000 o
 
 - No global search tool, no memory extraction outside the chat turn, no retrieval, attachments or image input. Later turns see the final text, not what a tool returned. Automated tests prove the tool protocol only against synthetic answers, and `verify-provider` sends no tools. Memories are chosen by recency, not relevance, and every pinned memory is paid for on every turn.
 - The throttle and the one-at-a-time guard are in memory, so they assume a single backend process (like the login limiter).
-- No prompt caching yet, so long conversations pay full input price each turn. Provider-side caching with cached input priced at its own rate is approved but not implemented.
+- Prompt caching has only been tested with synthetic answers. It cannot help below the provider's minimum prompt (512 tokens at Anthropic, 1,024 at OpenAI). Once a conversation is long enough to lose its oldest messages, only the instructions and tools are read from the cache. Cached tokens are stored but not shown in the interface.
 - The context window is cut by characters, not by exact token counts, and older messages are dropped rather than summarized.
 - Only the newest 100 messages of a conversation are shown.
 - Message order (shown and sent to the model) relies on strictly increasing `created_at` per conversation (see [DATABASE.md](DATABASE.md)); it can run a few microseconds ahead of the wall clock after a tie or a clock step back.

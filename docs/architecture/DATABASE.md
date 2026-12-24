@@ -105,6 +105,7 @@ One row per provider call.
 | `conversation_id`, `message_id` | UUID, null | FKs with `ON DELETE SET NULL`: spending survives deleting the conversation |
 | `provider`, `model` | varchar | |
 | `input_tokens`, `output_tokens` | integer | non-negative |
+| `cache_read_tokens`, `cache_write_tokens` | integer | since `0022`, default 0: the parts of `input_tokens` read from and written to the provider's prompt cache |
 | `usage_source` | varchar(16) | `provider` (reported) or `estimated` |
 | `cost` | numeric(12,6) | estimated cost; `currency` is `EUR` |
 | `pricing` | JSON | what `cost` was computed with; see below |
@@ -121,6 +122,7 @@ Token counts and cost live only here, not on messages.
 |---|---|
 | `version` | pricing catalog version |
 | `input_per_mtok_usd`, `output_per_mtok_usd` | USD prices per million tokens |
+| `cache_read_per_mtok_usd`, `cache_write_per_mtok_usd` | the same for cached input, or JSON null if the model has none. Missing in records older than `0022` |
 | `usd_to_eur` | the effective rate `cost` used |
 | `fx_source` | `environment`, `catalog` or `parity_fallback` |
 | `fx_reference` | where the rate came from (text) |

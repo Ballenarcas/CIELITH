@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 
 - OpenAI and Claude are called over HTTP, without their SDKs. The backend uses about 60 MB less memory, and a reply that never ends is cut at twice `AI_REQUEST_TIMEOUT_SECONDS`.
+- The chat uses the provider's prompt cache, so the part of a conversation that was already sent costs much less while it lasts (5 minutes with Claude, 30 with OpenAI). Cached input is priced at its own rate, and the check before each reply assumes the highest one, so it can refuse slightly earlier when the budget is almost used up. Migration `0022` only adds columns.
+
+### Fixed
+
+- OpenAI charges for caching by default, which the estimated cost did not count. Its real price is now used, and email calls turn caching off.
 
 ## [0.4.0] - 2026-12-22
 
