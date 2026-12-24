@@ -1248,6 +1248,71 @@ def test_writer_patch_refusal_order_and_no_write(
     assert settings_row(db) == before
 
 
+# --- effort --------------------------------------------------------------------------
+
+
+def test_the_chosen_effort_is_what_the_chat_sends(client: TestClient, csrf: str) -> None:
+    provider = FakeProvider()
+    use(client, provider)
+    conversation = new_conversation(client, csrf)
+    before = client.get(SETTINGS).json()
+    assert before["reasoning_effort"] is None
+
+    for chosen, sent in (("high", "high"), ("none", "none"), (None, "medium")):
+        res = client.patch(
+            SETTINGS, json={"reasoning_effort": chosen}, headers={"X-CSRF-Token": csrf}
+        )
+        assert res.json() == before | {"reasoning_effort": chosen}
+        send(client, csrf, conversation)
+        assert provider.requests[-1].reasoning_effort == sent
+
+
+def test_an_effort_the_model_does_not_offer_is_refused_and_nothing_is_written(
+    client: TestClient, csrf: str, db: Session
+) -> None:
+    use(client, FakeProvider(), FakeProvider("anthropic"))
+    client.get(SETTINGS)
+    before = settings_row(db)
+    for body in (
+        {"reasoning_effort": "extreme"},
+        {"model": "gpt-6.2-sol", "reasoning_effort": "low"},  # that model has no levels
+        {"provider": "anthropic", "model": "claude-opus-5-5", "reasoning_effort": "none"},
+    ):
+        res = client.patch(SETTINGS, json=body, headers={"X-CSRF-Token": csrf})
+        assert (res.status_code, code_of(res)) == (422, "unsupported_effort"), body
+        assert settings_row(db) == before
+
+
+def test_changing_model_keeps_the_effort_only_if_the_new_one_offers_it(
+    client: TestClient, csrf: str
+) -> None:
+    use(client, FakeProvider(), FakeProvider("anthropic"))
+
+    def patch(**body: Any) -> Any:
+        return client.patch(SETTINGS, json=body, headers={"X-CSRF-Token": csrf}).json()
+
+    patch(reasoning_effort="high")
+    assert patch(model="gpt-6.1-terra")["reasoning_effort"] == "high"
+    assert patch(monthly_budget_eur=12)["reasoning_effort"] == "high"
+    assert patch(model="gpt-6.2-sol")["reasoning_effort"] is None
+
+    patch(model="gpt-6-luna", reasoning_effort="none")
+    assert patch(provider="anthropic", model="claude-opus-5-5")["reasoning_effort"] is None
+
+
+def test_a_stored_effort_the_catalog_no_longer_offers_uses_the_default(
+    client: TestClient, csrf: str, db: Session
+) -> None:
+    provider = FakeProvider()
+    use(client, provider)
+    conversation = new_conversation(client, csrf)
+    client.get(SETTINGS)
+    db.scalars(select(AiSettings)).one().reasoning_effort = "retired"
+    db.flush()
+    send(client, csrf, conversation)
+    assert provider.requests[-1].reasoning_effort == "medium"
+
+
 # --- prompt caching ------------------------------------------------------------------
 
 

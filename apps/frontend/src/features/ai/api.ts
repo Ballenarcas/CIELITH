@@ -51,6 +51,8 @@ export type AiFx = z.infer<typeof fxSchema>
 const settingsSchema = z.object({
   provider: z.string(),
   model: z.string(),
+  // Of the chat; null is the model's own default.
+  reasoning_effort: z.string().nullable(),
   max_output_tokens: z.number().int(),
   monthly_budget_eur: z.number(),
   hard_limit_enabled: z.boolean(),
@@ -111,6 +113,8 @@ export type Budget = z.infer<typeof budgetSchema>
 export interface AiSettingsChanges {
   provider?: string
   model?: string
+  /** One the model offers; null returns to its default. */
+  reasoning_effort?: string | null
   monthly_budget_eur?: number
   hard_limit_enabled?: boolean
   max_output_tokens?: number

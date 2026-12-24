@@ -34,6 +34,11 @@ class ModelNotVerifiedError(AppError):
         self.details = {"provider": provider, "model": model}
 
 
+class UnsupportedEffortError(AppError):
+    status_code = 422
+    code = "unsupported_effort"
+
+
 class GenerationInProgressError(AppError):
     status_code = 409
     code = "generation_in_progress"
