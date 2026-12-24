@@ -22,7 +22,8 @@ The `deploy` branch and the images appear with the first version tag after v0.5.
 ## 2. HTTPS with Tailscale
 
 1. In the Tailscale admin console, under DNS, turn on MagicDNS and HTTPS certificates. The name of the machine will appear in a public list of certificates: choose one that says nothing private.
-2. On the server, run `sudo tailscale serve --bg 8420`. It prints the address, such as `https://server.example.ts.net`. If Tailscale runs in a container, that container needs `network_mode: host`, and the command goes inside it.
+2. On the server, run `sudo tailscale serve --bg 8420`. It prints the address, such as `https://server.example.ts.net`. If Tailscale runs in a container, that container needs `network_mode: host`, and the command goes inside it: `sudo docker exec tailscale tailscale serve --bg 8420`.
+3. Install Tailscale, with the same account, on each device you will use CIELITH from. Being on the same Wi-Fi is not enough: the address only works through Tailscale, and the port is open only inside the server.
 
 Do not use `tailscale funnel`: it would publish CIELITH to the internet.
 
@@ -34,7 +35,7 @@ Stacks > Add stack > Repository:
 |---|---|
 | Name | `cielith` |
 | Repository URL | `https://github.com/Ballenarcas/CIELITH` |
-| Repository reference | `refs/heads/deploy` |
+| Repository reference | `refs/heads/deploy`, not `main`: that one is for development |
 | Compose path | `docker-compose.yml` |
 | GitOps updates | On, polling, every `5m` |
 
@@ -48,6 +49,8 @@ Environment variables:
 | `MAIL_REPLICAS` | `1` to read your email, with the `MAIL_` variables of [.env.example](../../.env.example) |
 
 The rest of [.env.example](../../.env.example) works too, except `POSTGRES_DB`, `POSTGRES_USER`, `TRUSTED_PROXY_IPS`, `COMPOSE_PROFILES` and the ports. `CIELITH_PORT` (8420) and `CIELITH_SUBNET` (`172.30.77.0/24`) change the port and the internal network if something else uses them.
+
+When it finishes, `database`, `backend`, `worker` and `frontend` are running, and `backup` and `migrate` have exited with code 0.
 
 ## 4. Your account
 
@@ -81,6 +84,17 @@ Publishing a version tag is what updates the server: GitHub runs all the checks,
 1. In Portainer, stop the stack and turn off GitOps updates.
 2. Start only the database and restore the copy from before the update, as in step 4. The copies are in the `cielith_backups` volume, named by date.
 3. Edit the stack to use the images of the earlier version: they are in the history of the `deploy` branch.
+
+## If something fails
+
+| What you see | What to do |
+|---|---|
+| There is no `backup` or `migrate`, or port 8000 is in use | The stack uses `main`. Remove it and its volumes, if they have no data yet, and create it from `refs/heads/deploy` |
+| `address already in use` for port 8420 | Set `CIELITH_PORT` to a free one, such as `8400`, and run `tailscale serve --bg 8400` |
+| `password authentication failed` in `backup` | `POSTGRES_PASSWORD` is not the one the database was created with |
+| The address does not open on one device | Tailscale is not installed or not connected there |
+| The address opens nowhere, with a certificate error | Compare it with `tailscale serve status`. If your private network changed its name, `serve` keeps the old one: `tailscale serve reset` removes every address of the server, then create them again |
+| The page opens but you cannot sign in | `ALLOWED_ORIGINS` is not exactly the address in the browser |
 
 ## Copies
 

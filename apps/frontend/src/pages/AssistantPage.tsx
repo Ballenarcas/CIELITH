@@ -233,11 +233,12 @@ export function AssistantPage() {
             <ModelPicker
               settings={settings.data}
               disabled={switchModel.isPending || chat.isStreaming}
-              onChange={(selection) => switchModel.mutate(selection)}
+              onChange={(changes) => switchModel.mutate(changes)}
             />
             {switchModel.isError && (
               <p role="alert" className="mt-1 text-xs text-danger">
-                The model could not be changed. Try again.
+                The {switchModel.variables.model ? 'model' : 'effort'} could not be changed. Try
+                again.
               </p>
             )}
           </div>
@@ -393,8 +394,8 @@ export function AssistantPage() {
           onSend={send}
           onStop={chat.stop}
           isStreaming={chat.isStreaming}
-          // A message must not leave with the previous model while the change is being saved.
-          disabledReason={switchModel.isPending ? 'Switching model…' : disabledReason}
+          // A message must not leave with the previous choice while the change is being saved.
+          disabledReason={switchModel.isPending ? 'Saving your choice…' : disabledReason}
           autoFocus
         />
       </div>

@@ -63,7 +63,7 @@ All under `/api/v1`; state-changing requests pass the Origin check, and authenti
 | GET, PATCH, DELETE | `/conversations/{id}` | cookie (+ CSRF on writes) | Read / rename / delete |
 | GET | `/conversations/{id}/messages` | cookie | Messages, newest first |
 | POST | `/conversations/{id}/messages/stream` | cookie + CSRF | Send a message and stream the reply (server-sent events) |
-| GET, PATCH | `/ai/settings` | cookie (+ CSRF on PATCH) | Provider, model, budget and limits; provider status without credentials; per-model availability and verification (see [AI_FOUNDATION.md](AI_FOUNDATION.md)) |
+| GET, PATCH | `/ai/settings` | cookie (+ CSRF on PATCH) | Provider, model, effort, budget and limits; provider status without credentials; per-model availability and verification (see [AI_FOUNDATION.md](AI_FOUNDATION.md)) |
 | PATCH | `/settings` | cookie + CSRF | Time zone and quiet hours; `/auth/me` returns the current ones |
 | GET | `/notifications` | cookie | The notices of the bell, unread first (`Page` plus `unread`). The page asks every 30 seconds while it is visible |
 | POST | `/notifications/read` | cookie + CSRF | Mark notices as read: `{"ids": [...]}` |
@@ -117,6 +117,7 @@ Errors use `{"error": {"code", "message"}}`. Only `model_not_verified` (422: the
 | `0022` | `cache_read_tokens` and `cache_write_tokens` in `usage_records` |
 | `0023` | `writer_provider` and `writer_model` in `ai_settings` |
 | `0024` | `import_days`, `import_count` and `import_capped` in `mailboxes`, and `imported` in `emails` |
+| `0025` | `reasoning_effort` in `ai_settings` |
 
 ## Frontend (`apps/frontend/src`)
 

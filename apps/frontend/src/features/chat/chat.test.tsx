@@ -383,6 +383,53 @@ describe('assistant', () => {
     await waitFor(async () => expect(await composer()).toBeEnabled())
   })
 
+  it('changes how much the model thinks, offering only its own levels', async () => {
+    const api = fakeApi()
+    renderApp('/assistant/new')
+
+    const picker = await screen.findByRole('combobox', { name: 'Effort' })
+    expect(picker).toHaveValue('')
+    expect(
+      within(picker)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Default (medium)', 'none', 'low', 'medium', 'high', 'extra high', 'max'])
+
+    await userEvent.selectOptions(picker, 'extra high')
+    expect(await screen.findByText('Effort: extra high')).toBeInTheDocument()
+    await waitFor(() => expect(picker).toBeEnabled())
+    await userEvent.selectOptions(picker, 'Default (medium)')
+    expect(await screen.findByText('Effort: default')).toBeInTheDocument()
+    expect(api.sent('PATCH', '/ai/settings').map((call) => call.body)).toEqual([
+      { reasoning_effort: 'xhigh' },
+      { reasoning_effort: null },
+    ])
+  })
+
+  it('does not offer effort for a model without levels', async () => {
+    const settings = aiSettings()
+    const plain = {
+      ...settings,
+      providers: settings.providers.map((p) => ({
+        ...p,
+        models: p.models.map((m) => ({ ...m, reasoning_efforts: null })),
+      })),
+    }
+    fakeApi({ aiSettings: plain })
+    renderApp('/assistant/new')
+    await screen.findByRole('combobox', { name: 'Model' })
+    expect(screen.queryByRole('combobox', { name: 'Effort' })).not.toBeInTheDocument()
+  })
+
+  it('explains that the effort could not be changed', async () => {
+    fakeApi({}, { 'PATCH /ai/settings': serverError })
+    renderApp('/assistant/new')
+    const picker = await screen.findByRole('combobox', { name: 'Effort' })
+    await userEvent.selectOptions(picker, 'high')
+    expect(await screen.findByText(/The effort could not be changed/)).toBeInTheDocument()
+    expect(picker).toHaveValue('')
+  })
+
   it('holds messages while the model is being changed', async () => {
     let finish: (response: Response) => void = () => {}
     fakeApi(
