@@ -180,7 +180,7 @@ export function Dialog({
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       className={cn(
-        'cielith-dialog overflow-y-auto rounded-t-2xl border border-border bg-panel shadow-2xl shadow-black/50 sm:rounded-2xl',
+        'cielith-dialog overflow-y-auto rounded-t-xl border border-border bg-panel shadow-xl shadow-black/40 sm:rounded-xl',
         className,
       )}
     >

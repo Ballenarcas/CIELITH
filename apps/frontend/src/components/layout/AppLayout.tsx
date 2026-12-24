@@ -50,7 +50,7 @@ export function AppLayout() {
         Skip to content
       </a>
 
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[260px] border-r border-border/70 lg:block">
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-60 border-r border-border lg:block">
         <Sidebar
           displayName={displayName}
           email={email}
@@ -59,18 +59,14 @@ export function AppLayout() {
         />
       </aside>
 
-      <div className="lg:pl-[260px]" inert={isNavigationOpen || isPaletteOpen ? true : undefined}>
+      <div className="lg:pl-60" inert={isNavigationOpen || isPaletteOpen ? true : undefined}>
         <Topbar
           pageTitle={pageTitleForPath(location.pathname)}
-          displayName={displayName}
           isNavigationOpen={isNavigationOpen}
           onOpenNavigation={openNavigation}
           onOpenPalette={() => setPaletteOpen(true)}
         />
-        <main
-          id="main-content"
-          className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10"
-        >
+        <main id="main-content" className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 lg:px-8">
           <Suspense
             fallback={
               <div role="status" className="text-sm text-muted">

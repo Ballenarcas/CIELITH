@@ -31,26 +31,28 @@ export function MemoryPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Memory"
-        description="What the assistant knows about you in every conversation. Pinned memories are added to its context; it can save and edit memories, and you can undo it from the chat."
+        description="Pinned memories are added to every conversation. The assistant can save and edit them too, and you can undo it from the chat."
       />
 
       <NewMemoryForm />
 
-      <div className="relative w-full sm:max-w-xs">
-        <Search
-          aria-hidden
-          className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-subtle"
-        />
-        <Input
-          type="search"
-          aria-label="Search memories"
-          placeholder="Search memories"
-          maxLength={200}
-          value={q}
-          onChange={(e) => setQuery(e.target.value)}
-          className="pl-9"
-        />
-      </div>
+      {(q || (data && data.total > 0)) && (
+        <div className="relative w-full sm:max-w-xs">
+          <Search
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-subtle"
+          />
+          <Input
+            type="search"
+            aria-label="Search memories"
+            placeholder="Search memories"
+            maxLength={200}
+            value={q}
+            onChange={(e) => setQuery(e.target.value)}
+            className="pl-9"
+          />
+        </div>
+      )}
 
       {memories.isPending ? (
         <p role="status" className="text-sm text-subtle">
@@ -94,7 +96,10 @@ export function MemoryPage() {
         <>
           <ul
             aria-label="Memories"
-            className={cn('flex flex-col gap-3', memories.isPlaceholderData && 'opacity-60')}
+            className={cn(
+              'divide-y divide-border border-y border-border',
+              memories.isPlaceholderData && 'opacity-60',
+            )}
           >
             {data.items.map((memory) => (
               <MemoryItem key={memory.id} memory={memory} />
@@ -130,36 +135,35 @@ function NewMemoryForm() {
   }
 
   return (
-    <Card className="p-4">
-      <form onSubmit={submit} className="flex flex-col gap-3">
-        <Textarea
-          aria-label="New memory"
-          placeholder="Something the assistant should remember, e.g. “I work mornings and prefer answers in Spanish.”"
-          maxLength={MEMORY_CONTENT_MAX}
-          value={content}
-          onChange={(e) => setContent(e.target.value)}
-        />
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="flex items-center gap-2 text-sm text-foreground">
-            <input
-              type="checkbox"
-              checked={pinned}
-              onChange={(e) => setPinned(e.target.checked)}
-              className="size-4 accent-[var(--color-accent)]"
-            />
-            Use in conversations
-          </label>
-          <Button type="submit" disabled={!content.trim() || create.isPending}>
-            {create.isPending ? 'Saving…' : 'Save memory'}
-          </Button>
-        </div>
-        {create.isError && (
-          <p role="alert" className="text-sm text-danger">
-            The memory could not be saved. Try again.
-          </p>
-        )}
-      </form>
-    </Card>
+    <form onSubmit={submit} className="flex flex-col gap-3">
+      <Textarea
+        className="min-h-16"
+        aria-label="New memory"
+        placeholder="Something the assistant should remember, e.g. “I work mornings and prefer answers in Spanish.”"
+        maxLength={MEMORY_CONTENT_MAX}
+        value={content}
+        onChange={(e) => setContent(e.target.value)}
+      />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <label className="flex items-center gap-2 text-sm text-foreground">
+          <input
+            type="checkbox"
+            checked={pinned}
+            onChange={(e) => setPinned(e.target.checked)}
+            className="size-4 accent-[var(--color-accent)]"
+          />
+          Use in conversations
+        </label>
+        <Button type="submit" disabled={!content.trim() || create.isPending}>
+          {create.isPending ? 'Saving…' : 'Save memory'}
+        </Button>
+      </div>
+      {create.isError && (
+        <p role="alert" className="text-sm text-danger">
+          The memory could not be saved. Try again.
+        </p>
+      )}
+    </form>
   )
 }
 
@@ -179,7 +183,7 @@ function MemoryItem({ memory }: { memory: Memory }) {
 
   return (
     <li>
-      <Card className="flex flex-col gap-3 p-4">
+      <div className="flex flex-col gap-1 px-2 py-3">
         {editing === null ? (
           <p className="text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">
             {memory.content}
@@ -229,7 +233,7 @@ function MemoryItem({ memory }: { memory: Memory }) {
             The memory could not be updated. Try again.
           </p>
         )}
-      </Card>
+      </div>
 
       <Dialog
         open={confirmingDelete}

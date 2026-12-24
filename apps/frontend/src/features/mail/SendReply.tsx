@@ -57,7 +57,7 @@ export function SendReply({ email, disabled }: { email: EmailDetail; disabled: b
   return (
     <>
       <Button
-        variant="secondary"
+        variant={disabled ? 'secondary' : 'primary'}
         disabled={disabled || preview.isPending || approve.isPending}
         onClick={review}
       >

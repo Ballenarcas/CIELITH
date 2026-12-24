@@ -24,13 +24,13 @@ export function NotificationBell() {
         onClick={() => setOpen(true)}
         aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
         aria-haspopup="dialog"
-        className="relative grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-surface text-muted transition-colors hover:border-foreground/15 hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none"
+        className="relative grid size-9 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none"
       >
         <Bell className="size-4" aria-hidden />
         {unread > 0 && (
           <span
             aria-hidden
-            className="absolute -top-1.5 -right-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-semibold text-background"
+            className="absolute top-0 right-0 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-semibold text-background"
           >
             {unread > 9 ? '9+' : unread}
           </span>

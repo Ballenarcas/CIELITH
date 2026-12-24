@@ -1,37 +1,18 @@
-import { cn } from '@/lib/utils'
-
 import { useHealth } from './useHealth'
 
-const LABELS = {
-  checking: 'Checking…',
-  online: 'All systems operational',
-  offline: 'Backend unavailable',
-} as const
-
+/** Says nothing while everything works; only a problem is worth the owner's attention. */
 export function StatusIndicator() {
   const { data, isPending, isError } = useHealth()
-
-  const state = isPending ? 'checking' : isError || data?.status !== 'ok' ? 'offline' : 'online'
+  const offline = !isPending && (isError || data?.status !== 'ok')
 
   return (
-    <div
-      role="status"
-      className={cn(
-        'inline-flex w-fit items-center gap-2 text-xs text-subtle',
-        state !== 'online' &&
-          'rounded-full border border-border bg-elevated/40 px-3 py-1.5 text-muted',
+    <div role="status">
+      {offline && (
+        <span className="inline-flex items-center gap-2 text-sm text-danger">
+          <span aria-hidden className="size-1.5 rounded-full bg-danger" />
+          Backend unavailable
+        </span>
       )}
-    >
-      <span
-        aria-hidden
-        className={cn(
-          'size-1.5 rounded-full',
-          state === 'online' && 'bg-success',
-          state === 'offline' && 'bg-danger',
-          state === 'checking' && 'animate-pulse bg-subtle',
-        )}
-      />
-      {LABELS[state]}
     </div>
   )
 }
