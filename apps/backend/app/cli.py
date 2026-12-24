@@ -94,7 +94,7 @@ def _verify_provider(args: argparse.Namespace) -> int:
     def now() -> datetime:
         return datetime.now(UTC)
 
-    # No SDK retries: one call is at most one billed request.
+    # No retries: one call is at most one billed request.
     registry = ProviderRegistry(settings, max_retries=0)
     report, code = asyncio.run(
         vp.run(

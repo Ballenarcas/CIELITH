@@ -1,4 +1,4 @@
-"""Provider adapters against mocked SDK clients, plus context and configuration units."""
+"""Provider adapters against synthetic answers, plus context and configuration units."""
 
 import asyncio
 import inspect
@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import anthropic
-import openai
+import httpx
 import pytest
 from sqlalchemy.orm import Session
 
@@ -231,46 +231,70 @@ def test_anthropic_errors_are_normalized(error: type[Exception], kind: str) -> N
 # --- OpenAI --------------------------------------------------------------------------
 
 
-class FakeOpenAIStream:
-    def __init__(self, events: list[Any]) -> None:
-        self._events = events
+class FakeOpenAI(httpx.AsyncBaseTransport):
+    """OpenAI's side of the connection: records each request and answers from a script.
+
+    An exception among the events breaks the connection there.
+    """
+
+    def __init__(
+        self,
+        events: list[dict[str, Any] | Exception],
+        *,
+        status: int = 200,
+        counted: Any = None,
+    ) -> None:
+        self.calls: list[dict[str, Any]] = []  # bodies of the generations
+        self.counts: list[dict[str, Any]] = []  # bodies of the token counts
+        self.requests: list[httpx.Request] = []
         self.closed = False
+        self._events, self._status, self._counted = events, status, counted
 
-    def __aiter__(self) -> AsyncIterator[Any]:
-        return _aiter(self._events)
-
-    async def close(self) -> None:
-        self.closed = True
-
-
-class FakeOpenAIClient:
-    def __init__(self, events: list[Any], open_error: Exception | None = None) -> None:
-        self.calls: list[dict[str, Any]] = []
-        self.stream = FakeOpenAIStream(events)
-        self._open_error = open_error
-        self.responses = SimpleNamespace(create=self._create)
-
-    async def _create(self, **params: Any) -> FakeOpenAIStream:
-        self.calls.append(params)
-        if self._open_error:
-            raise self._open_error
-        return self.stream
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        body = json.loads(await request.aread())
+        if request.url.path == "/v1/responses/input_tokens":
+            self.counts.append(body)
+            return httpx.Response(self._status, json=self._counted)
+        assert request.url.path == "/v1/responses"
+        self.calls.append(body)
+        return httpx.Response(self._status, stream=_Body(self))
 
 
-def delta(text: str, kind: str = "response.output_text.delta") -> Any:
-    return SimpleNamespace(type=kind, delta=text)
+class _Body(httpx.AsyncByteStream):
+    def __init__(self, server: FakeOpenAI) -> None:
+        self._server = server
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for event in self._server._events:
+            if isinstance(event, Exception):
+                raise event
+            yield f"event: {event.get('type')}\ndata: {json.dumps(event)}\n\n".encode()
+
+    async def aclose(self) -> None:
+        self._server.closed = True
 
 
-def final(kind: str = "response.completed", usage: tuple[int, int] | None = (11, 22)) -> Any:
-    reported = SimpleNamespace(input_tokens=usage[0], output_tokens=usage[1]) if usage else None
-    return SimpleNamespace(type=kind, response=SimpleNamespace(usage=reported))
+def openai_provider(server: httpx.AsyncBaseTransport) -> OpenAIProvider:
+    return OpenAIProvider("sk-test", max_retries=0, transport=server)
+
+
+def delta(text: str, kind: str = "response.output_text.delta") -> dict[str, Any]:
+    return {"type": kind, "delta": text}
+
+
+def final(
+    kind: str = "response.completed",
+    usage: tuple[int, int] | None = (11, 22),
+    output: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    reported = {"input_tokens": usage[0], "output_tokens": usage[1]} if usage else None
+    return {"type": kind, "response": {"usage": reported, "output": output or []}}
 
 
 def test_openai_adapter_streams_and_reports_usage() -> None:
-    client = FakeOpenAIClient(
-        [SimpleNamespace(type="response.created"), delta("Hel"), delta("lo"), final()]
-    )
-    assert collect(OpenAIProvider("unused", client=client)) == [
+    client = FakeOpenAI([{"type": "response.created"}, delta("Hel"), delta("lo"), final()])
+    assert collect(openai_provider(client)) == [
         TextDelta("Hel"),
         TextDelta("lo"),
         Completed(stop_reason="end", usage=Usage(input_tokens=11, output_tokens=22)),
@@ -287,33 +311,35 @@ def test_openai_adapter_streams_and_reports_usage() -> None:
         "max_output_tokens": 1234,
         "stream": True,
         "store": False,
-        "timeout": 30.0,
     }
-    assert client.stream.closed is True
+    (request,) = client.requests
+    assert request.headers["authorization"] == "Bearer sk-test"
+    assert request.extensions["timeout"]["read"] == 30.0
+    assert client.closed is True
 
 
 def test_openai_temperature_only_when_requested() -> None:
-    client = FakeOpenAIClient([final()])
+    client = FakeOpenAI([final()])
     request = GenerationRequest(**{**REQUEST.__dict__, "temperature": 0.3})
-    collect(OpenAIProvider("unused", client=client), request)
+    collect(openai_provider(client), request)
     assert client.calls[0]["temperature"] == 0.3
 
 
 def test_openai_reasoning_effort_sent_only_when_set() -> None:
-    client = FakeOpenAIClient([final()])
+    client = FakeOpenAI([final()])
     request = GenerationRequest(**{**REQUEST.__dict__, "reasoning_effort": "medium"})
-    collect(OpenAIProvider("unused", client=client), request)
+    collect(openai_provider(client), request)
     assert client.calls[0]["reasoning"] == {"effort": "medium"}
 
-    without = FakeOpenAIClient([final()])
-    collect(OpenAIProvider("unused", client=without))  # REQUEST has no effort
+    without = FakeOpenAI([final()])
+    collect(openai_provider(without))  # REQUEST has no effort
     assert "reasoning" not in without.calls[0]
 
 
 def run_openai_turn(db: Session, user: User, model: str) -> dict[str, Any]:
-    """One real prepare_turn/run_turn through the OpenAI adapter with a mocked SDK client."""
-    sdk = FakeOpenAIClient([delta("Hi"), final()])
-    registry = FakeRegistry(OpenAIProvider("unused", client=sdk))
+    """One real prepare_turn/run_turn through the OpenAI adapter with a synthetic answer."""
+    server = FakeOpenAI([delta("Hi"), final()])
+    registry = FakeRegistry(openai_provider(server))
     config, catalog = get_settings(), get_catalog(get_settings())
     get_ai_settings(db, user, config, catalog).model = model
     db.flush()
@@ -333,11 +359,11 @@ def run_openai_turn(db: Session, user: User, model: str) -> dict[str, Any]:
             pass
 
     asyncio.run(drain())
-    (call,) = sdk.calls
+    (call,) = server.calls
     return call
 
 
-def test_luna_turn_sends_the_catalog_effort_to_the_sdk(db: Session, user: User) -> None:
+def test_luna_turn_sends_the_catalog_effort(db: Session, user: User) -> None:
     call = run_openai_turn(db, user, "gpt-6-luna")
     assert call["model"] == "gpt-6-luna"
     assert call["reasoning"] == {"effort": "medium"}
@@ -351,58 +377,48 @@ def test_model_without_a_default_effort_sends_none(db: Session, user: User) -> N
 
 
 def test_openai_incomplete_refusal_and_missing_usage() -> None:
-    cut = collect(
-        OpenAIProvider(
-            "unused", client=FakeOpenAIClient([delta("a"), final("response.incomplete")])
-        )
-    )
+    cut = collect(openai_provider(FakeOpenAI([delta("a"), final("response.incomplete")])))
     assert cut[-1] == Completed(stop_reason="max_tokens", usage=Usage(11, 22))
 
     refused = collect(
-        OpenAIProvider(
-            "unused",
-            client=FakeOpenAIClient([delta("I cannot", "response.refusal.delta"), final()]),
+        openai_provider(
+            FakeOpenAI([delta("I cannot", "response.refusal.delta"), final()]),
         )
     )
     assert refused[0] == TextDelta("I cannot")
     assert isinstance(refused[-1], Completed) and refused[-1].stop_reason == "refusal"
 
-    silent = collect(OpenAIProvider("unused", client=FakeOpenAIClient([final(usage=None)])))
+    silent = collect(openai_provider(FakeOpenAI([final(usage=None)])))
     assert silent == [Completed(stop_reason="end", usage=None)]  # never invented
 
 
 @pytest.mark.parametrize(
     "events",
     [
-        [delta("x"), SimpleNamespace(type="response.failed")],
-        [SimpleNamespace(type="error", code="server_error", message="boom")],
+        [delta("x"), {"type": "response.failed", "response": {"error": {"code": "x"}}}],
+        [{"type": "error", "code": "server_error", "message": "boom"}],
+        [{"error": {"message": "boom"}}],
+        [delta("x"), {"type": "response.completed"}],
+        [final(output=[{"type": "function_call"}])],
+        [{"type": "response.output_text.delta", "delta": None}],
         [delta("stream just ends")],
     ],
 )
 def test_openai_broken_streams_raise(events: list[Any]) -> None:
-    client = FakeOpenAIClient(events)
+    client = FakeOpenAI(events)
     with pytest.raises(ProviderError) as raised:
-        collect(OpenAIProvider("unused", client=client))
-    assert raised.value.kind == "unknown" and client.stream.closed is True
+        collect(openai_provider(client))
+    assert raised.value.kind == "unknown" and client.closed is True
+    assert "boom" not in str(raised.value)  # the provider's text is not ours to log
 
 
-@pytest.mark.parametrize(
-    ("error", "kind"),
-    [
-        (openai.AuthenticationError, "auth"),
-        (openai.RateLimitError, "rate_limit"),
-        (openai.BadRequestError, "invalid_request"),
-        (openai.APITimeoutError, "timeout"),
-        (openai.APIConnectionError, "unavailable"),
-    ],
-)
-def test_openai_errors_are_normalized(error: type[Exception], kind: str) -> None:
+def test_openai_failures_before_and_during_the_answer_are_normalized() -> None:
     with pytest.raises(ProviderError) as before:
-        collect(OpenAIProvider("unused", client=FakeOpenAIClient([], open_error=bare(error))))
-    assert before.value.kind == kind and before.value.provider == "openai"
+        collect(openai_provider(FakeOpenAI([], status=401)))
+    assert before.value.kind == "auth" and before.value.provider == "openai"
     with pytest.raises(ProviderError) as during:
-        collect(OpenAIProvider("unused", client=FakeOpenAIClient([delta("x"), bare(error)])))
-    assert during.value.kind == kind
+        collect(openai_provider(FakeOpenAI([delta("x"), httpx.ReadError("cut")])))
+    assert during.value.kind == "unavailable"
 
 
 # --- shared contract -----------------------------------------------------------------
@@ -463,12 +479,6 @@ def count(provider: ChatProvider, request: GenerationRequest) -> int:
     return asyncio.run(provider.count_input_tokens(request))
 
 
-def openai_with_counter(counter: Counter) -> tuple[OpenAIProvider, FakeOpenAIClient]:
-    client = FakeOpenAIClient([delta("Hi"), final()])
-    client.responses.input_tokens = SimpleNamespace(count=counter)
-    return OpenAIProvider("unused", client=client), client
-
-
 def anthropic_with_counter(counter: Counter) -> tuple[AnthropicProvider, FakeAnthropicClient]:
     client = FakeAnthropicClient(["Hi"], anthropic_final())
     client.messages.count_tokens = counter
@@ -476,17 +486,17 @@ def anthropic_with_counter(counter: Counter) -> tuple[AnthropicProvider, FakeAnt
 
 
 def test_openai_counts_exactly_the_generation_input() -> None:
-    counter = Counter(SimpleNamespace(input_tokens=42, object="response.input_tokens"))
-    provider, client = openai_with_counter(counter)
+    server = FakeOpenAI([delta("Hi"), final()], counted={"input_tokens": 42})
+    provider = openai_provider(server)
     request = replace(REQUEST, reasoning_effort="medium", temperature=0.5)
     assert count(provider, request) == 42
+    assert server.calls == []  # counting made no generation call
     collect(provider, request)
-    (counted,), (generated,) = counter.calls, client.calls
+    (counted,), (generated,) = server.counts, server.calls
     # Same model, instructions, input and effort; nothing that only affects the output.
     shared = {"model", "instructions", "input", "reasoning"}
-    assert counted == {**{k: generated[k] for k in shared}, "timeout": 30.0}
+    assert counted == {k: generated[k] for k in shared}
     assert counted["reasoning"] == {"effort": "medium"}
-    assert client.calls == [generated]  # counting made no generation call
 
 
 def test_anthropic_counts_exactly_the_generation_input() -> None:
@@ -505,49 +515,45 @@ def test_anthropic_counts_exactly_the_generation_input() -> None:
 
 
 @pytest.mark.parametrize("value", [0, -3, None, "12", 12.0, True])
-@pytest.mark.parametrize("make", [openai_with_counter, anthropic_with_counter])
-def test_an_invalid_count_is_an_error_never_zero(make: Any, value: Any) -> None:
-    provider, _ = make(Counter(SimpleNamespace(input_tokens=value)))
-    with pytest.raises(ProviderError) as exc:
-        count(provider, REQUEST)
-    assert exc.value.kind == "unknown"
+def test_an_invalid_count_is_an_error_never_zero(value: Any) -> None:
+    anthropic_, _ = anthropic_with_counter(Counter(SimpleNamespace(input_tokens=value)))
+    openai_ = openai_provider(FakeOpenAI([], counted={"input_tokens": value}))
+    for provider in (anthropic_, openai_):
+        with pytest.raises(ProviderError) as exc:
+            count(provider, REQUEST)
+        assert exc.value.kind == "unknown"
 
 
-def test_a_response_without_a_count_is_an_error() -> None:
-    provider, _ = openai_with_counter(Counter(SimpleNamespace(object="response.input_tokens")))
+@pytest.mark.parametrize("answer", [{"object": "response.input_tokens"}, ["not", "an", "object"]])
+def test_a_response_without_a_count_is_an_error(answer: Any) -> None:
     with pytest.raises(ProviderError):
-        count(provider, REQUEST)
+        count(openai_provider(FakeOpenAI([], counted=answer)), REQUEST)
 
 
-@pytest.mark.parametrize(
-    ("make", "sdk"), [(openai_with_counter, openai), (anthropic_with_counter, anthropic)]
-)
-def test_count_errors_are_normalized(make: Any, sdk: Any) -> None:
-    provider, _ = make(Counter(error=bare(sdk.RateLimitError)))
-    with pytest.raises(ProviderError) as exc:
-        count(provider, REQUEST)
-    assert exc.value.kind == "rate_limit"
+def test_count_errors_are_normalized() -> None:
+    anthropic_, _ = anthropic_with_counter(Counter(error=bare(anthropic.RateLimitError)))
+    openai_ = openai_provider(FakeOpenAI([], status=429, counted={}))
+    for provider in (anthropic_, openai_):
+        with pytest.raises(ProviderError) as exc:
+            count(provider, REQUEST)
+        assert exc.value.kind == "rate_limit"
 
 
 def test_an_sdk_client_without_a_counter_is_an_error() -> None:
-    openai_client = FakeOpenAIClient([])  # no responses.input_tokens
-    anthropic_client = FakeAnthropicClient([])  # no messages.count_tokens
-    for provider in (
-        OpenAIProvider("unused", client=openai_client),
-        AnthropicProvider("unused", client=anthropic_client),
-    ):
-        with pytest.raises(ProviderError, match="no input token counter"):
-            count(provider, REQUEST)
+    provider = AnthropicProvider("unused", client=FakeAnthropicClient([]))
+    with pytest.raises(ProviderError, match="no input token counter"):
+        count(provider, REQUEST)
 
 
-def test_registry_passes_the_sdk_retry_count(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_registry_passes_the_retry_count(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
     for retries in (0, 1):
         registry = ProviderRegistry(Settings(), max_retries=retries)
-        for name in ("openai", "anthropic"):
-            provider: Any = registry.get(name)
-            assert provider._client.max_retries == retries
+        anthropic_: Any = registry.get("anthropic")
+        openai_: Any = registry.get("openai")
+        assert anthropic_._client.max_retries == retries
+        assert openai_._http._max_retries == retries
 
 
 # --- context and configuration -------------------------------------------------------
@@ -608,23 +614,18 @@ def test_ai_configuration_validation(monkeypatch: pytest.MonkeyPatch) -> None:
 TOOL = ToolSpec("list_tasks", "List tasks.", {"type": "object", "properties": {}})
 
 
-def function_call(call_id: str = "call_1", name: str = "list_tasks", args: str = "{}") -> Any:
-    return SimpleNamespace(type="function_call", call_id=call_id, name=name, arguments=args)
-
-
-def final_with(output: list[Any], kind: str = "response.completed") -> Any:
-    response = SimpleNamespace(
-        usage=SimpleNamespace(input_tokens=11, output_tokens=22), output=output
-    )
-    return SimpleNamespace(type=kind, response=response)
+def function_call(
+    call_id: str = "call_1", name: str = "list_tasks", args: str = "{}"
+) -> dict[str, Any]:
+    return {"type": "function_call", "call_id": call_id, "name": name, "arguments": args}
 
 
 def test_openai_offers_tools_and_returns_the_calls_with_the_items_to_resend() -> None:
-    reasoning = SimpleNamespace(type="reasoning", id="rs_1", encrypted_content="blob")
+    reasoning = {"type": "reasoning", "id": "rs_1", "encrypted_content": "blob", "new_field": [1]}
     call = function_call(args='{"open_only":true}')
-    client = FakeOpenAIClient([final_with([reasoning, call])])
+    client = FakeOpenAI([final(output=[reasoning, call])])
     request = replace(REQUEST, tools=(TOOL,), reasoning_effort="medium")
-    events = collect(OpenAIProvider("unused", client=client), request)
+    events = collect(openai_provider(client), request)
 
     assert events == [
         Completed(
@@ -652,8 +653,8 @@ def test_openai_offers_tools_and_returns_the_calls_with_the_items_to_resend() ->
 
 def test_openai_tool_options_only_when_they_apply() -> None:
     def sent(request: GenerationRequest) -> dict[str, Any]:
-        client = FakeOpenAIClient([final()])
-        collect(OpenAIProvider("unused", client=client), request)
+        client = FakeOpenAI([final()])
+        collect(openai_provider(client), request)
         return client.calls[0]
 
     plain = sent(REQUEST)
@@ -667,9 +668,9 @@ def test_openai_tool_options_only_when_they_apply() -> None:
 def test_openai_resends_earlier_calls_and_their_results_after_the_conversation() -> None:
     item = function_call()
     round_ = ToolRound(items=(item,), results=(ToolResult("call_1", '{"total":0}'),))
-    client = FakeOpenAIClient([final()])
+    client = FakeOpenAI([final()])
     collect(
-        OpenAIProvider("unused", client=client),
+        openai_provider(client),
         replace(REQUEST, tools=(TOOL,), tool_rounds=(round_,)),
     )
     sent = client.calls[0]["input"]
@@ -678,38 +679,33 @@ def test_openai_resends_earlier_calls_and_their_results_after_the_conversation()
         {"role": "assistant", "content": "Hello"},
         {"role": "user", "content": "?"},
     ]
-    assert sent[3] is item
+    assert sent[3] == item
     assert sent[4] == {"type": "function_call_output", "call_id": "call_1", "output": '{"total":0}'}
 
 
 def test_openai_tool_calls_never_hide_a_refusal_or_a_cut_off_reply() -> None:
     calls = [function_call()]
     refused = collect(
-        OpenAIProvider(
-            "unused",
-            client=FakeOpenAIClient([delta("No", "response.refusal.delta"), final_with(calls)]),
+        openai_provider(
+            FakeOpenAI([delta("No", "response.refusal.delta"), final(output=calls)]),
         )
     )
     assert refused[-1].stop_reason == "refusal" and refused[-1].tool_calls == ()  # type: ignore[union-attr]
-    cut = collect(
-        OpenAIProvider(
-            "unused", client=FakeOpenAIClient([final_with(calls, "response.incomplete")])
-        )
-    )
+    cut = collect(openai_provider(FakeOpenAI([final("response.incomplete", output=calls)])))
     assert cut[-1].stop_reason == "max_tokens" and cut[-1].continuation == ()  # type: ignore[union-attr]
-    plain = collect(OpenAIProvider("unused", client=FakeOpenAIClient([final_with([])])))
+    plain = collect(openai_provider(FakeOpenAI([final(output=[])])))
     assert plain[-1] == Completed(stop_reason="end", usage=Usage(11, 22))
 
 
 def test_openai_counts_the_tools_it_will_send() -> None:
-    counter = Counter(SimpleNamespace(input_tokens=42))
-    provider, client = openai_with_counter(counter)
+    server = FakeOpenAI([final()], counted={"input_tokens": 42})
+    provider = openai_provider(server)
     request = replace(REQUEST, tools=(TOOL,), reasoning_effort="medium")
     assert count(provider, request) == 42
     collect(provider, request)
-    (counted,), (generated,) = counter.calls, client.calls
+    (counted,), (generated,) = server.counts, server.calls
     shared = {"model", "instructions", "input", "reasoning", "tools", "tool_choice"}
-    assert counted == {**{k: generated[k] for k in shared}, "timeout": 30.0}
+    assert counted == {k: generated[k] for k in shared}
     assert "include" not in counted  # an output option, not part of the input
 
 

@@ -16,7 +16,7 @@ class ProviderRegistry:
     """
 
     def __init__(self, settings: Settings, *, max_retries: int = 1) -> None:
-        # `max_retries` is the SDKs' own retry count; verify-provider uses 0 so that one
+        # `max_retries` is how often an adapter sends again; verify-provider uses 0 so that one
         # call is at most one billed request.
         self._factories: dict[str, tuple[str, Callable[[str], ChatProvider]]] = {
             "anthropic": (
