@@ -1,7 +1,9 @@
+import re
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from typing import Any
 
-import openai
+import httpx
 
 from app.ai.providers.base import (
     Completed,
@@ -13,28 +15,39 @@ from app.ai.providers.base import (
     ToolCall,
     Usage,
     checked_token_count,
-    normalize_sdk_error,
 )
+from app.ai.providers.transport import ProviderTransport
+
+BASE_URL = "https://api.openai.com/v1"
 
 
 class OpenAIProvider:
-    """OpenAI through the official SDK (Responses API, streaming)."""
+    """OpenAI over HTTP (Responses API, streaming)."""
 
     name = "openai"
 
-    def __init__(self, api_key: str, *, client: Any = None, max_retries: int = 1) -> None:
-        self._client: Any = client or openai.AsyncOpenAI(api_key=api_key, max_retries=max_retries)
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        max_retries: int = 1,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        # One retry by default: enough for a blip, and it bounds the worst-case wait.
+        self._http = ProviderTransport(
+            self.name,
+            BASE_URL,
+            {"Authorization": f"Bearer {api_key}"},
+            max_retries=max_retries,
+            transport=transport,
+        )
 
     async def count_input_tokens(self, request: GenerationRequest) -> int:
         """Responses input-token count for exactly the input `stream` would send."""
-        counter = getattr(getattr(self._client, "responses", None), "input_tokens", None)
-        if counter is None:
-            raise ProviderError("unknown", self.name, "no input token counter in the SDK client")
-        try:
-            result = await counter.count(**_input_params(request), timeout=request.timeout_seconds)
-        except openai.APIError as exc:
-            raise normalize_sdk_error(openai, self.name, exc) from exc
-        return checked_token_count(self.name, getattr(result, "input_tokens", None))
+        result = await self._http.post(
+            "/responses/input_tokens", _input_params(request), request.timeout_seconds
+        )
+        return checked_token_count(self.name, result.get("input_tokens"))
 
     async def stream(self, request: GenerationRequest) -> AsyncIterator[StreamEvent]:
         params: dict[str, Any] = {
@@ -43,7 +56,6 @@ class OpenAIProvider:
             "stream": True,
             # CIELITH keeps the conversation itself; do not also retain it at the provider.
             "store": False,
-            "timeout": request.timeout_seconds,
         }
         if request.tools and request.reasoning_effort is not None:
             # With nothing stored at OpenAI, a reasoning model needs its own reasoning back
@@ -54,34 +66,37 @@ class OpenAIProvider:
 
         completed: Completed | None = None
         refused = False
-        try:
-            stream = await self._client.responses.create(**params)
-            try:
-                async for event in stream:
-                    kind = event.type
-                    if kind == "response.output_text.delta":
-                        yield TextDelta(event.delta)
-                    elif kind == "response.refusal.delta":
-                        refused = True
-                        yield TextDelta(event.delta)
-                    elif kind in ("response.completed", "response.incomplete"):
-                        completed = _completed(event.response, kind, refused)
-                    elif kind == "response.failed":
-                        raise ProviderError("unknown", self.name, "response.failed")
-                    elif kind == "error":
-                        raise ProviderError("unknown", self.name, str(event.code or "error"))
-            finally:
-                close = getattr(stream, "close", None)
-                if close is not None:
-                    await close()
-        except ProviderError:
-            raise
-        except openai.APIError as exc:
-            raise normalize_sdk_error(openai, self.name, exc) from exc
+        async with aclosing(
+            self._http.events("/responses", params, request.timeout_seconds)
+        ) as events:
+            async for event in events:
+                kind = event.get("type")
+                if kind in ("response.output_text.delta", "response.refusal.delta"):
+                    refused = refused or kind == "response.refusal.delta"
+                    text = event.get("delta")
+                    if not isinstance(text, str):
+                        raise ProviderError("unknown", self.name, "malformed text event")
+                    yield TextDelta(text)
+                elif kind in ("response.completed", "response.incomplete"):
+                    try:
+                        completed = _completed(event["response"], kind, refused)
+                    except (KeyError, TypeError, AttributeError):
+                        completed = None
+                    if completed is None:
+                        raise ProviderError("unknown", self.name, "malformed final event")
+                elif kind == "response.failed":
+                    raise ProviderError("unknown", self.name, "response.failed")
+                elif kind == "error" or event.get("error"):
+                    raise ProviderError("unknown", self.name, _error_code(event.get("code")))
 
         if completed is None:
             raise ProviderError("unknown", self.name, "stream ended without a final event")
         yield completed
+
+
+def _error_code(code: object) -> str:
+    """The provider's error code if it looks like one: free text never reaches the log."""
+    return code if isinstance(code, str) and re.fullmatch(r"\w{1,64}", code) else "error"
 
 
 def _input_params(request: GenerationRequest) -> dict[str, Any]:
@@ -117,7 +132,7 @@ def _input_params(request: GenerationRequest) -> dict[str, Any]:
     return params
 
 
-def _completed(response: Any, kind: str, refused: bool) -> Completed:
+def _completed(response: dict[str, Any], kind: str, refused: bool) -> Completed:
     stop: StopReason = "end"
     if refused:
         stop = "refusal"
@@ -125,19 +140,18 @@ def _completed(response: Any, kind: str, refused: bool) -> Completed:
         # The only incomplete reason a plain chat request can hit is the output limit;
         # any other reason is still reported as cut short rather than as complete.
         stop = "max_tokens"
-    output = getattr(response, "output", None)
-    output = tuple(output) if isinstance(output, list | tuple) else ()
+    output = tuple(response.get("output") or ())
     calls = tuple(
-        ToolCall(call_id=item.call_id, name=item.name, arguments=item.arguments)
+        ToolCall(call_id=item["call_id"], name=item["name"], arguments=item["arguments"])
         for item in output
-        if getattr(item, "type", None) == "function_call"
+        if item.get("type") == "function_call"
     )
     if calls and stop == "end":
         stop = "tool_calls"
-    usage = response.usage
+    usage = response.get("usage")
     return Completed(
         stop_reason=stop,
-        usage=Usage(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens)
+        usage=Usage(input_tokens=usage["input_tokens"], output_tokens=usage["output_tokens"])
         if usage is not None
         else None,
         tool_calls=calls if stop == "tool_calls" else (),

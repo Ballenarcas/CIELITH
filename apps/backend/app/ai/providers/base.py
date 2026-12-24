@@ -115,7 +115,7 @@ _MESSAGES: dict[ErrorKind, str] = {
 
 
 class ProviderError(Exception):
-    """A provider failure, normalized so callers never handle SDK exception classes."""
+    """A provider failure, normalized so callers never handle SDK or HTTP exceptions."""
 
     def __init__(self, kind: ErrorKind, provider: str, detail: str | None = None) -> None:
         self.kind = kind
@@ -169,10 +169,10 @@ async def generate(provider: ChatProvider, request: GenerationRequest) -> tuple[
 
 
 def normalize_sdk_error(sdk: Any, provider: str, exc: Exception) -> ProviderError:
-    """Map an official-SDK exception to a `ProviderError`.
+    """Map an Anthropic SDK exception to a `ProviderError`.
 
-    The Anthropic and OpenAI SDKs share these class names. Order matters: most specific
-    first, and the timeout class is a subclass of the connection class.
+    Order matters: most specific first, and the timeout class is a subclass of the
+    connection class.
     """
     detail = type(exc).__name__
     if isinstance(exc, sdk.AuthenticationError | sdk.PermissionDeniedError):
