@@ -23,9 +23,18 @@ _HTML_MAX_CHARS = 300_000
 
 # Control characters (PostgreSQL refuses NUL), and invisible ones that reorder text or hide
 # words from the reader but not from a model.
-_INVISIBLE = re.compile(
-    "[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff"
-    "\U000e0000-\U000e007f]"
+_INVISIBLE = dict.fromkeys(
+    [
+        *range(0x00, 0x09),
+        *range(0x0B, 0x20),
+        *range(0x7F, 0xA0),
+        *(0x200B, 0x200E, 0x200F),
+        *range(0x202A, 0x202F),
+        0x2060,
+        *range(0x2066, 0x206A),
+        0xFEFF,
+        *range(0xE0000, 0xE0080),
+    ]
 )
 # Some programs send a whole page and call it plain text.
 _HTML_PAGE = re.compile(r"[\s\ufeff]*<(?:!doctype\s+html|html)\b", re.IGNORECASE)
@@ -60,7 +69,7 @@ def clean(text: str) -> str:
     """Text that can be stored and shows all it says."""
     # Undecodable bytes arrive as surrogates, which cannot be stored.
     text = text.encode("utf-8", "replace").decode("utf-8")
-    return _INVISIBLE.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+    return text.replace("\r\n", "\n").replace("\r", "\n").translate(_INVISIBLE)
 
 
 def one_line(text: str, limit: int = HEADER_MAX_CHARS) -> str:

@@ -55,6 +55,8 @@ const components: Components = {
       {children}
     </code>
   ),
+  // Only its text: loading an image tells its server whatever the address carries.
+  img: ({ alt }) => <>{alt}</>,
   hr: () => <hr className="my-4 border-border" />,
 }
 

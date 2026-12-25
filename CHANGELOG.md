@@ -30,6 +30,12 @@ On a homelab with Portainer it installs itself. On your computer, pull, run `doc
 - The logo and the icons of the app no longer carry a black background.
 - The homelab guide covers a Tailscale container that restarts every few seconds and makes CIELITH slow.
 
+### Security
+
+- Vite 8.3.8 fixes a critical flaw of the development server (CVE-2026-140097). The production web server is nginx and was not affected.
+- A reply of the assistant never loads images: the address of one could carry your data to another server. The production web server already blocked them.
+- Checking an email address takes the same short time whatever is typed.
+
 ## [0.6.0] - 2026-12-25
 
 Memory that brings what is related to your message.
