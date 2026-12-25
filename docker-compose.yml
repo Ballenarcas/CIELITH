@@ -6,7 +6,7 @@ x-logging: &logging
   options: { max-size: 10m, max-file: "3" }
 
 x-app: &app
-  image: ghcr.io/ballenarcas/cielith-backend@sha256:d8f456b1cdc73ff2db33da6c6c611459dc80ccf861f55271e9b3509e51afcf1d
+  image: ghcr.io/ballenarcas/cielith-backend@sha256:d9a172bc47aed34b779bf2adc941f82287b930a18f93b742f58da5fa4481275c
   restart: unless-stopped
   read_only: true
   tmpfs: [/tmp]
@@ -104,6 +104,7 @@ services:
       # The web server and the host, which forwards what comes from Tailscale.
       TRUSTED_PROXY_IPS: ${CIELITH_SUBNET:-172.30.77.0/24}
       REGISTRATION_CODE: ${REGISTRATION_CODE:-}
+      PUSH_PRIVATE_KEY: ${PUSH_PRIVATE_KEY:-}
       CALENDAR_ICS_URL: ${CALENDAR_ICS_URL:-}
       CALENDAR_ICS_USER_EMAIL: ${CALENDAR_ICS_USER_EMAIL:-}
       AI_DEFAULT_PROVIDER: ${AI_DEFAULT_PROVIDER:-openai}
@@ -125,7 +126,9 @@ services:
   worker:
     <<: *app
     command: ["python", "-m", "app.worker"]
-    environment: *app-env
+    environment:
+      <<: *app-env
+      PUSH_PRIVATE_KEY: ${PUSH_PRIVATE_KEY:-}
 
   # The owner's inbox: the only service that gets its password. Off until MAIL_REPLICAS=1.
   mail:
@@ -146,7 +149,7 @@ services:
       MAIL_USER_EMAIL: ${MAIL_USER_EMAIL:-}
 
   frontend:
-    image: ghcr.io/ballenarcas/cielith-frontend@sha256:18721f4a505bb49f152c53935a932f7e3540df8432571b6298bd049bfd05957d
+    image: ghcr.io/ballenarcas/cielith-frontend@sha256:ebf3de44f10c736f04f1ede2a712517e0b13527038d1b254cc72c3b1473b637a
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp]
