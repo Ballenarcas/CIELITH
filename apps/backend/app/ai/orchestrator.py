@@ -31,9 +31,11 @@ from starlette.concurrency import run_in_threadpool
 
 from app.ai import budget
 from app.ai.context import (
+    MAX_RELATED,
     MEMORY_CONTEXT_DIVISOR,
     build_context,
     local_date,
+    related_note,
     select_memories,
     system_prompt,
 )
@@ -73,7 +75,7 @@ from app.modules.auth.rate_limit import LoginRateLimiter
 from app.modules.conversations import service as conversations
 from app.modules.conversations.models import Conversation, Message
 from app.modules.conversations.schemas import ConversationOut, MessageOut
-from app.modules.memories.service import pinned_contents
+from app.modules.memories.service import matching_memories, pinned_contents
 from app.modules.users.models import User
 from app.modules.users.service import get_settings_for
 
@@ -212,10 +214,17 @@ def prepare_turn(
 
     # Memories and history share AI_CONTEXT_MAX_CHARS; memories take at most their share.
     max_chars = config.ai_context_max_chars
-    memories = select_memories(pinned_contents(db, user), max_chars // MEMORY_CONTEXT_DIVISOR)
+    share = max_chars // MEMORY_CONTEXT_DIVISOR
+    pinned = select_memories(pinned_contents(db, user), share)
+    # Only the owner's own words look for memories, never what a tool or an email says.
+    asked = next((m.content for m in reversed(history) if m.role == "user"), "")
+    related = matching_memories(db, user, asked, pinned=False)[:MAX_RELATED]
+    # The pinned ones fit already, so they are all kept, and first.
+    memories = select_memories([*pinned, *(m.content for m in related)], share)
     context = build_context(history, max_chars - sum(len(m) for m in memories))
     if not context or context[-1].role != "user":
         raise NothingToAnswerError("There is no unanswered message to reply to.")
+    context[-1] = replace(context[-1], aside=related_note(memories[len(pinned) :]))
 
     calendar = calendar_enabled(user)
     email = email_enabled(db, user)
@@ -223,13 +232,15 @@ def prepare_turn(
     day, zone = local_date(get_settings_for(db, user.id).timezone)
     system = system_prompt(
         user.display_name,
-        memories,
+        pinned,
         today=f"{day.isoformat()} ({zone})",
         calendar=calendar,
         email=email,
     )
     tools_text = json.dumps([(t.name, t.description, t.parameters) for t in tools])
-    estimated_input = estimate_tokens(system + tools_text + "".join(m.content for m in context))
+    estimated_input = estimate_tokens(
+        system + tools_text + "".join(m.content + m.aside for m in context)
+    )
     worst_case = catalog.cost(
         price, _worst_case_usage(estimated_input, settings.max_output_tokens, price.caches)
     )

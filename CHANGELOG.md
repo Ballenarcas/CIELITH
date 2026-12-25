@@ -4,6 +4,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- The chat now receives the memories that share words with your message, not only the pinned ones. **A memory you had unpinned is no longer kept from the model**: it is sent when it is related. Delete the ones it should never see.
+- What the assistant saves is no longer pinned, so it does not take room in every message. The memories you already have stay as they are.
+- The assistant looks for memories by words instead of by exact text: "médico" finds "médicos".
+
 ## [0.5.2] - 2026-12-24
 
 Choose how much the model thinks before it answers.

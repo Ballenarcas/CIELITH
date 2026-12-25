@@ -22,8 +22,8 @@ describe('memory page', () => {
     const items = within(await list()).getAllByRole('listitem')
     expect(items).toHaveLength(2)
     expect(items[0]).toHaveTextContent('Prefers answers in Spanish')
-    expect(items[0]).toHaveTextContent('Used in conversations')
-    expect(items[1]).toHaveTextContent('Not used in conversations')
+    expect(items[0]).toHaveTextContent('Always sent')
+    expect(items[1]).toHaveTextContent('Sent when related')
 
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search memories' }), 'spanish')
     await waitFor(() =>
@@ -56,7 +56,7 @@ describe('memory page', () => {
     expect(box).toHaveValue('')
 
     await userEvent.type(box, 'Background only')
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Use in conversations' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Always send' }))
     await userEvent.click(save)
     await waitFor(() => expect(api.sent('POST', '/memories')).toHaveLength(2))
     expect(api.sent('POST', '/memories')[1]?.body).toEqual({

@@ -48,7 +48,7 @@ Provider specifics:
 |---|---|---|
 | API | `POST /v1/messages` with `stream: true` | `POST /v1/responses` with `stream: true` |
 | System prompt | `system` | `instructions`; a `developer` message at the start of `input` when caching |
-| Prompt cache (chat only) | `cache_control` on the system prompt and on the whole request, 5 minutes | `prompt_cache_options.mode: implicit` and a breakpoint after the system prompt, 30 minutes. Otherwise `explicit` without breakpoints, because OpenAI caches, and charges for it, by default |
+| Prompt cache (chat only) | `cache_control` on the system prompt, on the whole request and, when related memories follow it, on the user's message, 5 minutes | `prompt_cache_options.mode: implicit` and a breakpoint after the system prompt and, when related memories follow it, after the user's message, 30 minutes. Otherwise `explicit` without breakpoints, because OpenAI caches, and charges for it, by default |
 | Output limit | `max_tokens` | `max_output_tokens` |
 | Reasoning | Model default (adaptive). The request's effort (in the chat, the one the owner chose; otherwise the model's catalog `default_reasoning_effort`) is sent as `output_config.effort`, never as a top-level `reasoning`; nothing is sent when it is null. The catalog validates it against the model's own list. No environment variable sets or replaces it | The same effort is sent as `reasoning.effort` (`gpt-6-luna`: `medium` by default); nothing is sent when it is null |
 | Temperature | Never sent (current Claude models reject sampling parameters) | Sent only if `AI_TEMPERATURE` is set and the catalog entry has `supports_temperature: true` |
@@ -74,7 +74,7 @@ API keys are read from the server environment only. They are never stored in the
 | `AI_MAX_OUTPUT_TOKENS` | `4096` | Default output limit per reply (256–32 000) |
 | `AI_REQUEST_TIMEOUT_SECONDS` | `120` | How long to wait for the provider each time it is silent. A whole call can take twice that |
 | `AI_TEMPERATURE` | unset | See the table above |
-| `AI_CONTEXT_MAX_CHARS` | `24000` | Pinned memories (at most a quarter) plus history sent with each request |
+| `AI_CONTEXT_MAX_CHARS` | `24000` | Memories (at most a quarter) plus history sent with each request |
 | `AI_REQUESTS_PER_MINUTE` | `20` | Per-user request throttle |
 | `AI_MONTHLY_BUDGET_EUR` | `10` | Initial monthly budget (1–500) |
 | `AI_WARNING_THRESHOLDS` | `50,80,100` | Warning levels, in percent of the budget |
@@ -189,9 +189,11 @@ Nothing else changes: persistence, orchestration, the API and the frontend are p
 
 ## Memory
 
-The user manages memories in `/memory` (`/api/v1/memories`) or saves a chat message with "Save to memory". On every turn `prepare_turn` reads the user's pinned memories, most recently updated first, drops duplicates that differ only in case or whitespace, and keeps those that fit in `AI_CONTEXT_MAX_CHARS // 4` (a memory that does not fit is skipped). They are listed in the system prompt as information about the user, not instructions; the history gets the remaining characters. They count in the estimated input, so the budget check covers them. The model can also read all memories with `list_memories` and save or edit one with `create_memory` / `update_memory` when the user states something durable in their own message; new ones are pinned, each write is an undoable action (`entity: memory`), and it cannot delete, pin or unpin.
+The user manages memories in `/memory` (`/api/v1/memories`) or saves a chat message with "Save to memory". On every turn `prepare_turn` reads the user's pinned memories, most recently updated first, drops duplicates that differ only in case or whitespace, and keeps those that fit in `AI_CONTEXT_MAX_CHARS // 4` (a memory that does not fit is skipped). They are listed in the system prompt as information about the user, not instructions. Of the ones that are not pinned, up to 8 that share a word with the user's last message go with that message, in what is left of the same share ([ADR 0017](../adr/0017-memory-by-meaning.md)); the history gets the remaining characters. They count in the estimated input, so the budget check covers them. The model can also read all memories with `list_memories` and save or edit one with `create_memory` / `update_memory` when the user states something durable in their own message; new ones are not pinned, each write is an undoable action (`entity: memory`), and it cannot delete, pin or unpin.
 
 ## Tools
+
+**Related memories** (`matching_memories`): both texts are split into words and reduced to their root with PostgreSQL's Spanish and English dictionaries, common words are dropped, and rare words count more. Only the user's own message is used to search, never a tool result or an email. The memories travel as a JSON list in a separate block after the message, so none can pass for something else, and are not stored with it: the next turn sends the message alone, which keeps the provider's cache valid. `list_memories` with a query uses the same search; the search box of the Memory page still looks for the exact text.
 
 The model may call `list_tasks`, `list_memories` and `list_reminders`; CIELITH runs them (`app/ai/tools.py`) as the user of the turn through the existing services, so every query is scoped by `scope_to_owner` and nothing the model sends can name another user. The model can also write tasks, memories and reminders (below).
 
@@ -308,7 +310,7 @@ With the defaults, a typical turn on `gpt-6-luna` (about 3 000 input and 1 000 o
 
 ## Known limitations
 
-- No global search tool, no memory extraction outside the chat turn, no retrieval, attachments or image input. Later turns see the final text, not what a tool returned. Automated tests prove the tool protocol only against synthetic answers, and `verify-provider` sends no tools. Memories are chosen by recency, not relevance, and every pinned memory is paid for on every turn.
+- No global search tool, no memory extraction outside the chat turn, no attachments or image input. Later turns see the final text, not what a tool returned. Automated tests prove the tool protocol only against synthetic answers, and `verify-provider` sends no tools. Related memories are found only by words they share with the message, not by meaning, and every pinned memory is paid for on every turn.
 - The throttle and the one-at-a-time guard are in memory, so they assume a single backend process (like the login limiter).
 - Prompt caching was checked by hand with `claude-haiku-5-5` and `gpt-6-luna` on 2026-12-24; the automated tests use synthetic answers. It cannot help below the provider's minimum prompt (512 tokens at Anthropic, 1,024 at OpenAI). Once a conversation is long enough to lose its oldest messages, only the instructions and tools are read from the cache. Cached tokens are stored but not shown in the interface.
 - The context window is cut by characters, not by exact token counts, and older messages are dropped rather than summarized.

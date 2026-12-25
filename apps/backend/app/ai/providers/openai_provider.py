@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from app.ai.providers.base import (
+    ChatMessage,
     Completed,
     GenerationRequest,
     ProviderError,
@@ -102,9 +103,20 @@ def _error_code(code: object) -> str:
     return code if isinstance(code, str) and re.fullmatch(r"\w{1,64}", code) else "error"
 
 
+def _content(message: ChatMessage, cache: bool) -> Any:
+    if not message.aside:
+        return message.content
+    text: dict[str, Any] = {"type": "input_text", "text": message.content}
+    if cache:
+        text["prompt_cache_breakpoint"] = {"mode": "explicit"}
+    return [text, {"type": "input_text", "text": message.aside}]
+
+
 def _input_params(request: GenerationRequest) -> dict[str, Any]:
     """What the model reads, shared by generation and counting so the two cannot diverge."""
-    items: list[Any] = [{"role": m.role, "content": m.content} for m in request.messages]
+    items: list[Any] = [
+        {"role": m.role, "content": _content(m, request.cache)} for m in request.messages
+    ]
     for round_ in request.tool_rounds:
         items.extend(round_.items)
         items.extend(
