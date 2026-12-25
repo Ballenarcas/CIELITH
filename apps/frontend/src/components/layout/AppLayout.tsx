@@ -66,7 +66,7 @@ export function AppLayout() {
           onOpenNavigation={openNavigation}
           onOpenPalette={() => setPaletteOpen(true)}
         />
-        <main id="main-content" className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 lg:px-8">
+        <main id="main-content" className="mx-auto w-full max-w-[105rem] px-4 py-6 sm:px-6 lg:px-8">
           <Suspense
             fallback={
               <div role="status" className="text-sm text-muted">

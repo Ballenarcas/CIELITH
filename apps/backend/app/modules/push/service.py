@@ -26,9 +26,9 @@ logger = logging.getLogger(__name__)
 
 JOB_KIND = "push"
 # The words are in the service worker of the app (apps/frontend/public/sw.js).
-Kind = Literal["reminder", "mail", "approval"]
+Kind = Literal["reminder", "mail", "approval", "briefing"]
 # Seconds that the push service keeps it for a device that is off. An approval expires sooner.
-KEPT: dict[Kind, int] = {"reminder": 86_400, "mail": 86_400, "approval": 900}
+KEPT: dict[Kind, int] = {"reminder": 86_400, "mail": 86_400, "approval": 900, "briefing": 43_200}
 
 
 def public_key() -> str | None:

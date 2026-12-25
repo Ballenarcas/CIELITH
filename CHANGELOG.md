@@ -9,9 +9,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Install CIELITH as an app on your computer and phone, from the address with HTTPS. Without a connection it opens and says so: no email, task, memory or conversation is stored on the device.
 
 - Notifications with the app closed, on each device where you turn them on in Settings: a reminder is due, an email needs a reply or a change waits for your approval. They never say who wrote or what it says, and nothing can be approved from them. They need a new variable, `PUSH_PRIVATE_KEY`, and there is a database migration: see the [homelab guide](docs/deployment/HOMELAB.md#notifications-with-the-app-closed).
+- Daily briefing: choose a time in Settings and the bell, and your devices if you turned notifications on, tell you how many tasks, reminders and new emails wait and which tasks are in progress. No model writes it, so it costs nothing. The home page adds what else today has: calendar, reminders and email to answer.
+- Repeating calendar events appear on each of their dates, in the home page and for the assistant. Before, only the first one did.
+- Ask the assistant what to do today: it looks at your tasks and their dates, what is in progress, your reminders, your calendar and the email to answer, and recommends a few things in order.
 
 ### Changed
 
+- Made for wide 16:9 screens: pages use the whole width instead of a narrow column in the middle. Home and Tasks go in columns, an open email has the list next to it and the reply beside its text, and Settings has two columns. Phones keep one column.
+- Open tasks are grouped: today, later and without a date.
+- Today, in the home page and in Tasks, also shows the tasks in progress, whatever their date.
 - The assistant is told to look for more memories only when the answer needs them, because each search is one more call to the model and makes you wait.
 - New interface icons, from the Solar Linear collection of SVG Repo.
 - The logo and the icons of the app no longer carry a black background.

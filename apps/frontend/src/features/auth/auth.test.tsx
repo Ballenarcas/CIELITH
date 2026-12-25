@@ -10,7 +10,13 @@ import { useSessionExpiryHandler } from './useAuth'
 
 const AUTH = {
   user: { id: 'u1', email: 'me@example.com', display_name: 'Ada' },
-  settings: { timezone: 'UTC', locale: 'en', quiet_start: null, quiet_end: null },
+  settings: {
+    timezone: 'UTC',
+    locale: 'en',
+    quiet_start: null,
+    quiet_end: null,
+    briefing_at: null,
+  },
   csrf_token: 'csrf-1',
 }
 const unauthorized = () =>

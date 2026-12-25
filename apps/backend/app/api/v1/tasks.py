@@ -21,6 +21,9 @@ def list_tasks(
     open: Annotated[bool, Query(description="Only tasks that are not done.")] = False,  # noqa: A002
     due_from: Annotated[date | None, Query(description="Inclusive; excludes undated.")] = None,
     due_to: Annotated[date | None, Query(description="Inclusive; excludes undated.")] = None,
+    or_in_progress: Annotated[
+        bool, Query(description="Also those in progress, whatever their date.")
+    ] = False,
     q: Annotated[str | None, Query(max_length=TITLE_MAX_LENGTH)] = None,
     limit: Limit = 50,
     offset: Offset = 0,
@@ -32,6 +35,7 @@ def list_tasks(
         open_only=open,
         due_from=due_from,
         due_to=due_to,
+        or_in_progress=or_in_progress,
         search=q.strip() if q else None,
         limit=limit,
         offset=offset,

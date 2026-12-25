@@ -26,6 +26,7 @@ const NOTICES = {
   reminder: ['A reminder is due', '/'],
   mail: ['An email needs a reply', '/mail'],
   approval: ['A change waits for your approval', '/assistant'],
+  briefing: ['Your day is ready', '/'],
 }
 
 self.addEventListener('push', (event) => {

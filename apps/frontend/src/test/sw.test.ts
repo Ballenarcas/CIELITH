@@ -88,7 +88,7 @@ describe('service worker', () => {
       'An email needs a reply',
       expect.objectContaining({ tag: 'mail', data: '/mail' }),
     )
-    for (const kind of ['briefing', null]) {
+    for (const kind of ['something new', null]) {
       push(kind)
       expect(showNotification).toHaveBeenLastCalledWith(
         'Something waits for you',

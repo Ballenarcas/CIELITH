@@ -220,6 +220,30 @@ describe('email page', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/mail'))
   })
 
+  it('keeps the list next to the open email, and searching there leaves the draft alone', async () => {
+    const [one, two] = [email({ subject: 'Dinner' }), email({ subject: 'Invoice' })]
+    fakeApi({ mailStatus: READ, emails: [one, two] })
+    const router = renderApp(`/mail/${one.id}`)
+    await userEvent.type(await draft(), 'By hand')
+    expect(await screen.findByRole('link', { name: /Dinner/ })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search email' }), 'inv')
+    await waitFor(() =>
+      expect(screen.queryByRole('link', { name: /Dinner/ })).not.toBeInTheDocument(),
+    )
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(await draft()).toHaveValue('By hand')
+
+    await userEvent.click(screen.getByRole('link', { name: /Invoice/ }))
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Leave without saving?')
+    await press('Leave')
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/mail/${two.id}`))
+    expect(router.state.location.search).toBe('?q=inv')
+  })
+
   it('can be written by hand without a model or once the text was erased', async () => {
     const one = email()
     const old = email({ text: null })

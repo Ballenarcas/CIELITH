@@ -8,6 +8,8 @@ const userSettingsSchema = z.object({
   /** Local times as HH:MM; both null when quiet hours are off. */
   quiet_start: z.string().nullable(),
   quiet_end: z.string().nullable(),
+  /** Local time of the daily briefing; null when it is off. */
+  briefing_at: z.string().nullable(),
 })
 
 export type UserSettings = z.infer<typeof userSettingsSchema>

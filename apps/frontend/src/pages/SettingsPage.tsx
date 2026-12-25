@@ -67,42 +67,51 @@ export function SettingsPage() {
     <div className="flex flex-col gap-10">
       <PageHeader title="Settings" />
 
-      {settings.isPending ? (
-        <Card role="status" className="h-48 animate-pulse bg-surface/60">
-          <span className="sr-only">Loading settings…</span>
-        </Card>
-      ) : settings.isError ? (
-        <Card className="p-6">
-          <EmptyState
-            icon={AlertTriangle}
-            title="Settings could not be loaded"
-            description="Check your connection and try again."
-            action={
-              <Button variant="secondary" size="sm" onClick={() => void settings.refetch()}>
-                Retry
-              </Button>
-            }
-          />
-        </Card>
-      ) : (
-        <>
-          <ProviderSection settings={settings.data} />
-          <BudgetSection
-            // Remount when the saved values change so the form shows them.
-            key={`${settings.data.monthly_budget_eur}-${settings.data.max_output_tokens}-${settings.data.hard_limit_enabled}`}
-            settings={settings.data}
-            usage={usage.data}
-            usageFailed={usage.isError}
-          />
-          <EmailSection
-            key={`${settings.data.background_model}-${settings.data.writer_model}-${settings.data.background_daily_eur}`}
-            settings={settings.data}
-          />
-        </>
-      )}
+      <div className="grid items-start gap-x-16 gap-y-10 3xl:grid-cols-2">
+        <div className="flex min-w-0 flex-col gap-10">
+          {settings.isPending ? (
+            <Card role="status" className="h-48 animate-pulse bg-surface/60">
+              <span className="sr-only">Loading settings…</span>
+            </Card>
+          ) : settings.isError ? (
+            <Card className="p-6">
+              <EmptyState
+                icon={AlertTriangle}
+                title="Settings could not be loaded"
+                description="Check your connection and try again."
+                action={
+                  <Button variant="secondary" size="sm" onClick={() => void settings.refetch()}>
+                    Retry
+                  </Button>
+                }
+              />
+            </Card>
+          ) : (
+            <>
+              <ProviderSection settings={settings.data} />
+              <BudgetSection
+                // Remount when the saved values change so the form shows them.
+                key={`${settings.data.monthly_budget_eur}-${settings.data.max_output_tokens}-${settings.data.hard_limit_enabled}`}
+                settings={settings.data}
+                usage={usage.data}
+                usageFailed={usage.isError}
+              />
+            </>
+          )}
+        </div>
 
-      <PushSection />
-      {auth && <QuietHoursSection settings={auth.settings} />}
+        <div className="flex min-w-0 flex-col gap-10">
+          {settings.data && (
+            <EmailSection
+              key={`${settings.data.background_model}-${settings.data.writer_model}-${settings.data.background_daily_eur}`}
+              settings={settings.data}
+            />
+          )}
+          <PushSection />
+          {auth && <BriefingSection settings={auth.settings} />}
+          {auth && <QuietHoursSection settings={auth.settings} />}
+        </div>
+      </div>
     </div>
   )
 }
@@ -122,7 +131,7 @@ function Section({
   return (
     <section
       aria-labelledby={id}
-      className="grid items-start gap-x-12 gap-y-5 border-t border-border pt-8 lg:grid-cols-[15rem_minmax(0,1fr)]"
+      className="grid items-start gap-x-12 gap-y-5 border-t border-border pt-8 lg:grid-cols-[15rem_minmax(0,1fr)] 3xl:grid-cols-[12rem_minmax(0,1fr)] 3xl:gap-x-8"
     >
       <SectionHeader id={id} title={title} description={description} />
       <div className="flex min-w-0 flex-col gap-5">{children}</div>
@@ -157,7 +166,7 @@ function PushSection() {
     <Section
       id="push-heading"
       title="Notifications on this device"
-      description="With CIELITH closed, know that a reminder is due, an email needs a reply or a change waits for your approval. They never say who wrote or what it says."
+      description="With CIELITH closed, you are told when a reminder is due, your briefing is ready, an email needs a reply or a change waits for your approval. They never say who wrote or what it says."
     >
       {isError ? (
         <p role="alert" className="text-sm text-danger">
@@ -190,6 +199,68 @@ function PushSection() {
           They could not be changed. Try again.
         </p>
       )}
+    </Section>
+  )
+}
+
+function BriefingSection({ settings }: { settings: UserSettings }) {
+  const update = useUpdateUserSettings()
+  const [on, setOn] = useState(settings.briefing_at !== null)
+  const [at, setAt] = useState(settings.briefing_at ?? '08:00')
+  const briefing_at = on ? at : null
+  const dirty = briefing_at !== settings.briefing_at
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    update.mutate({ briefing_at })
+  }
+
+  return (
+    <Section
+      id="briefing-heading"
+      title="Daily briefing"
+      description="A notice each day with how many tasks, reminders and emails wait for you. During quiet hours it waits until the end."
+    >
+      <form onSubmit={submit} className="flex flex-col gap-5">
+        <label className="flex items-center gap-3 text-sm text-foreground">
+          <input
+            type="checkbox"
+            checked={on}
+            onChange={(event) => setOn(event.target.checked)}
+            className="size-4 accent-[var(--color-accent)]"
+          />
+          Send me a briefing every day
+        </label>
+        {on && (
+          <div className="flex flex-col gap-1.5 sm:max-w-[12rem]">
+            <label htmlFor="briefing-at" className="text-sm font-medium text-foreground">
+              Time
+            </label>
+            <Input
+              id="briefing-at"
+              type="time"
+              required
+              value={at}
+              onChange={(event) => setAt(event.target.value)}
+            />
+          </div>
+        )}
+        {update.isError && (
+          <p role="alert" className="text-sm text-danger">
+            {errorMessage(update.error)}
+          </p>
+        )}
+        <div className="flex items-center gap-3">
+          <Button type="submit" disabled={!dirty || update.isPending}>
+            {update.isPending ? 'Saving…' : 'Save briefing'}
+          </Button>
+          {update.isSuccess && !dirty && (
+            <span role="status" className="text-xs text-success">
+              Saved
+            </span>
+          )}
+        </div>
+      </form>
     </Section>
   )
 }

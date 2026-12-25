@@ -70,6 +70,8 @@ export interface TaskListParams {
   open?: boolean | undefined
   due_from?: string | undefined
   due_to?: string | undefined
+  /** Also those in progress, whatever their date. */
+  or_in_progress?: boolean | undefined
   q?: string | undefined
   limit?: number | undefined
   offset?: number | undefined

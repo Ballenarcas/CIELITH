@@ -19,6 +19,7 @@ All endpoints require a session; unsafe methods need `X-CSRF-Token`. Every query
 | `status` | `todo`, `in_progress` or `done` |
 | `open=true` | Everything that is not `done` |
 | `due_from`, `due_to` | Inclusive `YYYY-MM-DD` bounds; undated tasks are excluded when either is set |
+| `or_in_progress` | `true` adds to that range the tasks in progress, whatever their date: the list for today |
 | `q` | Case-insensitive substring of the title |
 | `limit` (default 50, max 100), `offset` | Pagination |
 

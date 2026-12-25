@@ -6,7 +6,7 @@ import { CalendarCheck, CheckCircle2, ListTodo, Plus, Search, SearchX } from '@/
 import { Input } from '@/components/ui/Input'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { useCurrentUser } from '@/features/auth/useAuth'
-import type { TaskListParams } from '@/features/tasks/api'
+import type { Task, TaskListParams } from '@/features/tasks/api'
 import { QuickAddTask } from '@/features/tasks/QuickAddTask'
 import { TaskDialog } from '@/features/tasks/TaskDialog'
 import { TaskList } from '@/features/tasks/TaskList'
@@ -31,8 +31,8 @@ const EMPTY: Record<ViewId, { icon: typeof ListTodo; title: string; description:
   },
   today: {
     icon: CalendarCheck,
-    title: 'Nothing due today',
-    description: 'Overdue tasks and tasks due today will show up here.',
+    title: 'Nothing for today',
+    description: 'Overdue tasks, those due today and those in progress will show up here.',
   },
   upcoming: {
     icon: CalendarCheck,
@@ -69,7 +69,7 @@ export function TasksPage() {
 
   const byView: Record<ViewId, TaskListParams> = {
     open: { open: true },
-    today: { open: true, due_to: today },
+    today: { open: true, due_to: today, or_in_progress: true },
     upcoming: { open: true, due_from: addDays(today, 1) },
     done: { status: 'done' },
   }
@@ -79,6 +79,16 @@ export function TasksPage() {
     limit: 100,
   }
   const empty = EMPTY[view]
+  // The whole list at once, in the order in which it has to be done.
+  const groups = [
+    {
+      title: 'Today',
+      has: (task: Task) =>
+        task.status === 'in_progress' || (task.due_date !== null && task.due_date <= today),
+    },
+    { title: 'Later', has: (task: Task) => task.due_date !== null },
+    { title: 'No date', has: () => true },
+  ]
   const quickDefaults = view === 'today' ? { due_date: today } : {}
 
   return (
@@ -93,7 +103,7 @@ export function TasksPage() {
         }
       />
 
-      <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div
           role="group"
           aria-label="Task view"
@@ -114,6 +124,13 @@ export function TasksPage() {
             </button>
           ))}
         </div>
+        {view !== 'done' && (
+          <QuickAddTask
+            defaults={quickDefaults}
+            placeholder={view === 'today' ? 'Add a task for today and press Enter' : undefined}
+            className="lg:min-w-0 lg:flex-1"
+          />
+        )}
         <div className="relative w-full sm:w-56">
           <Search
             aria-hidden
@@ -132,15 +149,9 @@ export function TasksPage() {
       </div>
 
       <div>
-        {view !== 'done' && (
-          <QuickAddTask
-            defaults={quickDefaults}
-            placeholder={view === 'today' ? 'Add a task for today and press Enter' : undefined}
-            className="mb-3"
-          />
-        )}
         <TaskList
           params={listParams}
+          {...(view === 'open' && { groups })}
           label={`${VIEWS.find((v) => v.id === view)?.label ?? ''} tasks`}
           empty={
             <div className="px-1 py-6">

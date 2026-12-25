@@ -1,6 +1,7 @@
 """Tests for the iCalendar fetcher and parser. No network, fake URLs only."""
 
 import io
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
@@ -9,11 +10,12 @@ from datetime import date, datetime, timedelta, timezone
 from email.message import Message
 from http.client import HTTPMessage
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from app.ai import calendar
-from app.ai.calendar import CalendarError, fetch_ics, parse_events
+from app.ai.calendar import CalendarError, between, fetch_ics, parse_events
 
 URL = "https://calendar.test/secret-token.ics"
 MADRID = timezone(timedelta(hours=1))
@@ -83,6 +85,149 @@ def test_rrule_flag() -> None:
     text = _ics(_ev("SUMMARY:R", "DTSTART:20261210", "RRULE:FREQ=WEEKLY"), _ev("DTSTART:20261211"))
     r, plain = parse_events(text, MADRID)
     assert r.recurring and not plain.recurring
+
+
+# --- repeating events ---
+
+EUROPE = ZoneInfo("Europe/Madrid")
+
+
+def _starts(text: str, first: date, last: date, zone: Any = EUROPE) -> list[str]:
+    found = between(parse_events(text, zone), zone, first, last)
+    return [f"{start:%m-%d %H:%M} {event.title}" for start, _, event in found]
+
+
+def _series(*lines: str, start: str = "DTSTART;TZID=Europe/Madrid:20261001T090000") -> str:
+    return _ev("SUMMARY:S", "UID:1", start, *lines)
+
+
+@pytest.mark.parametrize(
+    ("rule", "expected"),
+    [
+        # From Thursday, 1 October 2026; what is seen is November.
+        ("FREQ=WEEKLY", [5, 12, 19, 26]),
+        ("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH", [9, 12, 23, 26]),
+        ("FREQ=DAILY;INTERVAL=10", [10, 20, 30]),
+        ("FREQ=DAILY;BYDAY=SA,SU;COUNT=12", [1, 7, 8]),
+        ("FREQ=MONTHLY", [1]),
+        ("FREQ=MONTHLY;BYDAY=2MO,-1FR", [9, 27]),
+        ("FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1", [30]),
+        ("FREQ=MONTHLY;BYMONTHDAY=31,-2", [29]),
+        ("FREQ=YEARLY;BYMONTH=11;BYDAY=4TH", [26]),
+        ("FREQ=YEARLY", []),
+        ("FREQ=WEEKLY;UNTIL=20261112T080000Z", [5, 12]),
+        ("FREQ=WEEKLY;UNTIL=20261112T075959Z", [5]),
+        ("FREQ=WEEKLY;UNTIL=20261112", [5, 12]),
+    ],
+)
+def test_the_days_of_a_repeating_event(rule: str, expected: list[int]) -> None:
+    got = _starts(_ics(_series(f"RRULE:{rule}")), date(2026, 11, 1), date(2026, 11, 30))
+    assert got == [f"11-{day:02} 09:00 S" for day in expected]
+
+
+def test_it_keeps_its_own_hour_when_the_clocks_change() -> None:
+    # Madrid leaves summer time on 25 October and New York on 1 November.
+    text = _ics(
+        _series("RRULE:FREQ=WEEKLY"),
+        _ev("SUMMARY:NY", "DTSTART;TZID=America/New_York:20261001T090000", "RRULE:FREQ=WEEKLY"),
+    )
+    assert _starts(text, date(2026, 10, 22), date(2026, 11, 5)) == [
+        "10-22 09:00 S",
+        "10-22 15:00 NY",
+        "10-29 09:00 S",
+        "10-29 14:00 NY",
+        "11-05 09:00 S",
+        "11-05 15:00 NY",
+    ]
+
+
+def test_dates_that_were_cancelled_moved_or_added() -> None:
+    text = _ics(
+        _series(
+            "RRULE:FREQ=WEEKLY",
+            "EXDATE;TZID=Europe/Madrid:20261105T090000,20261112T090000",
+            "EXDATE:20261119T080000Z",
+            "RDATE;TZID=Europe/Madrid:20261121T110000",
+        ),
+        _ev(
+            "SUMMARY:Moved",
+            "UID:1",
+            "RECURRENCE-ID;TZID=Europe/Madrid:20261126T090000",
+            "DTSTART;TZID=Europe/Madrid:20261127T120000",
+        ),
+        _ev(
+            "SUMMARY:S",
+            "UID:1",
+            "STATUS:CANCELLED",
+            "RECURRENCE-ID:20261203T080000Z",
+            "DTSTART:20261203T080000Z",
+        ),
+        _ev("SUMMARY:Other", "UID:2", "DTSTART:20261126T080000Z"),
+    )
+    assert _starts(text, date(2026, 11, 1), date(2026, 12, 10)) == [
+        "11-21 11:00 S",
+        "11-26 09:00 Other",
+        "11-27 12:00 Moved",
+        "12-10 09:00 S",
+    ]
+
+
+def test_all_day_repetitions_and_one_already_in_progress() -> None:
+    text = _ics(
+        _ev("SUMMARY:Birthday", "DTSTART;VALUE=DATE:19900228", "RRULE:FREQ=YEARLY"),
+        _ev(
+            "SUMMARY:Trip",
+            "DTSTART;VALUE=DATE:20270101",
+            "DTEND;VALUE=DATE:20270106",
+            "RRULE:FREQ=MONTHLY;COUNT=3",
+            "EXDATE;VALUE=DATE:20270101",
+        ),
+    )
+    assert _starts(text, date(2027, 2, 28), date(2027, 3, 1)) == [
+        "02-28 00:00 Birthday",
+        "03-01 00:00 Trip",
+    ]
+    assert _starts(text, date(2027, 2, 5), date(2027, 2, 5)) == ["02-01 00:00 Trip"]
+    assert _starts(text, date(2027, 1, 1), date(2027, 1, 31)) == []
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "FREQ=HOURLY",
+        "FREQ=WEEKLY;BYHOUR=9",
+        "FREQ=WEEKLY;INTERVAL=0",
+        "FREQ=WEEKLY;COUNT=x",
+        "FREQ=WEEKLY;UNTIL=soon",
+        "FREQ=MONTHLY;BYDAY=XX",
+        "FREQ=YEARLY;BYMONTH=-1",
+        "FREQ=YEARLY;BYDAY=MO",
+        "nonsense",
+        "",
+    ],
+)
+def test_a_rule_that_is_not_understood_keeps_the_first_date_and_says_so(rule: str) -> None:
+    text = _ics(_series(f"RRULE:{rule}"))
+    (event,) = parse_events(text, EUROPE)
+    assert event.recurring and event.incomplete
+    assert _starts(text, date(2026, 9, 1), date(2026, 12, 31)) == ["10-01 09:00 S"]
+
+
+def test_rules_made_to_keep_the_server_busy_end_soon() -> None:
+    old = "DTSTART;VALUE=DATE:00010103"
+    rules = (
+        "FREQ=DAILY",
+        "FREQ=DAILY;COUNT=999999999",
+        "FREQ=MONTHLY;BYMONTHDAY=31;BYMONTH=2",
+        "FREQ=YEARLY;INTERVAL=999999999999",
+        "FREQ=DAILY;INTERVAL=99999999999999999999",
+    )
+    text = _ics(*(_ev(f"SUMMARY:{n}", old, f"RRULE:{rule}") for n, rule in enumerate(rules)))
+    began = time.perf_counter()
+    assert _starts(text, date(2026, 12, 1), date(2026, 12, 1)) == ["12-01 00:00 0"]
+    _starts(text, date(9999, 12, 30), date(9999, 12, 31))
+    _starts(text, date(1, 1, 1), date(1, 1, 3))
+    assert time.perf_counter() - began < 2
 
 
 def test_valarm_inside_vevent_is_ignored() -> None:
