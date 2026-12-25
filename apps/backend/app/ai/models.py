@@ -79,6 +79,8 @@ class AiSettings(Base):
         default=DEFAULT_BACKGROUND_DAILY_EUR,
         server_default=str(DEFAULT_BACKGROUND_DAILY_EUR),
     )
+    # Sends what the owner dictates to OpenAI, so it is off until they turn it on (ADR 0018).
+    dictation_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # The worst case of the reply being generated in the chat, until its cost is recorded.
     chat_reserved_eur: Mapped[Decimal | None] = mapped_column(Numeric(12, 6), default=None)
     chat_reserved_until: Mapped[datetime | None] = mapped_column(

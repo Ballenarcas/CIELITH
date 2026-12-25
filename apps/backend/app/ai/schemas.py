@@ -90,6 +90,10 @@ class AiSettingsOut(BaseModel):
     writer_provider: str | None
     writer_model: str | None
     background_daily_eur: float
+    # The microphone of the chat (ADR 0018), and whether the server can turn it into text.
+    dictation_enabled: bool
+    dictation_available: bool
+    dictation_per_minute_usd: float | None
     warning_thresholds: list[int]
     request_timeout_seconds: int
     providers: list[ProviderOut]
@@ -123,6 +127,8 @@ class AiSettingsUpdate(BaseModel):
         default=None, ge=MIN_BACKGROUND_DAILY_EUR, le=MAX_BACKGROUND_DAILY_EUR, decimal_places=2
     )
 
+    dictation_enabled: bool | None = None
+
     _required = field_validator(
         "provider",
         "model",
@@ -130,6 +136,7 @@ class AiSettingsUpdate(BaseModel):
         "hard_limit_enabled",
         "max_output_tokens",
         "background_daily_eur",
+        "dictation_enabled",
     )(reject_null)
 
     @model_validator(mode="after")
@@ -142,6 +149,10 @@ class AiSettingsUpdate(BaseModel):
             ):
                 raise ValueError(f"{provider} and {model} go together.")
         return self
+
+
+class TranscriptionOut(BaseModel):
+    text: str
 
 
 class ModelUsageOut(BaseModel):

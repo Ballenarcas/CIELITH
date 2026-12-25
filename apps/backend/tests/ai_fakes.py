@@ -13,6 +13,7 @@ from app.ai.providers.base import (
     StreamEvent,
     TextDelta,
     ToolCall,
+    Transcriber,
     Usage,
 )
 
@@ -128,3 +129,8 @@ class FakeRegistry:
         if name not in self._providers:
             raise ProviderError("not_configured", name)
         return self._providers[name]
+
+    def transcriber(self, name: str) -> Transcriber:
+        provider = self.get(name)
+        assert isinstance(provider, Transcriber)
+        return provider

@@ -2,7 +2,7 @@ from collections.abc import Callable
 from functools import lru_cache
 
 from app.ai.providers.anthropic_provider import AnthropicProvider
-from app.ai.providers.base import ChatProvider, ProviderError
+from app.ai.providers.base import ChatProvider, ProviderError, Transcriber
 from app.ai.providers.mock_provider import MockProvider
 from app.ai.providers.openai_provider import OpenAIProvider
 from app.core.config import Settings, get_settings
@@ -46,6 +46,12 @@ class ProviderRegistry:
             key, factory = self._factories[name]
             self._instances[name] = factory(key.strip())
         return self._instances[name]
+
+    def transcriber(self, name: str) -> Transcriber:
+        provider = self.get(name)
+        if not isinstance(provider, Transcriber):
+            raise ProviderError("invalid_request", name, "cannot turn speech into text")
+        return provider
 
 
 @lru_cache

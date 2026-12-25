@@ -60,6 +60,9 @@ class MockProvider:
             + "".join(r.output for round_ in request.tool_rounds for r in round_.results)
         )
 
+    async def transcribe(self, wav: bytes, *, model: str, timeout_seconds: float) -> str:
+        return "What tasks are due?"  # the demo does not listen
+
     async def stream(self, request: GenerationRequest) -> AsyncIterator[StreamEvent]:
         input_tokens = await self.count_input_tokens(request)
         calls = _tool_calls(request)

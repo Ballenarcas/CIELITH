@@ -63,6 +63,10 @@ const settingsSchema = z.object({
   writer_provider: z.string().nullable(),
   writer_model: z.string().nullable(),
   background_daily_eur: z.number(),
+  dictation_enabled: z.boolean(),
+  // The server has the key it needs.
+  dictation_available: z.boolean(),
+  dictation_per_minute_usd: z.number().nullable(),
   warning_thresholds: z.array(z.number()),
   request_timeout_seconds: z.number(),
   providers: z.array(providerSchema),
@@ -76,6 +80,7 @@ const settingsSchema = z.object({
     max_output_tokens: z.number(),
     min_background_daily_eur: z.number(),
     max_background_daily_eur: z.number(),
+    max_dictation_seconds: z.number().int(),
   }),
 })
 export type AiSettings = z.infer<typeof settingsSchema>
@@ -125,6 +130,7 @@ export interface AiSettingsChanges {
   writer_provider?: string | null
   writer_model?: string | null
   background_daily_eur?: number
+  dictation_enabled?: boolean
 }
 
 /** What it costs, or why that is not known. Never an unverified model's prices. */
@@ -161,6 +167,16 @@ export async function updateAiSettings(changes: AiSettingsChanges): Promise<AiSe
   return settingsSchema.parse(
     await apiFetch<unknown>('/ai/settings', { method: 'PATCH', body: JSON.stringify(changes) }),
   )
+}
+
+/** The text of a recording, or '' if nobody spoke. `samples`: one channel at 16 kHz. */
+export async function transcribe(samples: Int16Array<ArrayBuffer>): Promise<string> {
+  const answer = await apiFetch<unknown>('/ai/transcriptions', {
+    method: 'POST',
+    body: samples,
+    headers: { 'Content-Type': 'application/octet-stream' },
+  })
+  return z.object({ text: z.string() }).parse(answer).text
 }
 
 export async function fetchUsage(): Promise<Budget> {

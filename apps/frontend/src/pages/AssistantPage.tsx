@@ -392,6 +392,11 @@ export function AssistantPage() {
           // A message must not leave with the previous choice while the change is being saved.
           disabledReason={switchModel.isPending ? 'Saving your choice…' : disabledReason}
           autoFocus
+          dictationSeconds={
+            settings.data?.dictation_enabled && settings.data.dictation_available
+              ? settings.data.limits.max_dictation_seconds
+              : undefined
+          }
         >
           <ModelPicker
             settings={settings.data}

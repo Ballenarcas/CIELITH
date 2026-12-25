@@ -139,6 +139,17 @@
       "label": "OpenAI",
       "auto_routing": false,
       "long_context_threshold_tokens": 272000,
+      "transcription": {
+        "id": "gpt-transcribe",
+        "label": "GPT Transcribe",
+        "per_minute": 0.0045,
+        "verification": {
+          "metadata": "verified",
+          "live_access": "unverified",
+          "last_checked_on": "2026-12-25",
+          "source": "https://developers.openai.com/api/docs/models/gpt-transcribe"
+        }
+      },
       "models": [
         {
           "id": "gpt-6.3-astra",

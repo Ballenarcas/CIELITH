@@ -7,7 +7,7 @@ conversations, persistence or the frontend.
 
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, runtime_checkable
 
 Role = Literal["user", "assistant"]
 StopReason = Literal["end", "max_tokens", "refusal", "tool_calls"]
@@ -153,6 +153,17 @@ class ChatProvider(Protocol):
         no generation call. Raises `ProviderError` when the provider cannot count or returns
         no usable count; never returns a guess or zero in place of a failed count.
         """
+        ...
+
+
+@runtime_checkable
+class Transcriber(Protocol):
+    """An adapter that can also turn speech into text."""
+
+    name: str
+
+    async def transcribe(self, wav: bytes, *, model: str, timeout_seconds: float) -> str:
+        """The text, or "" if nobody speaks in it. Raises `ProviderError`."""
         ...
 
 

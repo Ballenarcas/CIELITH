@@ -11,6 +11,17 @@
     "mock": {
       "label": "Simulated",
       "auto_routing": false,
+      "transcription": {
+        "id": "mock-listen",
+        "label": "Simulated listening",
+        "per_minute": 0,
+        "verification": {
+          "metadata": "verified",
+          "live_access": "unverified",
+          "last_checked_on": "2026-12-16",
+          "source": "https://github.com/Ballenarcas/CIELITH"
+        }
+      },
       "models": [
         {
           "id": "mock-1",

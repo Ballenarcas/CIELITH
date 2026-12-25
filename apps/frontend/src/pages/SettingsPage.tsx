@@ -23,6 +23,7 @@ import { useAiSettings, useAiUsage, useUpdateAiSettings } from '@/features/ai/us
 import type { UserSettings } from '@/features/auth/api'
 import { useCurrentUser, useUpdateUserSettings } from '@/features/auth/useAuth'
 import type { PushState } from '@/features/notifications/push'
+import { canRecord } from '@/features/chat/useDictation'
 import { usePush, useSwitchPush } from '@/features/notifications/useNotifications'
 import { cn } from '@/lib/utils'
 
@@ -107,6 +108,7 @@ export function SettingsPage() {
               settings={settings.data}
             />
           )}
+          {settings.data && <DictationSection settings={settings.data} />}
           <PushSection />
           {auth && <BriefingSection settings={auth.settings} />}
           {auth && <QuietHoursSection settings={auth.settings} />}
@@ -197,6 +199,53 @@ function PushSection() {
       {update.isError && (
         <p role="alert" className="text-sm text-danger">
           They could not be changed. Try again.
+        </p>
+      )}
+    </Section>
+  )
+}
+
+function DictationSection({ settings }: { settings: AiSettings }) {
+  const update = useUpdateAiSettings()
+  const { dictation_enabled: on, dictation_available, dictation_per_minute_usd } = settings
+  const price =
+    dictation_per_minute_usd === null ? '' : ` It costs $${dictation_per_minute_usd} a minute.`
+
+  return (
+    <Section
+      id="dictation-heading"
+      title="Dictation"
+      description={`A microphone in the chat turns what you say into text, and you read it before sending it. The recording goes to OpenAI and is not kept.${price}`}
+    >
+      {!dictation_available && (
+        <p className="text-sm text-muted">
+          The server cannot do it yet: it needs OPENAI_API_KEY in its environment.
+        </p>
+      )}
+      {(dictation_available || on) && (
+        <div className="flex items-center gap-3">
+          <Button
+            variant={on ? 'secondary' : 'primary'}
+            disabled={update.isPending}
+            onClick={() => update.mutate({ dictation_enabled: !on })}
+          >
+            {on ? 'Turn off dictation' : 'Turn on dictation'}
+          </Button>
+          {on && (
+            <span role="status" className="text-xs text-success">
+              On
+            </span>
+          )}
+        </div>
+      )}
+      {on && !canRecord() && (
+        <p className="text-sm text-muted">
+          This browser cannot record here. Open CIELITH by its https address.
+        </p>
+      )}
+      {update.isError && (
+        <p role="alert" className="text-sm text-danger">
+          {errorMessage(update.error)}
         </p>
       )}
     </Section>

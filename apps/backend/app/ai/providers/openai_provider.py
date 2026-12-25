@@ -50,6 +50,16 @@ class OpenAIProvider:
         )
         return checked_token_count(self.name, result.get("input_tokens"))
 
+    async def transcribe(self, wav: bytes, *, model: str, timeout_seconds: float) -> str:
+        """OpenAI does not keep the audio of this endpoint or train on it."""
+        result = await self._http.upload(
+            "/audio/transcriptions", {"model": model}, ("speech.wav", wav), timeout_seconds
+        )
+        text = result.get("text")
+        if not isinstance(text, str):
+            raise ProviderError("unknown", self.name, "the answer has no text")
+        return text.strip()
+
     async def stream(self, request: GenerationRequest) -> AsyncIterator[StreamEvent]:
         params: dict[str, Any] = {
             **_input_params(request),
