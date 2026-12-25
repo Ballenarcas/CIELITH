@@ -137,7 +137,7 @@ def test_someone_elses_email_does_not_exist(
 def test_the_status_is_that_of_the_mailbox_in_use(
     client: TestClient, csrf: str, db: Session, user: User
 ) -> None:
-    never = {"importing": False, "import_count": None, "import_capped": False}
+    never = {"stopped": False, "importing": False, "import_count": None, "import_capped": False}
     empty = {"set_up": False, "checked_at": None, "last_error": None}
     assert client.get(f"{URL}/status").json() == empty | never
     old = add_mailbox(db, user, "old@mail.example.com")
@@ -147,6 +147,27 @@ def test_the_status_is_that_of_the_mailbox_in_use(
     db.commit()
     expected = {"set_up": True, "checked_at": None, "last_error": "auth"}
     assert client.get(f"{URL}/status").json() == expected | never
+
+
+def test_the_status_says_when_nothing_reads_the_inbox(
+    client: TestClient, csrf: str, db: Session, user: User
+) -> None:
+    mailbox = add_mailbox(db, user)
+
+    def stopped(minutes: int, error: str | None = None) -> bool:
+        mailbox.checked_at = utcnow() - timedelta(minutes=minutes)
+        mailbox.last_error = error
+        db.commit()
+        return bool(client.get(f"{URL}/status").json()["stopped"])
+
+    assert not stopped(14)
+    assert stopped(16)
+    assert not stopped(16, "auth")  # it runs, and says what is wrong
+    # It never finished the first check.
+    mailbox.checked_at, mailbox.last_error = None, None
+    mailbox.created_at = utcnow() - timedelta(minutes=16)
+    db.commit()
+    assert client.get(f"{URL}/status").json()["stopped"] is True
 
 
 def test_every_stored_category_can_be_shown() -> None:

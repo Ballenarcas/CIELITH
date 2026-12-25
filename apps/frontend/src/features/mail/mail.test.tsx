@@ -10,6 +10,7 @@ const READ: MailStatus = {
   set_up: true,
   checked_at: '2026-12-22T09:00:00Z',
   last_error: null,
+  stopped: false,
   importing: false,
   import_count: null,
   import_capped: false,
@@ -114,6 +115,15 @@ describe('email page', () => {
       'href',
       '/settings',
     )
+  })
+
+  it('says when nothing reads the inbox any more', async () => {
+    fakeApi({ mailStatus: { ...READ, stopped: true } })
+    renderApp('/mail')
+    expect(await screen.findByRole('alert', {}, { timeout: 10_000 })).toHaveTextContent(
+      /New email is not arriving.*“mail” container.*Last read/,
+    )
+    expect(screen.getAllByText(/Last read/)).toHaveLength(1)
   })
 
   it('imports older email, shows it as it arrives and says if some is left', async () => {

@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Notifications with the app closed, on each device where you turn them on in Settings: a reminder is due, an email needs a reply or a change waits for your approval. They never say who wrote or what it says, and nothing can be approved from them. They need a new variable, `PUSH_PRIVATE_KEY`, and there is a database migration: see the [homelab guide](docs/deployment/HOMELAB.md#notifications-with-the-app-closed).
 - Daily briefing: choose a time in Settings and the bell, and your devices if you turned notifications on, tell you how many tasks, reminders and new emails wait and which tasks are in progress. No model writes it, so it costs nothing. The home page adds what else today has: calendar, reminders and email to answer.
 - Repeating calendar events appear on each of their dates, in the home page and for the assistant. Before, only the first one did.
+- The Email page says when nothing has read your inbox for 15 minutes, instead of only showing an old date, and refreshes itself every minute.
 - Ask the assistant what to do today: it looks at your tasks and their dates, what is in progress, your reminders, your calendar and the email to answer, and recommends a few things in order.
 
 ### Changed
