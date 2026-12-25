@@ -4,6 +4,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- The assistant is told to look for more memories only when the answer needs them, because each search is one more call to the model and makes you wait.
+- The homelab guide covers a Tailscale container that restarts every few seconds and makes CIELITH slow.
+
 ## [0.6.0] - 2026-12-25
 
 Memory that brings what is related to your message.

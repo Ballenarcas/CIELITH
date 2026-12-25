@@ -94,6 +94,7 @@ Publishing a version tag is what updates the server: GitHub runs all the checks,
 | `password authentication failed` in `backup` | `POSTGRES_PASSWORD` is not the one the database was created with |
 | The address does not open on one device | Tailscale is not installed or not connected there |
 | The address opens nowhere, with a certificate error | Compare it with `tailscale serve status`. If your private network changed its name, `serve` keeps the old one: `tailscale serve reset` removes every address of the server, then create them again |
+| Everything works, but some clicks take many seconds | Look for `listen tcp 0.0.0.0:5252: bind: address already in use` in the log of the Tailscale container. Packages that also start its web panel, such as the one for CasaOS, can restart every 10 seconds because Tailscale already uses that port. In the Tailscale admin console, under Access controls, add `{"target": ["*"], "attr": ["disable-web-client"]}` to `nodeAttrs`: it only turns off Tailscale's own panel on your private network |
 | The page opens but you cannot sign in | `ALLOWED_ORIGINS` is not exactly the address in the browser |
 
 ## Copies
