@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.ai.dictation import MAX_BYTES, SAMPLE_RATE
 from app.ai.models import AiSettings, UsageRecord
 from app.ai.pricing import load_catalog
-from app.ai.providers.base import ErrorKind, ProviderError
+from app.ai.providers.base import ErrorKind, ProviderError, Transcript
 from app.ai.providers.openai_provider import OpenAIProvider
 from app.ai.providers.registry import ProviderRegistry, get_provider_registry
 from app.core.config import Settings, get_settings
@@ -38,11 +38,11 @@ class Listener(FakeProvider):
         self.heard = heard
         self.recordings: list[tuple[bytes, str]] = []
 
-    async def transcribe(self, wav: bytes, *, model: str, timeout_seconds: float) -> str:
+    async def transcribe(self, wav: bytes, *, model: str, timeout_seconds: float) -> Transcript:
         self.recordings.append((wav, model))
         if isinstance(self.heard, Exception):
             raise self.heard
-        return self.heard
+        return Transcript(self.heard, "es")
 
 
 def use(client: TestClient, *providers: FakeProvider) -> None:
@@ -74,7 +74,7 @@ def test_a_recording_becomes_text_and_its_cost_is_recorded(
 
     res = dictate(client, csrf, SECOND * 20)
 
-    assert (res.status_code, res.json()) == (200, {"text": "Buy milk"})
+    assert (res.status_code, res.json()) == (200, {"text": "Buy milk", "language": "es"})
     [(sent, model)] = listener.recordings
     assert model == "gpt-transcribe"
     with wave.open(io.BytesIO(sent)) as audio:
@@ -218,7 +218,7 @@ def test_each_owner_has_their_own_choice(
     assert sorted(s.dictation_enabled for s in db.scalars(select(AiSettings))) == [False, True]
 
 
-def ask_openai(answer: httpx.Response) -> tuple[str, httpx.Request]:
+def ask_openai(answer: httpx.Response) -> tuple[Transcript, httpx.Request]:
     seen: list[httpx.Request] = []
 
     async def handle(request: httpx.Request) -> httpx.Response:
@@ -227,19 +227,35 @@ def ask_openai(answer: httpx.Response) -> tuple[str, httpx.Request]:
         return answer
 
     provider = OpenAIProvider("sk-test", max_retries=0, transport=httpx.MockTransport(handle))
-    text = asyncio.run(provider.transcribe(b"RIFF-audio", model="m-1", timeout_seconds=5))
-    return text, seen[0]
+    heard = asyncio.run(provider.transcribe(b"RIFF-audio", model="m-1", timeout_seconds=5))
+    return heard, seen[0]
 
 
 def test_openai_gets_a_form_with_the_file_and_the_model() -> None:
-    text, request = ask_openai(httpx.Response(200, json={"text": " Buy milk.\n", "languages": []}))
-    assert text == "Buy milk."
+    heard, request = ask_openai(httpx.Response(200, json={"text": " Buy milk.\n", "languages": []}))
+    assert heard == Transcript("Buy milk.", "")
     assert str(request.url) == "https://api.openai.com/v1/audio/transcriptions"
     assert request.headers["Authorization"] == "Bearer sk-test"
     assert request.headers["Content-Type"].startswith("multipart/form-data; boundary=")
     assert b'name="model"\r\n\r\nm-1' in request.content
     assert b'name="file"; filename="speech.wav"' in request.content
     assert b"RIFF-audio" in request.content
+
+
+@pytest.mark.parametrize(
+    ("languages", "expected"),
+    [
+        ([{"code": "es"}, {"code": "en"}], "es"),
+        ([{"code": "zh-cn"}], "zh-cn"),
+        ([{"code": "<b>"}], ""),
+        ([{}], ""),
+        (["es"], ""),
+        (None, ""),
+    ],
+)
+def test_the_language_is_a_code_or_nothing(languages: Any, expected: str) -> None:
+    heard, _ = ask_openai(httpx.Response(200, json={"text": "Hola", "languages": languages}))
+    assert heard == Transcript("Hola", expected)
 
 
 @pytest.mark.parametrize("answer", [{}, {"text": None}, {"text": 3}])

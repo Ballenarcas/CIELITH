@@ -1,10 +1,12 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 
-import { ArrowUp, Microphone, Square } from '@/components/ui/icons'
+import { ArrowUp, Microphone, Soundwave, Square } from '@/components/ui/icons'
 import { cn } from '@/lib/utils'
 
 import { MESSAGE_MAX_LENGTH } from './api'
-import { canRecord, useDictation } from './useDictation'
+import { canRecord } from './microphone'
+import { canSpeak } from './speech'
+import { useDictation } from './useDictation'
 
 interface ComposerProps {
   /** Resolves to false when nothing was sent, in which case the text is kept. */
@@ -16,6 +18,8 @@ interface ComposerProps {
   autoFocus?: boolean
   /** The longest recording it takes, in seconds. Without it there is no microphone. */
   dictationSeconds?: number | undefined
+  /** Start talking without hands. It needs the same as the microphone. */
+  onTalk: () => void
   /** Next to the send button. It works even when sending is unavailable. */
   children?: ReactNode
 }
@@ -30,6 +34,7 @@ export function Composer({
   disabledReason,
   autoFocus,
   dictationSeconds,
+  onTalk,
   children,
 }: ComposerProps) {
   const [value, setValue] = useState('')
@@ -115,6 +120,18 @@ export function Composer({
                   <Microphone className="size-5" aria-hidden />
                 )}
               </button>
+              {canSpeak() && !recording && (
+                <button
+                  type="button"
+                  onClick={onTalk}
+                  disabled={dictation.state !== 'idle' || isStreaming || Boolean(disabledReason)}
+                  aria-label="Talk without hands"
+                  title="Talk without hands: it answers aloud"
+                  className="grid size-9 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-white/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
+                >
+                  <Soundwave className="size-5" aria-hidden />
+                </button>
+              )}
             </>
           )}
           {children}

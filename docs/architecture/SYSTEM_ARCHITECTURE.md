@@ -62,7 +62,7 @@ All under `/api/v1`; state-changing requests pass the Origin check, and authenti
 | GET, POST | `/conversations` | cookie (+ CSRF on POST) | List / create conversations |
 | GET, PATCH, DELETE | `/conversations/{id}` | cookie (+ CSRF on writes) | Read / rename / delete |
 | GET | `/conversations/{id}/messages` | cookie | Messages, newest first |
-| POST | `/conversations/{id}/messages/stream` | cookie + CSRF | Send a message and stream the reply (server-sent events) |
+| POST | `/conversations/{id}/messages/stream` | cookie + CSRF | Send a message and stream the reply (server-sent events). `spoken: true` when nobody read the text first |
 | GET, PATCH | `/ai/settings` | cookie (+ CSRF on PATCH) | Provider, model, effort, budget and limits; provider status without credentials; per-model availability and verification (see [AI_FOUNDATION.md](AI_FOUNDATION.md)) |
 | PATCH | `/settings` | cookie + CSRF | Time zone, quiet hours and time of the daily briefing; `/auth/me` returns the current ones |
 | GET | `/notifications` | cookie | The notices of the bell, unread first (`Page` plus `unread`). The page asks every 30 seconds while it is visible |
@@ -80,7 +80,7 @@ All under `/api/v1`; state-changing requests pass the Origin check, and authenti
 | DELETE | `/mail/emails/{id}/files/{file_id}` | cookie + CSRF | Remove it. 409 `reply_in_progress` |
 | GET | `/mail/emails/{id}/reply` | cookie | Exactly what sending the draft would send, and its `args_hash`. 409 `no_draft` / `sending_off` / `bad_recipient` |
 | POST | `/mail/emails/{id}/reply` | cookie + CSRF | Approve it: `{"args_hash"}`. 202: the mail process sends it. 409 `reply_changed` / `reply_in_progress` |
-| POST | `/ai/transcriptions` | cookie + CSRF | Turn a recording into `{"text"}`; the body is the samples (one channel, 16 kHz, 16 bits, low byte first). 409 `dictation_off` / `provider_not_configured`, 413 `recording_too_long`, 502 `dictation_failed` |
+| POST | `/ai/transcriptions` | cookie + CSRF | Turn a recording into `{"text", "language"}`; the body is the samples (one channel, 16 kHz, 16 bits, low byte first). 409 `dictation_off` / `provider_not_configured`, 413 `recording_too_long`, 502 `dictation_failed` |
 | GET | `/ai/usage` | cookie | Estimated spending this month |
 | GET | `/ai/actions?conversation_id=` | cookie | What the assistant changed in one owned conversation, oldest first (`Page`) |
 | POST | `/ai/actions/{id}/undo` | cookie + CSRF | Undo one action; 404 `action_not_found`, 409 `action_already_undone` / `action_conflict` |
@@ -125,6 +125,7 @@ Errors use `{"error": {"code", "message"}}`. Only `model_not_verified` (422: the
 | `0026` | `push_devices` |
 | `0027` | Time of the daily briefing in `user_settings` |
 | `0028` | `dictation_enabled` in `ai_settings` |
+| `0029` | `spoken` in `messages`; more room for `provenance` in `audit_log` and `approvals` |
 
 ## Frontend (`apps/frontend/src`)
 

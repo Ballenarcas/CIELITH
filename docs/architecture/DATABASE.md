@@ -83,6 +83,7 @@ Revision `0008` revises `0007`. Revision `0009_action_memory_entity` revises `00
 | `role` | varchar(16) | `ck_messages_role`: `user`, `assistant` |
 | `content` | text | |
 | `status` | varchar(16) | default `completed`; `ck_messages_status`: `completed`, `truncated`, `interrupted`, `error` |
+| `spoken` | boolean | since `0029`, default false: sent as it was heard, without anyone reading it, so its turn is marked as external content |
 | `created_at` | timestamptz | index `(conversation_id, created_at)` |
 
 **Order.** Within a conversation, `created_at` is strictly increasing. `add_message` (the only code
@@ -237,7 +238,7 @@ What the agent decided ([ADR 0006](../adr/0006-append-only-audit-log.md), [ADR 0
 | `actor` | varchar(16) | `assistant` or `owner` |
 | `action` | varchar(64) | the tool name, or `undo` |
 | `tier` | varchar(2), null | `L0`, `L1` or `L2`; null for what the owner does directly |
-| `provenance` | varchar(16) | `owner`, or the external content the turn had read: `calendar` |
+| `provenance` | varchar(32) | `owner`, or the external content the turn had read or heard: `calendar`, `email`, `voice`, or several joined with `+` (16 characters before `0029`) |
 | `approval_id` | UUID, null | ties together the entries of one approval; no foreign key |
 | `outcome` | varchar(16) | `executed`, `proposed`, `approved`, `denied`, `expired` (tried too late), `blocked` (the hash did not match), `failed` or `unknown` (a reply that may or may not have been sent) |
 | `entity`, `entity_id` | varchar(16), UUID, null | what changed; no foreign key |

@@ -157,6 +157,7 @@ async def stream_message(
             user,
             conversation_id,
             body.content,
+            spoken=body.spoken,
             config=settings,
             registry=registry,
             catalog=catalog,

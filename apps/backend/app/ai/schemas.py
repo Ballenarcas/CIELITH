@@ -153,6 +153,7 @@ class AiSettingsUpdate(BaseModel):
 
 class TranscriptionOut(BaseModel):
     text: str
+    language: str  # its code, such as "es"; empty if unknown
 
 
 class ModelUsageOut(BaseModel):
@@ -231,8 +232,8 @@ class ApprovalOut(BaseModel):
     action_id: uuid.UUID | None
     tool: str
     tier: Literal["L0", "L1", "L2"]
-    # What the turn had read before asking: only the owner's words, or external content.
-    provenance: Literal["owner", "calendar", "email", "calendar+email"]
+    # "owner", or what the turn had read or heard: calendar, email and voice, joined with "+".
+    provenance: str
     label: str | None
     args: dict[str, Any]
     args_hash: str

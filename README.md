@@ -18,7 +18,7 @@ A self-hosted personal AI agent being built around four promises:
 | Area | State |
 |---|---|
 | Chat with streamed replies and saved conversations | Works with Anthropic and OpenAI; needs your own API key |
-| Dictation | A microphone in the chat writes what you say in the message box. Off by default: the recording goes to OpenAI, so it needs that key |
+| Voice | Dictate a message and read it before sending it, or talk without hands and hear the answer. Off by default: what you say goes to OpenAI, so it needs that key |
 | Monthly budget | The worst case of each request is priced before sending it |
 | Tasks, by hand or through the assistant | Works; the assistant's changes can be undone, and it needs your approval to delete |
 | Memory | The assistant saves lasting facts you state; you can edit or undo them. Pinned ones go with every message, the others when they share words with it |

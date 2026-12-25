@@ -101,7 +101,13 @@ def next_timestamp(db: Session, conversation_id: uuid.UUID, model: Any = Message
 
 
 def add_message(
-    db: Session, conversation: Conversation, *, role: str, content: str, status: str = "completed"
+    db: Session,
+    conversation: Conversation,
+    *,
+    role: str,
+    content: str,
+    status: str = "completed",
+    spoken: bool = False,
 ) -> Message:
     """Append a message to a conversation the caller has already authorized.
 
@@ -114,6 +120,7 @@ def add_message(
         role=role,
         content=content,
         status=status,
+        spoken=spoken,
         created_at=created_at,
     )
     db.add(message)

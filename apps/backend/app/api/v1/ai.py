@@ -173,7 +173,7 @@ async def transcribe(
     registry: RegistryDep,
     open_session: Annotated[SessionOpener, Depends(get_session_opener)],
 ) -> TranscriptionOut:
-    """Turn a recording into text for the message box. Nothing is sent to the assistant.
+    """Turn a recording into text. Nothing is sent to the assistant.
 
     The body is the samples and nothing else: one channel, 16,000 a second, 16 bits each,
     the low byte first.
@@ -186,7 +186,7 @@ async def transcribe(
         samples += chunk
         if len(samples) > dictation.MAX_BYTES:
             raise RecordingTooLongError(dictation.MAX_SECONDS)
-    text = await dictation.transcribe(
+    heard = await dictation.transcribe(
         user_id,
         bytes(samples),
         open_session=open_session,
@@ -194,7 +194,7 @@ async def transcribe(
         registry=registry,
         catalog=catalog,
     )
-    return TranscriptionOut(text=text)
+    return TranscriptionOut(text=heard.text, language=heard.language)
 
 
 @router.get("/usage", response_model=BudgetOut)

@@ -101,7 +101,7 @@ describe('dictation', () => {
   })
 
   it.each([
-    ['nothing was said', () => json({ text: '' }), /Nothing was heard/],
+    ['nothing was said', () => json({ text: '', language: '' }), /Nothing was heard/],
     [
       'the server refuses',
       () => json({ error: { code: 'budget_exceeded', message: 'Budget reached.' } }, 402),
@@ -125,7 +125,7 @@ describe('dictation', () => {
     await userEvent.click(await dictate())
     await stop()
     await act(() => router.navigate('/settings'))
-    await screen.findByRole('heading', { name: 'Dictation' })
+    await screen.findByRole('heading', { name: 'Voice' })
     expect(track.stop).toHaveBeenCalled()
     expect(api.sent('POST', '/ai/transcriptions')).toHaveLength(0)
   })
@@ -150,20 +150,20 @@ describe('dictation', () => {
     microphone()
     const api = fakeApi()
     renderApp('/settings')
-    await userEvent.click(await screen.findByRole('button', { name: 'Turn on dictation' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Turn off dictation' }))
-    await screen.findByRole('button', { name: 'Turn on dictation' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Turn on voice' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Turn off voice' }))
+    await screen.findByRole('button', { name: 'Turn on voice' })
     expect(api.sent('PATCH', '/ai/settings').map((call) => call.body)).toEqual([
       { dictation_enabled: true },
       { dictation_enabled: false },
     ])
-    expect(screen.getByText(/goes to OpenAI and is not kept/)).toHaveTextContent('$0.0045 a minute')
+    expect(screen.getByText(/goes to OpenAI/)).toHaveTextContent('$0.0045 a minute')
   })
 
   it('names the missing key in Settings and offers nothing to turn on', async () => {
     fakeApi({ aiSettings: aiSettings({ dictation_available: false }) })
     renderApp('/settings')
     expect(await screen.findByText(/it needs OPENAI_API_KEY/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /dictation/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /voice/ })).not.toBeInTheDocument()
   })
 })

@@ -23,7 +23,7 @@ class AuditEntry(Base):
     actor: Mapped[str] = mapped_column(String(16))  # assistant or owner
     action: Mapped[str] = mapped_column(String(64))  # a tool name, or undo
     tier: Mapped[str | None] = mapped_column(String(2), default=None)  # null for the owner's own
-    provenance: Mapped[str] = mapped_column(String(16))
+    provenance: Mapped[str] = mapped_column(String(32))
     approval_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, default=None)
     outcome: Mapped[str] = mapped_column(String(16))
     entity: Mapped[str | None] = mapped_column(String(16), default=None)
