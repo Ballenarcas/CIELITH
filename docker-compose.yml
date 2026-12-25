@@ -47,6 +47,8 @@ services:
       TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
       # Empty = registration closed.
       REGISTRATION_CODE: ${REGISTRATION_CODE:-}
+      # Notifications with the app closed; empty = off.
+      PUSH_PRIVATE_KEY: ${PUSH_PRIVATE_KEY:-}
       # Calendar tool: the link is a secret; empty = off.
       CALENDAR_ICS_URL: ${CALENDAR_ICS_URL:-}
       CALENDAR_ICS_USER_EMAIL: ${CALENDAR_ICS_USER_EMAIL:-}
@@ -92,6 +94,7 @@ services:
     command: ["python", "-m", "app.worker"]
     restart: unless-stopped
     environment:
+      PUSH_PRIVATE_KEY: ${PUSH_PRIVATE_KEY:-}
       ENVIRONMENT: development
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       LOG_JSON: ${LOG_JSON:-false}

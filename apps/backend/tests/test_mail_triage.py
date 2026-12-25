@@ -26,6 +26,7 @@ from app.modules.events.models import Job
 from app.modules.mail import service as mail
 from app.modules.mail.models import Email, Mailbox
 from app.modules.notifications.models import Notification
+from app.modules.push import service as push
 from app.modules.users.models import User
 from app.worker import HANDLERS
 from tests.ai_fakes import FakeProvider, FakeRegistry, catalog_with_unverified_anthropic, reply
@@ -165,8 +166,15 @@ def test_accepts_a_code_block_and_cleans_the_summary() -> None:
 
 
 def test_only_an_email_that_needs_a_reply_gives_a_notice_without_the_models_words(
-    db: Session, user: User, settings: AiSettings, mailbox: Mailbox, sort: Sort
+    db: Session,
+    user: User,
+    settings: AiSettings,
+    mailbox: Mailbox,
+    sort: Sort,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    announced: list[tuple[object, ...]] = []
+    monkeypatch.setattr(push, "announce", lambda _, *what: announced.append(what))
     add(db, mailbox, 1)
     add(db, mailbox, 2, subject="Dinner")
     add(db, mailbox, 3)
@@ -174,7 +182,9 @@ def test_only_an_email_that_needs_a_reply_gives_a_notice_without_the_models_word
     (job,) = db.scalars(select(Job))
     # Not urgent, whatever the email says: it waits for the end of the quiet hours.
     assert (job.kind, job.urgent, job.user_id) == (mail.JOB_KIND, False, user.id)
+    assert announced == []
     HANDLERS[job.kind](db, job)
+    assert announced == [(user.id, "mail")]  # the phone learns the kind and nothing else
     (notice,) = db.scalars(select(Notification))
     assert notice.kind == "mail"
     assert notice.text == "An urgent email needs a reply. From ana@example.com: “Dinner”"

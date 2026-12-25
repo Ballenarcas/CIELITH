@@ -9,6 +9,7 @@ from app.core.time import user_zone, utcnow
 from app.modules.events.models import Job
 from app.modules.events.service import enqueue
 from app.modules.notifications.service import notify
+from app.modules.push import service as push
 from app.modules.reminders.errors import ReminderNotFoundError
 from app.modules.reminders.models import Reminder
 from app.modules.users.models import User
@@ -76,6 +77,7 @@ def deliver(db: Session, job: Job) -> None:
         return
     reminder.notified_at = utcnow()
     notify(db, reminder.user_id, kind=JOB_KIND, text=reminder.text)
+    push.announce(db, reminder.user_id, "reminder")
 
 
 def local_time(db: Session, user: User, reminder: Reminder) -> datetime:

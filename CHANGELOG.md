@@ -4,6 +4,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-25
+
+An app that tells you things when it is closed, and what your day looks like.
+
+On a homelab with Portainer it installs itself. On your computer, pull, run `docker compose up --build -d` and then `docker compose exec backend alembic upgrade head`: there are two migrations, `0026` and `0027`, which only add a table and two columns. Notifications with the app closed need a new variable, `PUSH_PRIVATE_KEY`; the rest works without it.
+
+### Added
+
+- Install CIELITH as an app on your computer and phone, from the address with HTTPS. Without a connection it opens and says so: no email, task, memory or conversation is stored on the device.
+- Notifications with the app closed, on each device where you turn them on in Settings: a reminder is due, an email needs a reply or a change waits for your approval. They never say who wrote or what it says, and nothing can be approved from them. They need a new variable, `PUSH_PRIVATE_KEY`, and there is a database migration: see the [homelab guide](docs/deployment/HOMELAB.md#notifications-with-the-app-closed).
+- Daily briefing: choose a time in Settings and the bell, and your devices if you turned notifications on, tell you how many tasks, reminders and new emails wait and which tasks are in progress. No model writes it, so it costs nothing. The home page adds what else today has: calendar, reminders and email to answer.
+- Repeating calendar events appear on each of their dates, in the home page and for the assistant. Before, only the first one did.
+- The Email page says when nothing has read your inbox for 15 minutes, instead of only showing an old date, and refreshes itself every minute.
+- Ask the assistant what to do today: it looks at your tasks and their dates, what is in progress, your reminders, your calendar and the email to answer, and recommends a few things in order.
+
+### Changed
+
+- Made for wide 16:9 screens: pages use the whole width instead of a narrow column in the middle. Home and Tasks go in columns, an open email has the list next to it and the reply beside its text, and Settings has two columns. Phones keep one column.
+- Open tasks are grouped: today, later and without a date.
+- Today, in the home page and in Tasks, also shows the tasks in progress, whatever their date.
+- Faster replies: saving a memory takes two calls to the model instead of three, and asking what to do today looks at tasks, reminders, calendar and email in one go. The log of the server says how long each reply took to show its first word.
+- The assistant is told to look for more memories only when the answer needs them, because each search is one more call to the model and makes you wait.
+- New interface icons, from the Solar Linear collection of SVG Repo.
+- The logo and the icons of the app no longer carry a black background.
+- The homelab guide covers a Tailscale container that restarts every few seconds and makes CIELITH slow.
+
+### Security
+
+- Vite 8.3.8 fixes a critical flaw of the development server (CVE-2026-140097). The production web server is nginx and was not affected.
+- A reply of the assistant never loads images: the address of one could carry your data to another server. The production web server already blocked them.
+- Checking an email address takes the same short time whatever is typed.
+
 ## [0.6.0] - 2026-12-25
 
 Memory that brings what is related to your message.

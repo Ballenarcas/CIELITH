@@ -19,7 +19,7 @@ Only the backend, the worker and the optional mail reader, which share one image
 | `main.py` | App factory: logging, error handlers, routers, `/api/v1` prefix |
 | `api/v1/` | HTTP layer only: routing, status codes, and the transaction commit |
 | `api/deps.py` | Auth dependencies: `CurrentUser`, `require_auth`, CSRF and Origin checks |
-| `modules/` | Business logic, framework-independent (`health`, `users`, `auth`, `tasks`, `search`, `conversations`, `memories`, `events`, `notifications`, `reminders`, `mail`, `audit`). Each module owns its `models`, `schemas` (Pydantic), `service` and `errors` |
+| `modules/` | Business logic, framework-independent (`health`, `users`, `auth`, `tasks`, `search`, `conversations`, `memories`, `events`, `notifications`, `push`, `reminders`, `mail`, `briefing`, `audit`). Each module owns its `models`, `schemas` (Pydantic), `service` and `errors` |
 | `worker.py` | The background process: runs the jobs in `HANDLERS`. No model calls |
 | `mail_worker.py` | The process that reads the owner's inbox every 5 minutes and sorts what is new with the background model. A second thread sends the replies the owner approved |
 | `cli.py` | Operator commands (`create-user`, `verify-provider`, `list-jobs`, `retry-job`, `verify-audit`; `seed-demo` and `simulate-event` for the demo) |
@@ -40,7 +40,7 @@ Services only `flush()`; the caller commits once, when the whole operation has s
 
 ### Module dependencies
 
-`users` and `audit` depend on no other module. `auth`, `tasks`, `conversations`, `memories` and `notifications` depend only on `users`; `search` uses `tasks`; `events` uses `notifications`, and `reminders` uses both. `app/ai` sits above the modules (it uses `conversations`, `memories`, `reminders`, `tasks` and `users`), and no module imports `app/ai`. Nothing depends back. Shared helpers live in `core/` or `database/`, never in a feature module.
+`users` and `audit` depend on no other module. `tasks`, `conversations`, `memories` and `notifications` depend only on `users`; `search` uses `tasks`; `events` uses `notifications`; `push` uses `events`; `auth` uses `push`, to delete the device that signs out; `reminders` and `mail` use `events`, `notifications` and `push`; `briefing` uses those and `tasks`. `app/ai` sits above the modules (it uses `conversations`, `memories`, `reminders`, `tasks` and `users`), and no module imports `app/ai`. Nothing depends back. Shared helpers live in `core/` or `database/`, never in a feature module.
 
 ### API routes
 
@@ -64,10 +64,13 @@ All under `/api/v1`; state-changing requests pass the Origin check, and authenti
 | GET | `/conversations/{id}/messages` | cookie | Messages, newest first |
 | POST | `/conversations/{id}/messages/stream` | cookie + CSRF | Send a message and stream the reply (server-sent events) |
 | GET, PATCH | `/ai/settings` | cookie (+ CSRF on PATCH) | Provider, model, effort, budget and limits; provider status without credentials; per-model availability and verification (see [AI_FOUNDATION.md](AI_FOUNDATION.md)) |
-| PATCH | `/settings` | cookie + CSRF | Time zone and quiet hours; `/auth/me` returns the current ones |
+| PATCH | `/settings` | cookie + CSRF | Time zone, quiet hours and time of the daily briefing; `/auth/me` returns the current ones |
 | GET | `/notifications` | cookie | The notices of the bell, unread first (`Page` plus `unread`). The page asks every 30 seconds while it is visible |
 | POST | `/notifications/read` | cookie + CSRF | Mark notices as read: `{"ids": [...]}` |
-| GET | `/mail/status` | cookie | `{"set_up", "checked_at", "last_error"}` of the inbox in use, and `importing`, `import_count` and `import_capped` of its older email |
+| GET | `/briefing` | cookie | What today has besides the tasks: `{items, emails, calendar_failed, calendar_incomplete}`. Reads the calendar each time and never stores it |
+| GET | `/push` | cookie | `{public_key}`: what a browser needs to turn notifications on; null while the server cannot send them |
+| PUT, DELETE | `/push/device` | cookie + CSRF | Turn them on (`{endpoint, p256dh, auth}`) or off for the browser of this session |
+| GET | `/mail/status` | cookie | `{"set_up", "checked_at", "last_error", "stopped"}` of the inbox in use (`stopped`: no error, but nothing has read it for 15 minutes), and `importing`, `import_count` and `import_capped` of its older email |
 | POST | `/mail/import` | cookie + CSRF | Ask the mail process for older email: `{"days": 7 or 30}`. 202 with the status. 409 `no_mailbox` / `import_in_progress` |
 | GET | `/mail/emails` | cookie | Received email, newest first, without its text (`Page`); `category`, `bulk` and `q` (sender and subject) |
 | GET | `/mail/emails/{id}` | cookie | One owned email with its text, `reply_to`, the names of its files (`attachments`), its `draft`, the `files` of the reply, `can_send` and the `replies` already approved |
@@ -118,6 +121,8 @@ Errors use `{"error": {"code", "message"}}`. Only `model_not_verified` (422: the
 | `0023` | `writer_provider` and `writer_model` in `ai_settings` |
 | `0024` | `import_days`, `import_count` and `import_capped` in `mailboxes`, and `imported` in `emails` |
 | `0025` | `reasoning_effort` in `ai_settings` |
+| `0026` | `push_devices` |
+| `0027` | Time of the daily briefing in `user_settings` |
 
 ## Frontend (`apps/frontend/src`)
 
@@ -141,7 +146,7 @@ Routes: `/login`, `/` (dashboard), `/tasks`, `/mail/:emailId?` (received email, 
 
 - The production stack ([HOMELAB.md](../deployment/HOMELAB.md)) saves the database only before each update, on the same disk. Scheduled backups arrive in v0.9.0.
 - The assistant can look up and change your tasks and reminders (every change is shown in the chat and can be undone; deleting, or changing anything after reading the calendar, needs your approval in the chat) and reads the memories you pin and the ones that share words with your message; it saves and edits memories when you state something lasting (shown in the chat and undoable) but cannot delete them, and cannot change settings, and its only network access is the optional calendar. At most 6 changes per message. Its spending figures are estimates, not a guaranteed cap. Details and further limits are in [AI_FOUNDATION.md](AI_FOUNDATION.md).
-- The worker runs one job at a time. Only reminders, email that needs a reply and the simulated events of the demo create jobs. A handler that hangs is not interrupted.
+- The worker runs one job at a time. Only reminders, email that needs a reply, approvals that wait, the daily briefing, notifications for each device and the simulated events of the demo create jobs. A handler that hangs is not interrupted; the only one that waits for the network, which sends notifications, has its own time limit.
 - Email can be read and answered here, but not archived or marked as read, and its text is not searched. Only replies to one address, without a quote of the original or copies, and with 15 MB of files at most. Whether the Sent folder keeps them depends on the provider. What could not be sorted in 2 days, for example because of the daily limit, stays unsorted. One mailbox, with a password (no OAuth, so no Outlook.com), and only its inbox. While the mail server cannot be reached there is no notice, only a line in the log.
 - Tasks have no recurrence, reminders or time-of-day deadlines.
 - Search is substring matching without ranking. Lists inside pages show one page (up to 100 rows) without a "load more" control.

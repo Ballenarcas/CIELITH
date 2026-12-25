@@ -61,7 +61,11 @@ export function ReplyDraft({ email }: { email: EmailDetail }) {
     email.files.length > 0 ||
     (!loadingAi && !canAsk)
 
-  const blocker = useBlocker(unsaved)
+  const blocker = useBlocker(
+    // Searching in the list next to it changes the address, not the email.
+    ({ currentLocation, nextLocation }) =>
+      unsaved && currentLocation.pathname !== nextLocation.pathname,
+  )
   useBeforeUnload((event) => {
     if (unsaved) event.preventDefault()
   })

@@ -14,6 +14,7 @@ from app.modules.events import models as _event_models  # noqa: F401
 from app.modules.mail import models as _mail_models  # noqa: F401
 from app.modules.memories import models as _memory_models  # noqa: F401
 from app.modules.notifications import models as _notification_models  # noqa: F401
+from app.modules.push import models as _push_models  # noqa: F401
 from app.modules.reminders import models as _reminder_models  # noqa: F401
 from app.modules.tasks import models as _task_models  # noqa: F401
 from app.modules.users import models as _user_models  # noqa: F401

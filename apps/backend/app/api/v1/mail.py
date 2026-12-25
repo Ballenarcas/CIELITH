@@ -40,6 +40,7 @@ def _status_out(mailbox: Mailbox) -> MailStatusOut:
             "set_up": True,
             "checked_at": mailbox.checked_at,
             "last_error": mailbox.last_error,
+            "stopped": service.has_stopped(mailbox),
             "importing": mailbox.import_days is not None,
             "import_count": mailbox.import_count,
             "import_capped": mailbox.import_capped,

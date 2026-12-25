@@ -27,3 +27,5 @@ def configure_logging(level: str = "INFO", json_logs: bool = False) -> None:
     root = logging.getLogger()
     root.handlers = [handler]
     root.setLevel(level.upper())
+    # At INFO it writes every address it calls, and the one of a push device is private.
+    logging.getLogger("httpx").setLevel(logging.WARNING)

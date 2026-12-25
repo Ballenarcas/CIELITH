@@ -20,6 +20,7 @@ from app.modules.conversations import models as _conversation_models  # noqa: F4
 from app.modules.mail import models as _mail_models  # noqa: F401
 from app.modules.memories import models as _memory_models  # noqa: F401
 from app.modules.notifications import models as _notification_models  # noqa: F401
+from app.modules.push import models as _push_models  # noqa: F401
 from app.modules.reminders import models as _reminder_models  # noqa: F401
 from app.modules.tasks import models as _task_models  # noqa: F401
 from app.modules.users import models as _user_models  # noqa: F401
@@ -57,6 +58,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     # The calendar link is a credential: tests never read the developer's.
     for key in ("CALENDAR_ICS_URL", "CALENDAR_ICS_USER_EMAIL"):
         monkeypatch.setenv(key, "")
+    monkeypatch.setenv("PUSH_PRIVATE_KEY", "")
     for key in ("IMAP_HOST", "SMTP_HOST", "USERNAME", "PASSWORD", "USER_EMAIL"):
         monkeypatch.setenv(f"MAIL_{key}", "")
     caches = (get_settings, get_login_limiter, get_provider_registry, get_request_limiter)

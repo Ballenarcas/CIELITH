@@ -15,6 +15,7 @@ export const AUTH = {
     locale: 'en-GB',
     quiet_start: null as string | null,
     quiet_end: null as string | null,
+    briefing_at: null as string | null,
   },
   csrf_token: 'csrf-1',
 }
@@ -399,6 +400,7 @@ export function fakeApi(
       set_up: false,
       checked_at: null,
       last_error: null,
+      stopped: false,
       importing: false,
       import_count: null,
       import_capped: false,
@@ -496,8 +498,9 @@ export function fakeApi(
             has(x.title, q) &&
             (!status || x.status === status) &&
             (p.get('open') !== 'true' || x.status !== 'done') &&
-            (!from || (x.due_date !== null && x.due_date >= from)) &&
-            (!to || (x.due_date !== null && x.due_date <= to)),
+            ((p.get('or_in_progress') === 'true' && x.status === 'in_progress') ||
+              ((!from || (x.due_date !== null && x.due_date >= from)) &&
+                (!to || (x.due_date !== null && x.due_date <= to)))),
         ),
         url,
       )
@@ -705,6 +708,10 @@ export function fakeApi(
       const items = db.notifications
       const unread = items.filter((n) => n.read_at === null).length
       return Promise.resolve(json({ items, total: items.length, unread, limit: 20, offset: 0 }))
+    }
+    if (call.path === '/briefing') {
+      const empty = { items: [], emails: 0, calendar_failed: false, calendar_incomplete: false }
+      return Promise.resolve(json(empty))
     }
     if (call.path === '/health') return Promise.resolve(json({ status: 'ok', database: 'up' }))
     if (call.path === '/search') return Promise.resolve(search(url.searchParams.get('q') ?? ''))

@@ -10,6 +10,7 @@ const READ: MailStatus = {
   set_up: true,
   checked_at: '2026-12-22T09:00:00Z',
   last_error: null,
+  stopped: false,
   importing: false,
   import_count: null,
   import_capped: false,
@@ -116,6 +117,15 @@ describe('email page', () => {
     )
   })
 
+  it('says when nothing reads the inbox any more', async () => {
+    fakeApi({ mailStatus: { ...READ, stopped: true } })
+    renderApp('/mail')
+    expect(await screen.findByRole('alert', {}, { timeout: 10_000 })).toHaveTextContent(
+      /New email is not arriving.*“mail” container.*Last read/,
+    )
+    expect(screen.getAllByText(/Last read/)).toHaveLength(1)
+  })
+
   it('imports older email, shows it as it arrives and says if some is left', async () => {
     const emails = [email({ subject: 'New' })]
     const api = fakeApi({ mailStatus: READ, emails })
@@ -218,6 +228,30 @@ describe('email page', () => {
     await userEvent.click(screen.getByRole('link', { name: 'All email' }))
     await press('Leave')
     await waitFor(() => expect(router.state.location.pathname).toBe('/mail'))
+  })
+
+  it('keeps the list next to the open email, and searching there leaves the draft alone', async () => {
+    const [one, two] = [email({ subject: 'Dinner' }), email({ subject: 'Invoice' })]
+    fakeApi({ mailStatus: READ, emails: [one, two] })
+    const router = renderApp(`/mail/${one.id}`)
+    await userEvent.type(await draft(), 'By hand')
+    expect(await screen.findByRole('link', { name: /Dinner/ })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search email' }), 'inv')
+    await waitFor(() =>
+      expect(screen.queryByRole('link', { name: /Dinner/ })).not.toBeInTheDocument(),
+    )
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(await draft()).toHaveValue('By hand')
+
+    await userEvent.click(screen.getByRole('link', { name: /Invoice/ }))
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Leave without saving?')
+    await press('Leave')
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/mail/${two.id}`))
+    expect(router.state.location.search).toBe('?q=inv')
   })
 
   it('can be written by hand without a model or once the text was erased', async () => {

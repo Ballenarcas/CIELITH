@@ -1,6 +1,6 @@
-import { Plus } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 
+import { Plus } from '@/components/ui/icons'
 import { cn } from '@/lib/utils'
 
 import { useCreateTask } from './useTasks'

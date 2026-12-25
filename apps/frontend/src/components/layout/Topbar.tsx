@@ -1,5 +1,4 @@
-import { Menu, Search } from 'lucide-react'
-
+import { Menu, Search } from '@/components/ui/icons'
 import { NotificationBell } from '@/features/notifications/NotificationBell'
 
 interface TopbarProps {
@@ -17,7 +16,7 @@ export function Topbar({
 }: TopbarProps) {
   return (
     <header className="sticky top-0 z-30 border-border bg-background max-lg:border-b">
-      <div className="mx-auto flex h-14 max-w-5xl items-center gap-2 px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-14 max-w-[105rem] items-center gap-2 px-4 sm:px-6 lg:px-8">
         <button
           type="button"
           onClick={onOpenNavigation}

@@ -8,7 +8,7 @@ from typing import NamedTuple
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session, defer
 
-from app.core.time import utcnow
+from app.core.time import as_utc, utcnow
 from app.database.query import contains
 from app.modules.events.models import Job
 from app.modules.events.service import enqueue
@@ -22,6 +22,7 @@ from app.modules.mail.imap import Fetched, Inbox, MailError
 from app.modules.mail.models import Draft, DraftFile, Email, Mailbox, Reply
 from app.modules.mail.parsing import parse
 from app.modules.notifications.service import notify
+from app.modules.push import service as push
 from app.modules.users.models import User
 from app.modules.users.service import normalize_email, scope_to_owner
 
@@ -34,6 +35,8 @@ JOB_KIND = "mail_notice"
 TEXT_KEPT = timedelta(days=30)
 # Older email is not sorted: a model chosen today must not announce last week's.
 SORTED_WITHIN = timedelta(days=2)
+# Three checks of `app.mail_worker` in a row that did not happen.
+STOPPED_AFTER = timedelta(minutes=15)
 # In one import. Asking again brings the next ones.
 IMPORT_MAX = 500
 
@@ -325,6 +328,7 @@ def deliver_notice(db: Session, job: Job) -> None:
     sender = email.from_address[:150] or "an unknown sender"
     text = f"{needs}. From {sender}: “{email.subject[:200] or '(no subject)'}”"
     notify(db, email.user_id, kind=NOTICE_KIND, text=text)
+    push.announce(db, email.user_id, "mail")
 
 
 def current_mailbox(db: Session, user: User) -> Mailbox | None:
@@ -333,6 +337,12 @@ def current_mailbox(db: Session, user: User) -> Mailbox | None:
     stmt = scope_to_owner(select(Mailbox), Mailbox.user_id, user).order_by(last_used.desc())
     mailbox: Mailbox | None = db.scalar(stmt.limit(1))
     return mailbox
+
+
+def has_stopped(mailbox: Mailbox) -> bool:
+    """Only this tells the owner: a process that is not running cannot report it."""
+    last_sign = as_utc(mailbox.checked_at or mailbox.created_at)
+    return mailbox.last_error is None and last_sign < utcnow() - STOPPED_AFTER
 
 
 def sender_for(db: Session, user: User, email: Email) -> str | None:

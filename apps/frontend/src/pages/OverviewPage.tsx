@@ -1,9 +1,10 @@
-import { ArrowRight, MessageSquare, Sunrise } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import { buttonVariants } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { ArrowRight, MessageSquare, Sunrise } from '@/components/ui/icons'
+import { AlsoToday } from '@/features/briefing/AlsoToday'
 import { useCurrentUser } from '@/features/auth/useAuth'
 import { StatusIndicator } from '@/features/health/StatusIndicator'
 import { QuickAddTask } from '@/features/tasks/QuickAddTask'
@@ -65,9 +66,9 @@ export function OverviewPage() {
   const timezone = data?.settings.timezone
   const today = todayIn(timezone)
 
-  const focusParams = { open: true, due_to: today, limit: 8 }
+  const focusParams = { open: true, due_to: today, or_in_progress: true, limit: 8 }
   const upcomingParams = {
-    open: true,
+    status: 'todo' as const, // those in progress are already in Today
     due_from: addDays(today, 1),
     due_to: addDays(today, 7),
     limit: 6,
@@ -79,7 +80,7 @@ export function OverviewPage() {
     due === undefined
       ? 'Here is where things stand.'
       : due === 0
-        ? 'Nothing is due today. A good day to get ahead.'
+        ? 'Nothing is due or in progress. A good day to get ahead.'
         : `${due} ${due === 1 ? 'task needs' : 'tasks need'} your attention today.`
 
   return (
@@ -101,7 +102,8 @@ export function OverviewPage() {
         </Link>
       </header>
 
-      <div className="grid items-start gap-10 lg:grid-cols-2 lg:gap-12">
+      {/* One column per block on a wide screen; two when nothing else is on today. */}
+      <div className="grid items-start gap-10 lg:grid-cols-2 lg:gap-12 2xl:auto-cols-fr 2xl:grid-flow-col 2xl:grid-cols-none">
         <Panel id="focus-heading" title="Today" to="/tasks?view=today" linkLabel="All tasks">
           <QuickAddTask
             defaults={{ due_date: today }}
@@ -110,30 +112,33 @@ export function OverviewPage() {
           />
           <TaskList
             params={focusParams}
-            label="Due today or overdue"
+            label="Due today, overdue or in progress"
             empty={
               <EmptyState
                 icon={Sunrise}
                 title="You are clear for today"
-                description="Overdue tasks and tasks due today appear here."
+                description="Overdue tasks, those due today and those in progress appear here."
                 className="py-4"
               />
             }
           />
         </Panel>
 
-        <Panel
-          id="upcoming-heading"
-          title="Next 7 days"
-          to="/tasks?view=upcoming"
-          linkLabel="Upcoming"
-        >
-          <TaskList
-            params={upcomingParams}
-            label="Due in the next 7 days"
-            empty={quiet('Nothing scheduled for the coming week.')}
-          />
-        </Panel>
+        <div className="flex flex-col gap-10 2xl:contents">
+          <AlsoToday />
+          <Panel
+            id="upcoming-heading"
+            title="Next 7 days"
+            to="/tasks?view=upcoming"
+            linkLabel="Upcoming"
+          >
+            <TaskList
+              params={upcomingParams}
+              label="Due in the next 7 days"
+              empty={quiet('Nothing scheduled for the coming week.')}
+            />
+          </Panel>
+        </div>
       </div>
     </div>
   )

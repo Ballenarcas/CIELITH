@@ -2,7 +2,7 @@ import uuid
 from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import case, func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.time import utcnow
@@ -30,6 +30,7 @@ def list_tasks(
     open_only: bool = False,
     due_from: date | None = None,
     due_to: date | None = None,
+    or_in_progress: bool = False,
     search: str | None = None,
     limit: int,
     offset: int,
@@ -38,17 +39,22 @@ def list_tasks(
 
     Open tasks come first, ordered by due date (undated last), then priority, then
     newest. Completed tasks follow, most recently completed first. `due_from`/`due_to`
-    are inclusive and exclude undated tasks.
+    are inclusive and exclude undated tasks. `or_in_progress` adds to them the tasks that are
+    in progress, whatever their date.
     """
     stmt = scope_to_owner(select(Task), Task.user_id, user)
     if status is not None:
         stmt = stmt.where(Task.status == status.value)
     if open_only:
         stmt = stmt.where(Task.status != _DONE)
+    due = []
     if due_from is not None:
-        stmt = stmt.where(Task.due_date >= due_from)
+        due.append(Task.due_date >= due_from)
     if due_to is not None:
-        stmt = stmt.where(Task.due_date <= due_to)
+        due.append(Task.due_date <= due_to)
+    if due:
+        started = Task.status == TaskStatus.IN_PROGRESS.value
+        stmt = stmt.where(or_(and_(*due), started) if or_in_progress else and_(*due))
     if search:
         stmt = stmt.where(contains(Task.title, search))
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0

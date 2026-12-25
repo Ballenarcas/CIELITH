@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 from app.modules.users.models import User, UserSettings
 from app.modules.users.passwords import hash_password, validate_new_password
 
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# No dot before the first one of the domain: with only one way to match, it takes linear time.
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s.]+\.[^@\s]+$")
 
 
 class UserExistsError(Exception):

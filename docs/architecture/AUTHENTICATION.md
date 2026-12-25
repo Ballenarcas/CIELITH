@@ -36,7 +36,7 @@ Errors use the standard envelope. Codes: `invalid_credentials` (401, the same me
 2. **Login**: the rate limiter is checked, then the password is verified (a dummy hash is verified for unknown emails so timing does not reveal them). On success the backend generates a 256-bit random token and a separate CSRF token. Only `SHA-256(token)` is stored in `sessions.token_hash`. The raw token is sent once, in a `Set-Cookie` header. Hashes that need an upgrade are re-hashed on login. Rows expired for more than a day are purged.
 3. **Each request**: the cookie is hashed and looked up. It is accepted only if the session is not revoked, `expires_at` is in the future, `last_seen_at` plus the idle timeout is in the future, and the user is active. `last_seen_at` is refreshed at most once a minute, except by `GET /notifications`: the page repeats it by itself, so it is not activity.
 4. **Expiry**: absolute (`SESSION_TTL_MINUTES`) and idle (`SESSION_IDLE_TIMEOUT_MINUTES`). Expiry is not extended by activity beyond the absolute limit.
-5. **Logout**: `sessions.revoked_at` is set, so a replayed copy of the cookie stops working immediately; the cookie is cleared in the browser.
+5. **Logout**: `sessions.revoked_at` is set, so a replayed copy of the cookie stops working immediately; the device stops getting notifications; the cookie is cleared in the browser.
 6. **Deactivation**: setting `users.is_active = false` invalidates all of that user's sessions on their next request.
 
 ## Cookie

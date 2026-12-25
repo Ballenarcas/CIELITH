@@ -21,6 +21,9 @@
   --color-warning: #e5b863;
   --color-danger: #ef646b;
 
+  /* A 1920 px screen without zoom: room for two columns of text next to a list */
+  --breakpoint-3xl: 106rem;
+
   /* Typography — local system stacks only (no third-party font requests) */
   --font-sans: 'Inter', 'Segoe UI Variable', 'Segoe UI', ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, 'Cascadia Code', 'JetBrains Mono', Menlo, Consolas, monospace;
@@ -102,11 +105,6 @@
   :is(button, select, summary, [type='checkbox'], [type='radio']):not(:disabled),
   label:has(:is([type='checkbox'], [type='radio']):not(:disabled)) {
     cursor: pointer;
-  }
-
-  /* Unified icon stroke across the whole app. */
-  .lucide {
-    stroke-width: 1.5;
   }
 
   ::selection {

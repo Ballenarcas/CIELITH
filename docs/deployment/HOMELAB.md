@@ -27,6 +27,8 @@ The `deploy` branch and the images appear with the first version tag after v0.5.
 
 Do not use `tailscale funnel`: it would publish CIELITH to the internet.
 
+Once the stack of step 3 is running, you can install CIELITH as an app on each device. On a computer, use the install button in the address bar of Chrome or Edge. On Android, Chrome menu > Install app. On iPhone and iPad, Safari > Share > Add to Home Screen, and sign in again there. It still needs Tailscale and the server: without them it only says that it cannot reach it.
+
 ## 3. The stack in Portainer
 
 Stacks > Add stack > Repository:
@@ -46,7 +48,10 @@ Environment variables:
 | `POSTGRES_PASSWORD` | A new one, long and random. It cannot be changed here alone afterwards |
 | `ALLOWED_ORIGINS` | The address of step 2, without a final `/` |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | The ones you use |
+| `PUSH_PRIVATE_KEY` | For notifications with the app closed: see [below](#notifications-with-the-app-closed) |
 | `MAIL_REPLICAS` | `1` to read your email, with the `MAIL_` variables of [.env.example](../../.env.example) |
+
+Some go together, and nothing starts with only a part of them: `MAIL_IMAP_HOST`, `MAIL_USERNAME`, `MAIL_PASSWORD` and `MAIL_USER_EMAIL` on one side, `CALENDAR_ICS_URL` and `CALENDAR_ICS_USER_EMAIL` on the other. The last one of each is the email of your account in CIELITH.
 
 The rest of [.env.example](../../.env.example) works too, except `POSTGRES_DB`, `POSTGRES_USER`, `TRUSTED_PROXY_IPS`, `COMPOSE_PROFILES` and the ports. `CIELITH_PORT` (8420) and `CIELITH_SUBNET` (`172.30.77.0/24`) change the port and the internal network if something else uses them.
 
@@ -73,6 +78,16 @@ To bring the data of another computer, both must run the same version:
    docker start cielith-backend-1 cielith-worker-1 cielith-mail-1
    ```
 
+## Notifications with the app closed
+
+They are optional and off until you do this:
+
+1. Open a console in the `backend` container and run `python -m app.cli create-push-key`. Put what it prints in the stack as `PUSH_PRIVATE_KEY` and update the stack.
+2. On each device, open CIELITH, go to Settings > Notifications on this device and choose Turn on. On iPhone and iPad (iOS 16.4 or later), only the app added to the Home Screen offers it.
+3. To try it, ask the assistant to remind you of something in two minutes and close the app.
+
+They travel through the push service of the browser's maker (Google, Mozilla, Apple or Microsoft), so the server needs to reach the internet. The device gets them without Tailscale, but opening one needs it. Signing out turns them off on that device. If you change the key, turn them on again on each one.
+
 ## Updates
 
 Publishing a version tag is what updates the server: GitHub runs all the checks, publishes the images and moves the `deploy` branch. Portainer then downloads them, saves a copy of the database, applies the migrations and starts the new version. CIELITH is not available for some seconds.
@@ -94,6 +109,8 @@ Publishing a version tag is what updates the server: GitHub runs all the checks,
 | `password authentication failed` in `backup` | `POSTGRES_PASSWORD` is not the one the database was created with |
 | The address does not open on one device | Tailscale is not installed or not connected there |
 | The address opens nowhere, with a certificate error | Compare it with `tailscale serve status`. If your private network changed its name, `serve` keeps the old one: `tailscale serve reset` removes every address of the server, then create them again |
+| Everything works, but some clicks take many seconds | Look for `listen tcp 0.0.0.0:5252: bind: address already in use` in the log of the Tailscale container. Packages that also start its web panel, such as the one for CasaOS, can restart every 10 seconds because Tailscale already uses that port. In the Tailscale admin console, under Access controls, add `{"target": ["*"], "attr": ["disable-web-client"]}` to `nodeAttrs`: it only turns off Tailscale's own panel on your private network |
+| Notifications do not arrive | Look in the log of `worker` for `push service`. If there is nothing, look at the notification settings of the phone or computer, and whether it saves battery for the browser |
 | The page opens but you cannot sign in | `ALLOWED_ORIGINS` is not exactly the address in the browser |
 
 ## Copies

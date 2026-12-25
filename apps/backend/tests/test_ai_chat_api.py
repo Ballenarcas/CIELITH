@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import re
 import uuid
 from contextlib import nullcontext
@@ -1311,6 +1312,42 @@ def test_a_stored_effort_the_catalog_no_longer_offers_uses_the_default(
     db.flush()
     send(client, csrf, conversation)
     assert provider.requests[-1].reasoning_effort == "medium"
+
+
+# --- speed ---------------------------------------------------------------------------
+
+
+def test_what_to_do_today_needs_one_round_of_tools(
+    client: TestClient, csrf: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The prompt asks for these at once: one refused would cost one more call to the model.
+    monkeypatch.setattr("app.ai.orchestrator.calendar_enabled", lambda user: True)
+    monkeypatch.setattr("app.ai.orchestrator.email_enabled", lambda db, user: True)
+    names = ("list_tasks", "list_reminders", "list_calendar_events", "list_emails")
+    provider = FakeProvider(calls=[ask_tools(*((name, "{}") for name in names)), reply("Rest.")])
+    use(client, provider)
+    events(send(client, csrf, new_conversation(client, csrf), "What do I do today?"))
+
+    assert {*names} <= {tool.name for tool in provider.requests[0].tools}
+    results = provider.requests[1].tool_rounds[0].results
+    assert len(results) == len(names)
+    assert not any("per step" in result.output for result in results)
+
+
+def test_the_log_says_where_the_time_went_and_nothing_of_the_reply(
+    client: TestClient, csrf: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = FakeProvider(calls=[ask_tools(("list_tasks", "{}")), reply("Secret answer")])
+    use(client, provider)
+    with caplog.at_level(logging.INFO, logger="app.ai.orchestrator"):
+        events(send(client, csrf, new_conversation(client, csrf), "Secret question"))
+    [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Reply ")]
+    assert re.fullmatch(
+        r"Reply completed: first word \d+ ms, total \d+ ms, "
+        r"model calls \[\d+, \d+\] ms, tools \d+ ms",
+        line,
+    )
+    assert "Secret" not in caplog.text
 
 
 # --- prompt caching ------------------------------------------------------------------

@@ -1,10 +1,10 @@
-import { AlertTriangle } from 'lucide-react'
 import { useEffect } from 'react'
 import { useRouteError } from 'react-router-dom'
 
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { AlertTriangle } from '@/components/ui/icons'
 
 /** Shown instead of React Router's default crash screen when a route fails to render. */
 export function RouteErrorPage() {

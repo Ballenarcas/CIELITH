@@ -20,7 +20,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from datetime import UTC, date, timedelta, tzinfo
 from typing import Annotated, Any, NamedTuple, Self, get_args
 
 from pydantic import (
@@ -64,7 +64,9 @@ logger = logging.getLogger(__name__)
 
 # Provider calls per turn are at most MAX_TOOL_ROUNDS + 1: the budget check covers them all.
 MAX_TOOL_ROUNDS = 2
-MAX_CALLS_PER_ROUND = 3
+# Four, so that tasks, reminders, calendar and email fit in one round: another round is one more
+# call to the model, and the owner waits for it.
+MAX_CALLS_PER_ROUND = 4
 RESULT_MAX_CHARS = 8000
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 50
@@ -140,12 +142,6 @@ def _list_tasks(db: Session, user: User, args: ListTasksArgs) -> str:
     return _fit("tasks", [_task(t) for t in items], total)
 
 
-def _local(value: date | datetime, zone: tzinfo) -> datetime:
-    if isinstance(value, datetime):
-        return value.astimezone(zone)
-    return datetime.combine(value, time.min, tzinfo=zone)
-
-
 def _list_calendar_events(db: Session, user: User, args: ListCalendarArgs) -> str:
     timezone = get_settings_for(db, user.id).timezone
     zone, _ = user_zone(timezone)
@@ -162,36 +158,29 @@ def _list_calendar_events(db: Session, user: User, args: ListCalendarArgs) -> st
 
     events, unreadable = calendar.read_events(get_settings().calendar_ics_url.split(), zone)
     needle = args.q.casefold() if args.q else None
-    found: list[tuple[tuple[datetime, int, str], dict[str, Any]]] = []
-    for event in events:
-        try:
-            start = _local(event.start, zone)
-            first = start.date()
-            end = _local(event.end, zone)
-            last = max(end.date() - timedelta(days=1) if event.all_day else end.date(), first)
-        except (OverflowError, ValueError):
-            continue  # an event at the edge of the calendar: skip it, keep the listing
-        if first > date_to or last < date_from:
-            continue
+    rows = []
+    for start, end, event in calendar.between(events, zone, date_from, date_to):
         if needle and not any(
             needle in (text or "").casefold()
             for text in (event.title, event.location, event.description)
         ):
             continue
         fmt = "%Y-%m-%d" if event.all_day else "%Y-%m-%dT%H:%M"
-        row = {
-            "title": event.title,
-            "start": start.strftime(fmt),
-            "end": last.isoformat() if event.all_day else end.strftime(fmt),
-            "all_day": event.all_day,
-            "location": event.location,
-            "description": _short(event.description),
-            "recurring": event.recurring,
-        }
-        found.append(((start, 0 if event.all_day else 1, event.title), row))
-    found.sort(key=lambda item: item[0])
-    extra = {"unreadable_calendars": unreadable} if unreadable else {}
-    return _fit("events", [row for _, row in found[: args.limit]], total=len(found), **extra)
+        rows.append(
+            {
+                "title": event.title,
+                "start": start.strftime(fmt),
+                "end": end.strftime(fmt),
+                "all_day": event.all_day,
+                "location": event.location,
+                "description": _short(event.description),
+                "recurring": event.recurring,
+            }
+        )
+    incomplete = sum(event.incomplete for event in events)
+    problems = {"unreadable_calendars": unreadable, "incomplete_events": incomplete}
+    extra = {name: number for name, number in problems.items() if number}
+    return _fit("events", rows[: args.limit], total=len(rows), **extra)
 
 
 class ListEmailsArgs(_ListArgs):
@@ -697,8 +686,9 @@ _CALENDAR_SPEC = _Tool(
         description=(
             "List events from the user's calendars that fall in a date range, "
             "earliest first. Read-only. Times are in the user's time zone. A recurring event "
-            "is shown only at its first date (recurring: true). If unreadable_calendars is "
-            "present, that many calendars failed: say the list may be incomplete."
+            "is shown on each of its dates (recurring: true). If unreadable_calendars or "
+            "incomplete_events is present, that many calendars failed or recurring events "
+            "could not be worked out: say the list may be incomplete."
         ),
         parameters=_schema(
             {

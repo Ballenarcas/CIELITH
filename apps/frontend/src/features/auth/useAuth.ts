@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import { useEffect } from 'react'
 
 import { setUnauthorizedHandler } from '@/api/client'
+import { forgetPushAddress } from '@/features/notifications/push'
 
 import {
   fetchMe,
@@ -88,6 +89,7 @@ export function useLogout() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: logout,
+    onSuccess: forgetPushAddress,
     onSettled: () => {
       // Drop everything cached for the previous user, except auth state itself.
       client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'auth' })

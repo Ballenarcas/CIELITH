@@ -45,7 +45,12 @@ def test_only_one_initial_user(db: Session, user: User) -> None:
 
 @pytest.mark.parametrize(
     ("email", "password", "name"),
-    [("not-an-email", PASSWORD, "A"), (EMAIL, "short", "A"), (EMAIL, PASSWORD, "  ")],
+    [
+        ("not-an-email", PASSWORD, "A"),
+        ("a@.example.com", PASSWORD, "A"),
+        (EMAIL, "short", "A"),
+        (EMAIL, PASSWORD, "  "),
+    ],
 )
 def test_create_user_validates_input(db: Session, email: str, password: str, name: str) -> None:
     with pytest.raises(ValueError):  # noqa: PT011

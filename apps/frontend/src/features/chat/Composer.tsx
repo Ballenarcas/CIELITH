@@ -1,6 +1,6 @@
-import { ArrowUp, Square } from 'lucide-react'
 import { useState, type FormEvent, type KeyboardEvent } from 'react'
 
+import { ArrowUp, Square } from '@/components/ui/icons'
 import { cn } from '@/lib/utils'
 
 import { MESSAGE_MAX_LENGTH } from './api'
@@ -43,7 +43,7 @@ export function Composer({
   }
 
   return (
-    <form onSubmit={(event) => void submit(event)} className="pt-2">
+    <form onSubmit={(event) => void submit(event)} className="mx-auto w-full max-w-3xl pt-2">
       <div
         className={cn(
           'flex items-end gap-2 rounded-xl border border-border bg-surface px-3 py-2 transition-colors focus-within:border-accent',

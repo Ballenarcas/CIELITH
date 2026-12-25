@@ -1,3 +1,9 @@
+import { useEffect, useRef, useState, type FocusEvent, type FormEvent } from 'react'
+import { Link, NavLink, useNavigate, useParams } from 'react-router-dom'
+
+import { ApiError } from '@/api/client'
+import { Button, buttonVariants } from '@/components/ui/Button'
+import { Dialog } from '@/components/ui/Dialog'
 import {
   AlertTriangle,
   ArrowDown,
@@ -5,13 +11,7 @@ import {
   MessageSquarePlus,
   Pencil,
   Trash2,
-} from 'lucide-react'
-import { useEffect, useRef, useState, type FocusEvent, type FormEvent } from 'react'
-import { Link, NavLink, useNavigate, useParams } from 'react-router-dom'
-
-import { ApiError } from '@/api/client'
-import { Button, buttonVariants } from '@/components/ui/Button'
-import { Dialog } from '@/components/ui/Dialog'
+} from '@/components/ui/icons'
 import { Input } from '@/components/ui/Input'
 import { formatEur, unavailableReasonText } from '@/features/ai/api'
 import { ModelPicker } from '@/features/ai/ModelPicker'

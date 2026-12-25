@@ -172,6 +172,30 @@ def test_list_filters_and_order(client: TestClient, csrf: str, db: Session, user
         assert client.get(URL, params=bad).status_code == 422
 
 
+def test_the_tasks_in_progress_can_join_a_range_of_dates(
+    client: TestClient, csrf: str, db: Session, user: User
+) -> None:
+    for title, status, due in (
+        ("today", "todo", date(2026, 12, 26)),
+        ("started, no date", "in_progress", None),
+        ("started, later", "in_progress", date(2027, 1, 9)),
+        ("later", "todo", date(2027, 1, 9)),
+        ("undated", "todo", None),
+        ("done", "done", date(2026, 12, 26)),
+    ):
+        made = service.create_task(db, user, title=title, due_date=due)
+        service.update_task(db, user, made.id, {"status": status})
+    db.commit()
+    query = {"open": "true", "due_to": "2026-12-26"}
+
+    def titles(**more: str) -> list[str]:
+        res = client.get("/api/v1/tasks", params=query | more)
+        return [task["title"] for task in res.json()["items"]]
+
+    assert titles() == ["today"]
+    assert titles(or_in_progress="true") == ["today", "started, later", "started, no date"]
+
+
 def test_service_rejects_non_updatable_fields(db: Session, user: User) -> None:
     task = service.create_task(db, user, title="A")
     with pytest.raises(ValueError, match="completed_at"):

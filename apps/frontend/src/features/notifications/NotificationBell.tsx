@@ -1,18 +1,19 @@
-import { Bell } from 'lucide-react'
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/Button'
 import { Dialog } from '@/components/ui/Dialog'
+import { Bell } from '@/components/ui/icons'
 import { useCurrentUser } from '@/features/auth/useAuth'
 import { formatDateTime } from '@/lib/dates'
 
-import { useMarkNotificationsRead, useNotifications } from './useNotifications'
+import { useMarkNotificationsRead, useNotifications, usePush } from './useNotifications'
 
 export function NotificationBell() {
   const [open, setOpen] = useState(false)
   const { data: auth } = useCurrentUser()
   const { data, isError } = useNotifications()
   const markRead = useMarkNotificationsRead()
+  usePush() // here because the bell is on every page
   const items = data?.items ?? []
   const unread = data?.unread ?? 0
   const unreadIds = items.filter((item) => item.read_at === null).map((item) => item.id)

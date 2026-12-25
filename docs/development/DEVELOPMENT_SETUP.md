@@ -25,6 +25,7 @@ Copy `.env.example` to `.env` at the repo root (`Copy-Item .env.example .env` in
 | `TRUSTED_PROXY_IPS` | empty | IPs/CIDRs of your reverse proxy whose `X-Forwarded-For` is trusted. Empty trusts nothing. See [SECURITY.md](../architecture/SECURITY.md) |
 | `CIELITH_BOOTSTRAP_PASSWORD` | unset | Optional, read only by `create-user` (prefer the hidden prompt) |
 | `CALENDAR_ICS_URL` / `CALENDAR_ICS_USER_EMAIL` | empty | Optional iCal calendar for the assistant (see below). Both are required together; empty is off |
+| `PUSH_PRIVATE_KEY` | empty | Optional: signs the notifications that arrive with the app closed. Made with `python -m app.cli create-push-key`; empty is off. They need the built frontend and HTTPS or `localhost`, so not `pnpm dev` |
 | `MAIL_IMAP_HOST` / `MAIL_IMAP_PORT` / `MAIL_USERNAME` / `MAIL_PASSWORD` / `MAIL_USER_EMAIL` | empty (port `993`) | Optional inbox to read (see below). All but the port are required together; empty is off |
 | `MAIL_SMTP_HOST` / `MAIL_SMTP_PORT` | empty / `465` | Optional: also sends the replies you approve. Port 465 starts encrypted; any other must offer STARTTLS |
 | `COMPOSE_PROFILES` | unset | `mail` also starts the `mail` service |

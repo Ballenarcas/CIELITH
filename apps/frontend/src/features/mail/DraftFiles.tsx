@@ -1,7 +1,7 @@
-import { Paperclip, X } from 'lucide-react'
 import { useRef } from 'react'
 
 import { Button } from '@/components/ui/Button'
+import { Paperclip, X } from '@/components/ui/icons'
 
 import { FILES_MAX_BYTES, formatSize, type DraftFile } from './api'
 

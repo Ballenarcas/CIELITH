@@ -1,4 +1,3 @@
-import { AlertTriangle, Brain, Search, SearchX } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
@@ -6,6 +5,7 @@ import { Button, buttonVariants } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { Dialog } from '@/components/ui/Dialog'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { AlertTriangle, Brain, Search, SearchX } from '@/components/ui/icons'
 import { Input } from '@/components/ui/Input'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { Textarea } from '@/components/ui/Textarea'
@@ -34,84 +34,88 @@ export function MemoryPage() {
         description="Pinned memories are sent with every message; the others, only when they share words with yours. The assistant can save and edit them too, and you can undo it from the chat."
       />
 
-      <NewMemoryForm />
+      <div className="grid items-start gap-6 xl:grid-cols-[24rem_minmax(0,1fr)] xl:gap-12">
+        <NewMemoryForm />
 
-      {(q || (data && data.total > 0)) && (
-        <div className="relative w-full sm:max-w-xs">
-          <Search
-            aria-hidden
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-subtle"
-          />
-          <Input
-            type="search"
-            aria-label="Search memories"
-            placeholder="Search memories"
-            maxLength={200}
-            value={q}
-            onChange={(e) => setQuery(e.target.value)}
-            className="pl-9"
-          />
-        </div>
-      )}
-
-      {memories.isPending ? (
-        <p role="status" className="text-sm text-subtle">
-          Loading memories…
-        </p>
-      ) : memories.isError && !data ? (
-        <Card className="p-6">
-          <EmptyState
-            icon={AlertTriangle}
-            title="Memories could not be loaded"
-            description="Check your connection and try again."
-            action={
-              <Button variant="secondary" size="sm" onClick={() => void memories.refetch()}>
-                Retry
-              </Button>
-            }
-          />
-        </Card>
-      ) : data && data.items.length === 0 ? (
-        <Card className="p-6 sm:p-8">
-          {search ? (
-            <EmptyState
-              icon={SearchX}
-              title="No matching memories"
-              description="Nothing you saved matches that search."
-              action={
-                <Button variant="secondary" size="sm" onClick={() => setQuery('')}>
-                  Clear search
-                </Button>
-              }
-            />
-          ) : (
-            <EmptyState
-              icon={Brain}
-              title="No memories yet"
-              description="Add facts and preferences the assistant should keep in mind, or save a chat message with “Save to memory”."
-            />
+        <div className="flex min-w-0 flex-col gap-6">
+          {(q || (data && data.total > 0)) && (
+            <div className="relative w-full sm:max-w-xs">
+              <Search
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-subtle"
+              />
+              <Input
+                type="search"
+                aria-label="Search memories"
+                placeholder="Search memories"
+                maxLength={200}
+                value={q}
+                onChange={(e) => setQuery(e.target.value)}
+                className="pl-9"
+              />
+            </div>
           )}
-        </Card>
-      ) : data ? (
-        <>
-          <ul
-            aria-label="Memories"
-            className={cn(
-              'divide-y divide-border border-y border-border',
-              memories.isPlaceholderData && 'opacity-60',
-            )}
-          >
-            {data.items.map((memory) => (
-              <MemoryItem key={memory.id} memory={memory} />
-            ))}
-          </ul>
-          {data.total > data.items.length && (
-            <p className="text-xs text-subtle">
-              Showing {data.items.length} of {data.total}. Use search to narrow the list.
+
+          {memories.isPending ? (
+            <p role="status" className="text-sm text-subtle">
+              Loading memories…
             </p>
-          )}
-        </>
-      ) : null}
+          ) : memories.isError && !data ? (
+            <Card className="p-6">
+              <EmptyState
+                icon={AlertTriangle}
+                title="Memories could not be loaded"
+                description="Check your connection and try again."
+                action={
+                  <Button variant="secondary" size="sm" onClick={() => void memories.refetch()}>
+                    Retry
+                  </Button>
+                }
+              />
+            </Card>
+          ) : data && data.items.length === 0 ? (
+            <Card className="p-6 sm:p-8">
+              {search ? (
+                <EmptyState
+                  icon={SearchX}
+                  title="No matching memories"
+                  description="Nothing you saved matches that search."
+                  action={
+                    <Button variant="secondary" size="sm" onClick={() => setQuery('')}>
+                      Clear search
+                    </Button>
+                  }
+                />
+              ) : (
+                <EmptyState
+                  icon={Brain}
+                  title="No memories yet"
+                  description="Add facts and preferences the assistant should keep in mind, or save a chat message with “Save to memory”."
+                />
+              )}
+            </Card>
+          ) : data ? (
+            <>
+              <ul
+                aria-label="Memories"
+                className={cn(
+                  'divide-y divide-border border-y border-border',
+                  memories.isPlaceholderData && 'opacity-60',
+                )}
+              >
+                {data.items.map((memory) => (
+                  <MemoryItem key={memory.id} memory={memory} />
+                ))}
+              </ul>
+              {data.total > data.items.length && (
+                <p className="text-xs text-subtle">
+                  Showing {data.items.length} of {data.total}. Use search to narrow the list.
+                </p>
+              )}
+            </>
+          ) : null}
+        </div>
+      </div>
     </div>
   )
 }
@@ -137,7 +141,7 @@ function NewMemoryForm() {
   return (
     <form onSubmit={submit} className="flex flex-col gap-3">
       <Textarea
-        className="min-h-16"
+        className="min-h-16 xl:min-h-32"
         aria-label="New memory"
         placeholder="Something the assistant should remember, e.g. “I work mornings and prefer answers in Spanish.”"
         maxLength={MEMORY_CONTENT_MAX}

@@ -1,5 +1,4 @@
-import { CalendarDays, Check } from 'lucide-react'
-
+import { CalendarDays, Check } from '@/components/ui/icons'
 import { describeDue } from '@/lib/dates'
 import { cn } from '@/lib/utils'
 
@@ -45,7 +44,7 @@ export function TaskItem({ task, today, locale, onToggle, onOpen }: TaskItemProp
                 : 'border-subtle/70 text-transparent group-hover/check:border-accent group-hover/check:text-accent/70',
           )}
         >
-          <Check className="size-3" strokeWidth={3} aria-hidden />
+          <Check className="size-3" strokeWidth={1.5} aria-hidden />
         </span>
       </button>
 

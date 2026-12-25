@@ -218,7 +218,13 @@ The replies the owner approved, each with exactly what they saw. `id` UUID PK ·
 After `failed` or `review` the draft is still there, and sending it needs a new approval.
 
 ### `notifications` (revision `0013`)
-`id` UUID PK · `user_id` FK to `users` (`CASCADE`) · `kind` varchar(32): `reminder`, `job_failed`, `mail` or, in the demo, `simulated_event` · `text` varchar(500) · `created_at` timestamptz, index `(user_id, created_at)` · `read_at` timestamptz, null while unread. Nothing deletes old ones.
+`id` UUID PK · `user_id` FK to `users` (`CASCADE`) · `kind` varchar(32): `reminder`, `job_failed`, `mail`, `briefing` or, in the demo, `simulated_event` · `text` varchar(500) · `created_at` timestamptz, index `(user_id, created_at)` · `read_at` timestamptz, null while unread. Nothing deletes old ones.
+
+### The daily briefing (revision `0027`)
+Two columns of `user_settings`: `briefing_at`, a local time in `timezone` or null when it is off, and `briefing_next` timestamptz, when the next one is due. Saving a time plans one job, and that job plans the next day's in the same transaction as its notice. A job whose time is not `briefing_next` comes from an earlier setting and does nothing, so there is never more than one a day. After days without the server there is one, not one for each day. Code writes the notice, without a model: numbers, and the titles of up to three tasks in progress. An email counts if it arrived in the last day, needs a reply and has none sent from CIELITH.
+
+### `push_devices` (revision `0026`)
+The browsers that get notifications with the app closed ([ADR 0013](../adr/0013-installable-app.md)). `id` UUID PK · `user_id` FK to `users` (`CASCADE`), indexed · `session_id` FK to `sessions` (`CASCADE`), unique · `endpoint` varchar(2048), unique: the address at the push service · `p256dh` varchar(87) and `auth` varchar(22): what the browser gives to encrypt for it · `created_at` timestamptz. Signing out deletes the row, and so does a push service that says the device is gone. A session that only expires keeps it, until the session itself is deleted.
 
 ### `audit_log` (revision `0014`)
 What the agent decided ([ADR 0006](../adr/0006-append-only-audit-log.md), [ADR 0011](../adr/0011-v0-3-scope.md)). Rows are only added: on PostgreSQL a trigger rejects `UPDATE`, `DELETE` and `TRUNCATE`.
