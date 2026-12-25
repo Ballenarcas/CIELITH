@@ -120,6 +120,16 @@ class ModelPrice(BaseModel):
         return self.cache_write_per_mtok is not None
 
 
+class TranscriptionPrice(BaseModel):
+    """The model that turns speech into text. It is charged by the length of the audio."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    id: str = Field(min_length=1, max_length=100)
+    label: str
+    per_minute: Decimal = Field(ge=0)  # USD
+    verification: ModelVerification
+
+
 class ProviderCatalog(BaseModel):
     model_config = ConfigDict(frozen=True)
     label: str
@@ -128,6 +138,7 @@ class ProviderCatalog(BaseModel):
     # Metadata only: long-context prices are not modelled.
     long_context_threshold_tokens: int | None = Field(default=None, gt=0)
     models: list[ModelPrice] = Field(min_length=1)
+    transcription: TranscriptionPrice | None = None
 
 
 class CurrencyBlock(BaseModel):
@@ -221,11 +232,30 @@ class Catalog(BaseModel):
             + write * (price.input_per_mtok if write_price is None else write_price)
             + Decimal(usage.output_tokens) * price.output_per_mtok
         ) / _MILLION
+        return self._in_eur(usd)
+
+    @property
+    def transcription(self) -> tuple[str, TranscriptionPrice] | None:
+        """The provider that turns speech into text, and its price. The first one, if several."""
+        return next(
+            ((name, p.transcription) for name, p in self.providers.items() if p.transcription), None
+        )
+
+    def transcription_cost(self, price: TranscriptionPrice, seconds: Decimal) -> Decimal:
+        return self._in_eur(price.per_minute * seconds / 60)
+
+    def _in_eur(self, usd: Decimal) -> Decimal:
         return (usd * self.usd_to_eur).quantize(_CENT_FRACTION, rounding=ROUND_HALF_UP)
+
+    def transcription_snapshot(self, price: TranscriptionPrice) -> dict[str, Any]:
+        return {
+            "version": self.version,
+            "per_minute_usd": str(price.per_minute),
+            **self._fx_snapshot(),
+        }
 
     def snapshot(self, price: ModelPrice) -> dict[str, Any]:
         """What a usage record stores, so an old cost can always be explained."""
-        fx = self.fx
         read, write = price.cache_read_per_mtok, price.cache_write_per_mtok
         return {
             "version": self.version,
@@ -233,6 +263,12 @@ class Catalog(BaseModel):
             "output_per_mtok_usd": str(price.output_per_mtok),
             "cache_read_per_mtok_usd": None if read is None else str(read),
             "cache_write_per_mtok_usd": None if write is None else str(write),
+            **self._fx_snapshot(),
+        }
+
+    def _fx_snapshot(self) -> dict[str, Any]:
+        fx = self.fx
+        return {
             "usd_to_eur": str(fx.effective_rate),
             "fx_source": fx.source,
             "fx_reference": fx.reference,

@@ -122,6 +122,7 @@ Token counts and cost live only here, not on messages.
 |---|---|
 | `version` | pricing catalog version |
 | `input_per_mtok_usd`, `output_per_mtok_usd` | USD prices per million tokens |
+| `per_minute_usd` | USD price per minute, instead of the prices per token, in a dictation |
 | `cache_read_per_mtok_usd`, `cache_write_per_mtok_usd` | the same for cached input, or JSON null if the model has none. Missing in records older than `0022` |
 | `usd_to_eur` | the effective rate `cost` used |
 | `fx_source` | `environment`, `catalog` or `parity_fallback` |
@@ -134,7 +135,7 @@ Token counts and cost live only here, not on messages.
 Records written before the FX resolver have only the first four keys; for them `usd_to_eur` is the rate used and the origin is unknown. No migration was needed: the column is JSON and nothing reads it back to recompute costs.
 
 ### `ai_settings` (revision `0005`)
-One row per user (`user_id` is PK and FK, `CASCADE`), created lazily from the environment defaults: `provider`, `model`, `monthly_budget_eur` numeric(8,2) (> 0), `hard_limit_enabled` boolean (default true), `max_output_tokens` (256–32 000), timestamps. Since `0017`: `background_provider` and `background_model` (null: no background work), `background_daily_eur` numeric(6,2) (> 0, default 0.10), and `chat_reserved_eur` with `chat_reserved_until`, the worst case of the reply in progress. Since `0023`: `writer_provider` and `writer_model` (null: the background model also writes). Since `0025`: `reasoning_effort`, how much the chat model thinks (null: that model's default). **API keys are never stored in the database.**
+One row per user (`user_id` is PK and FK, `CASCADE`), created lazily from the environment defaults: `provider`, `model`, `monthly_budget_eur` numeric(8,2) (> 0), `hard_limit_enabled` boolean (default true), `max_output_tokens` (256–32 000), timestamps. Since `0017`: `background_provider` and `background_model` (null: no background work), `background_daily_eur` numeric(6,2) (> 0, default 0.10), and `chat_reserved_eur` with `chat_reserved_until`, the worst case of the reply in progress. Since `0023`: `writer_provider` and `writer_model` (null: the background model also writes). Since `0025`: `reasoning_effort`, how much the chat model thinks (null: that model's default). Since `0028`: `dictation_enabled` boolean (default false). **API keys are never stored in the database.**
 
 ### `events` (revision `0011`)
 Something that happened, stored once however many times its source reports it.

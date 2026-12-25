@@ -1,4 +1,4 @@
-"""HTTP for the provider adapters: one JSON request, answered whole or as an event stream.
+"""HTTP for the provider adapters: one request, answered whole or as an event stream.
 
 Adapters say what to send and what the answer means. Timeouts, retries, event parsing and
 the mapping of failures to `ProviderError` live here. No error carries anything the provider
@@ -21,6 +21,8 @@ FIRST_RETRY_DELAY_SECONDS = 0.5
 MAX_RETRY_DELAY_SECONDS = 8.0
 # A provider that asks for a longer wait is not retried.
 MAX_RETRY_AFTER_SECONDS = 120.0
+
+Body = tuple[bytes, str]  # the content and its type
 
 _LINE_END = re.compile(rb"\r\n|\r|\n")
 
@@ -69,26 +71,38 @@ class ProviderTransport:
     ) -> None:
         self._provider = provider
         self._base_url = base_url
-        self._headers = {**headers, "Content-Type": "application/json"}
+        self._headers = headers
         self._max_retries = max_retries
         self._client = httpx.AsyncClient(transport=transport)
 
     async def post(self, path: str, payload: dict[str, Any], read_timeout: float) -> dict[str, Any]:
         """The whole JSON answer."""
+        return await self._answer(path, _json_body(payload), read_timeout)
+
+    async def upload(
+        self, path: str, fields: dict[str, str], file: tuple[str, bytes], read_timeout: float
+    ) -> dict[str, Any]:
+        """Send a form with a file. The whole JSON answer."""
+        # Only to have httpx write the form: this request is never sent.
+        form = httpx.Request("POST", self._base_url, data=fields, files={"file": file})
+        body = (form.read(), form.headers["Content-Type"])
+        return await self._answer(path, body, read_timeout)
+
+    async def _answer(self, path: str, body: Body, read_timeout: float) -> dict[str, Any]:
         deadline = _deadline(read_timeout)
-        response = await self._open(path, payload, read_timeout, deadline)
+        response = await self._open(path, body, read_timeout, deadline)
         try:
-            body = b"".join([chunk async for chunk in self._chunks(response, deadline)])
+            answer = b"".join([chunk async for chunk in self._chunks(response, deadline)])
         finally:
             await response.aclose()
-        return self._json_object(body)
+        return self._json_object(answer)
 
     async def events(
         self, path: str, payload: dict[str, Any], read_timeout: float
     ) -> AsyncGenerator[dict[str, Any], None]:
         """The JSON object of each event. Close it (`aclosing`) to close the connection."""
         deadline = _deadline(read_timeout)
-        response = await self._open(path, payload, read_timeout, deadline)
+        response = await self._open(path, _json_body(payload), read_timeout, deadline)
         try:
             parser = EventParser()
             async for chunk in self._chunks(response, deadline):
@@ -100,10 +114,10 @@ class ProviderTransport:
             await response.aclose()
 
     async def _open(
-        self, path: str, payload: dict[str, Any], read_timeout: float, deadline: float
+        self, path: str, body: Body, read_timeout: float, deadline: float
     ) -> httpx.Response:
         """Send, and retry only here: once an answer has started nothing is sent again."""
-        content = json.dumps(payload).encode()
+        content, content_type = body
         limits = httpx.Timeout(read_timeout, connect=min(read_timeout, CONNECT_TIMEOUT_SECONDS))
         attempt = 0
         while True:
@@ -113,7 +127,7 @@ class ProviderTransport:
                     "POST",
                     self._base_url + path,
                     content=content,
-                    headers=self._headers,
+                    headers={**self._headers, "Content-Type": content_type},
                     timeout=limits,
                 )
                 async with asyncio.timeout_at(deadline):
@@ -171,6 +185,10 @@ class ProviderTransport:
         if not isinstance(value, dict):
             raise ProviderError("unknown", self._provider, "the answer is not a JSON object")
         return value
+
+
+def _json_body(payload: dict[str, Any]) -> Body:
+    return json.dumps(payload).encode(), "application/json"
 
 
 def _now() -> float:

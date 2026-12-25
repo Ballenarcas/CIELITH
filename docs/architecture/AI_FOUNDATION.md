@@ -21,12 +21,13 @@ app/ai/
   orchestrator.py                  one chat turn: prepare, stream, run tools, persist, account
   tools.py                         lookups, the calendar, email and the write tools; validation; one commit per round
   actions.py                       assistant action log (`assistant_actions`), listing and undo
+  dictation.py                     a recording turned into text for the message box
   approvals.py                     changes that wait for the owner: request, checks, refusal, listing
   activity.py                      the user's audit entries with the names of the items, for the Activity page
   verify_provider.py               operator-run check of catalog models (`verify-provider` CLI)
 app/modules/conversations/         Conversation, Message, their schemas and CRUD service
 app/api/v1/conversations.py        conversation CRUD and the streaming endpoint
-app/api/v1/ai.py                   /ai/settings, /ai/usage, /ai/actions and undo, /ai/approvals
+app/api/v1/ai.py                   /ai/settings, /ai/transcriptions, /ai/usage, /ai/actions and undo, /ai/approvals
 ```
 
 Both providers are called over HTTP, without their SDKs ([ADR 0010](../adr/0010-raw-http-providers.md)), and only the two adapters know their APIs. Everything else uses the plain types in `base.py`, so the conversation code, persistence and frontend are identical for every provider. No LangChain or other orchestration framework is used. A turn is written as a small graph in plain Python: `TurnState` holds what the turn accumulates in memory, `_call_model` and `_run_tools` are its nodes, and `_next_tool_request` decides whether to run tools or finish (at most `MAX_TOOL_ROUNDS` rounds).
@@ -178,6 +179,16 @@ uv run python -m app.cli verify-provider --execute --yes --max-cost-eur 0.05
 - The JSON report goes to `~/cielith-verify/` by default and is refused inside the repository. It holds the status, counted tokens, output limit, estimates, exchange rate and its condition, reported usage and normalized errors. It never holds keys, headers, the probe or the reply.
 - The estimate is not an invoice, a quote or a billing cap. Nothing is written to the catalog, the database or the provider configuration: recording `live_access: verified` stays a separate, reviewed change.
 - Exit codes: `0` every model passed (or simulated), `1` at least one did not, `2` invalid options or a refused run.
+
+### Dictation
+
+The microphone of the chat ([ADR 0018](../adr/0018-voice-in-the-chat.md)). It is off until the owner turns it on (`dictation_enabled`), because the recording goes to OpenAI, whatever model answers.
+
+- **Model**: the `transcription` block of a provider in the catalog, with its price per minute and the same `verification`. `dictation_available` in `/ai/settings` says whether the server has the key. Without one the request gives 409 `provider_not_configured`; nothing else is tried.
+- **Audio**: the browser converts what it recorded to plain samples (one channel, 16 kHz, 16 bits), so their number is the duration. The limit (120 seconds, 413 `recording_too_long`) and the cost depend on it and not on what the browser says.
+- **Cost**: checked against the monthly budget and recorded before the call, as `estimated`, because OpenAI does not report the duration it charged. A call that fails is removed again, except after a timeout, which may have been charged.
+- **Text**: it returns to the message box and nothing else happens. The owner reads it and sends it, so it is a message like any other and does not mark the turn.
+- Neither the audio nor the text is stored or logged.
 
 ### Adding another provider
 
