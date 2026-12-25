@@ -1,9 +1,9 @@
-import { ArrowRight, MessageSquare, Sunrise } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import { buttonVariants } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { ArrowRight, MessageSquare, Sunrise } from '@/components/ui/icons'
 import { useCurrentUser } from '@/features/auth/useAuth'
 import { StatusIndicator } from '@/features/health/StatusIndicator'
 import { QuickAddTask } from '@/features/tasks/QuickAddTask'

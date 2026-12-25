@@ -1,4 +1,4 @@
-import { Brain, Check } from 'lucide-react'
+import { Brain, Check } from '@/components/ui/icons'
 
 import { MEMORY_CONTENT_MAX } from './api'
 import { useCreateMemory } from './useMemories'

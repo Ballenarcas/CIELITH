@@ -1,9 +1,8 @@
-import { AlertTriangle, History, ShieldAlert, ShieldCheck } from 'lucide-react'
-
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { AlertTriangle, History, ShieldAlert, ShieldCheck } from '@/components/ui/icons'
 import { PageHeader } from '@/components/ui/PageHeader'
 import type { Activity } from '@/features/activity/api'
 import { useActivity, useActivityCheck } from '@/features/activity/useActivity'

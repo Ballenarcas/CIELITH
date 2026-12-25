@@ -1,5 +1,4 @@
-import { Menu, Search } from 'lucide-react'
-
+import { Menu, Search } from '@/components/ui/icons'
 import { NotificationBell } from '@/features/notifications/NotificationBell'
 
 interface TopbarProps {

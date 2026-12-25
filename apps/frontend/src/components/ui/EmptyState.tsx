@@ -1,10 +1,10 @@
-import type { LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 
+import type { Icon } from '@/components/ui/icons'
 import { cn } from '@/lib/utils'
 
 interface EmptyStateProps {
-  icon: LucideIcon
+  icon: Icon
   title: string
   description: string
   action?: ReactNode

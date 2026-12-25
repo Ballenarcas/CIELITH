@@ -12,3 +12,8 @@ createRoot(root).render(
     <App />
   </StrictMode>,
 )
+
+// Not in development: it would keep serving an old page. Without HTTPS browsers do not offer it.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker.register('/sw.js')
+}

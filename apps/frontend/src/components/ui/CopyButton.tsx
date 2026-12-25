@@ -1,6 +1,6 @@
-import { Check, Copy } from 'lucide-react'
 import { useEffect } from 'react'
 
+import { Check, Copy } from '@/components/ui/icons'
 import { cn } from '@/lib/utils'
 
 interface CommandEventLike extends Event {

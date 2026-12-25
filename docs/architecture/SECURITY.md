@@ -5,6 +5,7 @@
 | Password storage | Argon2id (`argon2-cffi` defaults, RFC 9106 low-memory profile); parameters upgraded transparently on login. Passwords 12-128 characters. |
 | Credentials in logs/responses | Never logged. `password_hash`, `token_hash` and `csrf_token` are excluded from API responses (except the caller's own `csrf_token`). |
 | Session tokens | 256-bit `secrets.token_urlsafe`; only the SHA-256 hash is stored; HttpOnly cookie; never in `localStorage`. |
+| Installed app | The service worker (`apps/frontend/public/sw.js`) keeps only the page and its logo on the device, so the app opens without a connection. It never handles `/api`: no email, task, memory or conversation is stored there. |
 | Session lifetime | Absolute + idle expiry; server-side revocation on logout; inactive users rejected on every request. |
 | Cookie | `HttpOnly`, `SameSite` configurable (default `lax`), `Secure` and `__Host-` prefix in production, which refuses `SESSION_COOKIE_SECURE=false`. |
 | CSRF | SameSite, Origin allow-list (`ALLOWED_ORIGINS`), per-session `X-CSRF-Token`. |

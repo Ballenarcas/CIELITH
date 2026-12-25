@@ -1,4 +1,3 @@
-import { AlertTriangle, ArrowLeft, Mail, Paperclip, Search, SearchX } from 'lucide-react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
@@ -6,6 +5,7 @@ import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { AlertTriangle, ArrowLeft, Mail, Paperclip, Search, SearchX } from '@/components/ui/icons'
 import { Input } from '@/components/ui/Input'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { useAiSettings } from '@/features/ai/useAi'
