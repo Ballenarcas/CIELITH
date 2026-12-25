@@ -2,6 +2,7 @@
 
 - **Status:** accepted, 2026-12-16
 - **Delivered in:** v0.6.0
+- **Amended by:** [0017](0017-memory-by-meaning.md) (no `pgvector`, off by default, local model and nightly merges left for later)
 
 ## Context
 
