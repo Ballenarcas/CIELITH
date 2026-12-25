@@ -106,6 +106,7 @@ services:
       # The web server and the host, which forwards what comes from Tailscale.
       TRUSTED_PROXY_IPS: ${CIELITH_SUBNET:-172.30.77.0/24}
       REGISTRATION_CODE: ${REGISTRATION_CODE:-}
+      PUSH_PRIVATE_KEY: ${PUSH_PRIVATE_KEY:-}
       CALENDAR_ICS_URL: ${CALENDAR_ICS_URL:-}
       CALENDAR_ICS_USER_EMAIL: ${CALENDAR_ICS_USER_EMAIL:-}
       AI_DEFAULT_PROVIDER: ${AI_DEFAULT_PROVIDER:-openai}
@@ -127,7 +128,9 @@ services:
   worker:
     <<: *app
     command: ["python", "-m", "app.worker"]
-    environment: *app-env
+    environment:
+      <<: *app-env
+      PUSH_PRIVATE_KEY: ${PUSH_PRIVATE_KEY:-}
 
   # The owner's inbox: the only service that gets its password. Off until MAIL_REPLICAS=1.
   mail:

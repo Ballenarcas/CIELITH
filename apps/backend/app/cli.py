@@ -21,6 +21,7 @@ from app.database.session import get_engine
 from app.demo import DEMO_EMAIL, DEMO_EVENT, seed_demo, simulate_event
 from app.modules.audit import service as audit
 from app.modules.events import queue
+from app.modules.push.webpush import new_private_key
 from app.modules.users.service import UserExistsError, create_initial_user
 
 PASSWORD_ENV = "CIELITH_BOOTSTRAP_PASSWORD"  # noqa: S105 - env var name, not a secret
@@ -139,6 +140,11 @@ def _simulate_event(args: argparse.Namespace) -> int:
     return 0
 
 
+def _create_push_key(_: argparse.Namespace) -> int:
+    print(new_private_key())
+    return 0
+
+
 def _verify_audit(args: argparse.Namespace) -> int:
     with Session(get_engine()) as db:
         count, broken, latest = audit.verify(db)
@@ -196,6 +202,10 @@ def main(argv: list[str] | None = None) -> int:
     event.add_argument("text", nargs="?", default=DEMO_EVENT, help="What happened.")
     event.add_argument("--id", help="The source's id; sending the same one twice does nothing.")
     event.set_defaults(func=_simulate_event)
+    push_key = sub.add_parser(
+        "create-push-key", help="Print a new value for PUSH_PRIVATE_KEY. It is not stored."
+    )
+    push_key.set_defaults(func=_create_push_key)
     verify_audit = sub.add_parser("verify-audit", help="Check that the audit log is intact.")
     verify_audit.set_defaults(func=_verify_audit)
     jobs = sub.add_parser("list-jobs", help="List the background jobs that failed for good.")

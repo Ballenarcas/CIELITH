@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Install CIELITH as an app on your computer and phone, from the address with HTTPS. Without a connection it opens and says so: no email, task, memory or conversation is stored on the device.
 
+- Notifications with the app closed, on each device where you turn them on in Settings: a reminder is due, an email needs a reply or a change waits for your approval. They never say who wrote or what it says, and nothing can be approved from them. They need a new variable, `PUSH_PRIVATE_KEY`, and there is a database migration: see the [homelab guide](docs/deployment/HOMELAB.md#notifications-with-the-app-closed).
+
 ### Changed
 
 - The assistant is told to look for more memories only when the answer needs them, because each search is one more call to the model and makes you wait.

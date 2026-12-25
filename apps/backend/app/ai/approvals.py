@@ -24,10 +24,16 @@ from app.core.time import as_utc, utcnow
 from app.modules.audit import service as audit
 from app.modules.conversations import service as conversations
 from app.modules.conversations.models import Conversation
+from app.modules.events.models import Job
+from app.modules.events.service import enqueue
+from app.modules.push import service as push
 from app.modules.users.models import User
 from app.modules.users.service import scope_to_owner
 
 APPROVAL_TTL = timedelta(minutes=15)
+JOB_KIND = "approval_waits"
+# An owner who is looking at the chat decides before this, and needs no notification.
+ANNOUNCED_AFTER = timedelta(minutes=1)
 
 
 def propose(
@@ -58,7 +64,25 @@ def propose(
     db.add(approval)
     db.flush()
     log(db, approval, actor="assistant", outcome="proposed")
+    enqueue(
+        db,
+        user,
+        kind=JOB_KIND,
+        payload={"approval_id": str(approval.id)},
+        run_at=utcnow() + ANNOUNCED_AFTER,
+    )
     return approval
+
+
+def announce_waiting(db: Session, job: Job) -> None:
+    """Job handler: tell the owner's devices, if the approval can still be decided."""
+    approval = db.scalar(
+        select(Approval).where(
+            Approval.id == uuid.UUID(job.payload["approval_id"]), Approval.user_id == job.user_id
+        )
+    )
+    if approval is not None and approval.status == "pending" and not _expired(approval):
+        push.announce(db, approval.user_id, "approval")
 
 
 def log(db: Session, approval: Approval, *, actor: str, outcome: str) -> None:

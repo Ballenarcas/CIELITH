@@ -14,6 +14,7 @@ from contextlib import AbstractContextManager, contextmanager
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.ai import approvals
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.database.session import get_session_opener
@@ -21,6 +22,7 @@ from app.demo import EVENT_KIND, show_event
 from app.modules.events import queue
 from app.modules.events.models import Job
 from app.modules.mail import service as mail
+from app.modules.push import service as push
 from app.modules.reminders import service as reminders
 from app.modules.users import models as _user_models  # noqa: F401  (jobs refer to users)
 
@@ -35,6 +37,8 @@ SessionOpener = Callable[[], AbstractContextManager[Session]]
 HANDLERS: dict[str, Handler] = {
     reminders.JOB_KIND: reminders.deliver,
     mail.JOB_KIND: mail.deliver_notice,
+    approvals.JOB_KIND: approvals.announce_waiting,
+    push.JOB_KIND: push.deliver,
     EVENT_KIND: show_event,  # only the demo creates these
 }
 
@@ -50,8 +54,8 @@ class UnknownJobKindError(Exception):
 def _renewing_lease(open_session: SessionOpener, job: Job) -> Iterator[None]:
     """Keep the job ours while it runs, from a second thread.
 
-    shortcut: a handler that hangs keeps its job for ever; add a time limit before any
-    handler waits for the network.
+    shortcut: a handler that hangs keeps its job for ever. The only one that waits for the
+    network, `push.deliver`, has its own time limit; so must any other that does.
     """
     finished = threading.Event()
 

@@ -1,3 +1,4 @@
+import re
 from datetime import date
 from decimal import Decimal
 from functools import lru_cache
@@ -78,6 +79,10 @@ class Settings(BaseSettings):
     # 465 starts encrypted; any other port must offer STARTTLS.
     mail_smtp_port: int = Field(default=465, ge=1, le=65_535)
 
+    # --- Notifications with the app closed (ADR 0013) ---
+    # Signs them. Made once with `python -m app.cli create-push-key`. Empty = off.
+    push_private_key: str = Field(default="", repr=False)
+
     # --- AI providers ---
     # API keys stay on the server: never stored in the database, returned by the API or logged.
     anthropic_api_key: str = Field(default="", repr=False)
@@ -125,6 +130,17 @@ class Settings(BaseSettings):
         if value and len(value) < 16:
             # The message never includes the value.
             raise ValueError("REGISTRATION_CODE must be at least 16 characters, or empty.")
+        return value
+
+    @field_validator("push_private_key")
+    @classmethod
+    def _check_push_private_key(cls, value: str) -> str:
+        value = value.strip()
+        if value and not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
+            # The message never includes the value.
+            raise ValueError(
+                "PUSH_PRIVATE_KEY must be what `app.cli create-push-key` prints, or empty."
+            )
         return value
 
     @field_validator("calendar_ics_url")

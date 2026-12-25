@@ -19,6 +19,7 @@ from app.modules.auth.errors import (
 )
 from app.modules.auth.models import UserSession
 from app.modules.auth.rate_limit import LoginRateLimiter
+from app.modules.push.models import PushDevice
 from app.modules.users.models import User
 from app.modules.users.passwords import (
     hash_password,
@@ -199,6 +200,7 @@ def resolve_session(
 def revoke_session(db: Session, session: UserSession, now: datetime | None = None) -> None:
     if session.revoked_at is None:
         session.revoked_at = now or utcnow()
+        db.execute(delete(PushDevice).where(PushDevice.session_id == session.id))
         db.flush()
 
 
@@ -208,4 +210,5 @@ def revoke_all_sessions(db: Session, user_id: object, now: datetime | None = Non
         select(UserSession).where(UserSession.user_id == user_id, UserSession.revoked_at.is_(None))
     ):
         s.revoked_at = now
+    db.execute(delete(PushDevice).where(PushDevice.user_id == user_id))
     db.flush()

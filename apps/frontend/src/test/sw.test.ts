@@ -1,3 +1,5 @@
+import { vi } from 'vitest'
+
 import code from '../../public/sw.js?raw'
 
 type Listener = (event: Record<string, unknown>) => void
@@ -5,7 +7,7 @@ type Listener = (event: Record<string, unknown>) => void
 const page = 'https://cielith.example'
 
 /** Runs public/sw.js with a fake cache and network, and returns what it does with a request. */
-function start(network: () => Promise<Response>) {
+function start(network: () => Promise<Response> = () => Promise.reject(new TypeError())) {
   const kept = new Map<string, Response>()
   const cache = {
     addAll: () => Promise.resolve(),
@@ -13,8 +15,13 @@ function start(network: () => Promise<Response>) {
     match: (key: string) => Promise.resolve(kept.get(key)),
   }
   const listeners: Record<string, Listener> = {}
+  const windows: { focus: () => Promise<void> }[] = []
+  const openWindow = vi.fn(() => Promise.resolve())
+  const showNotification = vi.fn(() => Promise.resolve())
   const self = {
     location: { origin: page },
+    clients: { matchAll: () => Promise.resolve(windows), openWindow },
+    registration: { showNotification },
     addEventListener: (type: string, listener: Listener) => (listeners[type] = listener),
   }
   new Function('self', 'caches', 'fetch', code)(self, { open: async () => cache }, network)
@@ -27,7 +34,19 @@ function start(network: () => Promise<Response>) {
     })
     return answer // undefined: left to the browser
   }
-  return { kept, request }
+  const push = (kind: string | null) =>
+    listeners['push']?.({ data: kind === null ? null : { text: () => kind }, waitUntil: () => {} })
+  const touch = async (data: string) => {
+    const close = vi.fn()
+    let work: Promise<void> | undefined
+    listeners['notificationclick']?.({
+      notification: { data, close },
+      waitUntil: (promise: Promise<void>) => (work = promise),
+    })
+    await work
+    expect(close).toHaveBeenCalled()
+  }
+  return { kept, request, push, touch, windows, openWindow, showNotification }
 }
 
 describe('service worker', () => {
@@ -60,5 +79,32 @@ describe('service worker', () => {
     )
     expect((await request('/', { mode: 'navigate' }))?.status).toBe(502)
     expect(kept.size).toBe(0)
+  })
+
+  it('shows what kind of thing waits, and something for a kind it does not know', () => {
+    const { push, showNotification } = start()
+    push('mail')
+    expect(showNotification).toHaveBeenLastCalledWith(
+      'An email needs a reply',
+      expect.objectContaining({ tag: 'mail', data: '/mail' }),
+    )
+    for (const kind of ['briefing', null]) {
+      push(kind)
+      expect(showNotification).toHaveBeenLastCalledWith(
+        'Something waits for you',
+        expect.objectContaining({ data: '/' }),
+      )
+    }
+  })
+
+  it('opens the app when touched, or shows the window that is already open as it is', async () => {
+    const { touch, windows, openWindow } = start()
+    await touch('/mail')
+    expect(openWindow).toHaveBeenCalledWith('/mail')
+    const focus = vi.fn(() => Promise.resolve())
+    windows.push({ focus })
+    await touch('/')
+    expect(focus).toHaveBeenCalled()
+    expect(openWindow).toHaveBeenCalledTimes(1)
   })
 })

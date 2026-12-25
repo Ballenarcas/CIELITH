@@ -22,6 +22,7 @@ from app.modules.mail.imap import Fetched, Inbox, MailError
 from app.modules.mail.models import Draft, DraftFile, Email, Mailbox, Reply
 from app.modules.mail.parsing import parse
 from app.modules.notifications.service import notify
+from app.modules.push import service as push
 from app.modules.users.models import User
 from app.modules.users.service import normalize_email, scope_to_owner
 
@@ -325,6 +326,7 @@ def deliver_notice(db: Session, job: Job) -> None:
     sender = email.from_address[:150] or "an unknown sender"
     text = f"{needs}. From {sender}: “{email.subject[:200] or '(no subject)'}”"
     notify(db, email.user_id, kind=NOTICE_KIND, text=text)
+    push.announce(db, email.user_id, "mail")
 
 
 def current_mailbox(db: Session, user: User) -> Mailbox | None:
