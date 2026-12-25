@@ -51,6 +51,8 @@ Environment variables:
 | `PUSH_PRIVATE_KEY` | For notifications with the app closed: see [below](#notifications-with-the-app-closed) |
 | `MAIL_REPLICAS` | `1` to read your email, with the `MAIL_` variables of [.env.example](../../.env.example) |
 
+Some go together, and nothing starts with only a part of them: `MAIL_IMAP_HOST`, `MAIL_USERNAME`, `MAIL_PASSWORD` and `MAIL_USER_EMAIL` on one side, `CALENDAR_ICS_URL` and `CALENDAR_ICS_USER_EMAIL` on the other. The last one of each is the email of your account in CIELITH.
+
 The rest of [.env.example](../../.env.example) works too, except `POSTGRES_DB`, `POSTGRES_USER`, `TRUSTED_PROXY_IPS`, `COMPOSE_PROFILES` and the ports. `CIELITH_PORT` (8420) and `CIELITH_SUBNET` (`172.30.77.0/24`) change the port and the internal network if something else uses them.
 
 When it finishes, `database`, `backend`, `worker` and `frontend` are running, and `backup` and `migrate` have exited with code 0.

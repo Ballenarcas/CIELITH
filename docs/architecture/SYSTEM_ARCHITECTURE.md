@@ -70,7 +70,7 @@ All under `/api/v1`; state-changing requests pass the Origin check, and authenti
 | GET | `/briefing` | cookie | What today has besides the tasks: `{items, emails, calendar_failed, calendar_incomplete}`. Reads the calendar each time and never stores it |
 | GET | `/push` | cookie | `{public_key}`: what a browser needs to turn notifications on; null while the server cannot send them |
 | PUT, DELETE | `/push/device` | cookie + CSRF | Turn them on (`{endpoint, p256dh, auth}`) or off for the browser of this session |
-| GET | `/mail/status` | cookie | `{"set_up", "checked_at", "last_error"}` of the inbox in use, and `importing`, `import_count` and `import_capped` of its older email |
+| GET | `/mail/status` | cookie | `{"set_up", "checked_at", "last_error", "stopped"}` of the inbox in use (`stopped`: no error, but nothing has read it for 15 minutes), and `importing`, `import_count` and `import_capped` of its older email |
 | POST | `/mail/import` | cookie + CSRF | Ask the mail process for older email: `{"days": 7 or 30}`. 202 with the status. 409 `no_mailbox` / `import_in_progress` |
 | GET | `/mail/emails` | cookie | Received email, newest first, without its text (`Page`); `category`, `bulk` and `q` (sender and subject) |
 | GET | `/mail/emails/{id}` | cookie | One owned email with its text, `reply_to`, the names of its files (`attachments`), its `draft`, the `files` of the reply, `can_send` and the `replies` already approved |

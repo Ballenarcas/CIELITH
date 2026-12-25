@@ -269,7 +269,9 @@ function useLastRead(status: MailStatus) {
 
 function LastRead({ status }: { status: MailStatus }) {
   const last = useLastRead(status)
-  return status.last_error === null ? <p className="text-xs text-subtle">{last}</p> : null
+  return status.last_error === null && !status.stopped ? (
+    <p className="text-xs text-subtle">{last}</p>
+  ) : null
 }
 
 /** What stops email from arriving or from being sorted; nothing when all is well. */
@@ -277,7 +279,7 @@ function Problems({ status }: { status: MailStatus }) {
   const last = useLastRead(status)
   const { data: ai } = useAiSettings()
   const unsorted = ai?.background_model === null
-  if (status.last_error === null && !unsorted) return null
+  if (status.last_error === null && !status.stopped && !unsorted) return null
   return (
     <div className="space-y-1 text-sm">
       {status.last_error !== null && (
@@ -286,6 +288,12 @@ function Problems({ status }: { status: MailStatus }) {
             ? 'Your mail server rejected the user name or the password. Check the MAIL_ variables on the server.'
             : 'Your mail server could not be reached. It will be tried again.'}{' '}
           {last}
+        </p>
+      )}
+      {status.stopped && (
+        <p role="alert" className="text-warning">
+          {status.checked_at ? 'New email is not arriving.' : 'Your email is not being read.'} The
+          mail process on the server is not running or is stuck: check the “mail” container. {last}
         </p>
       )}
       {unsorted && (

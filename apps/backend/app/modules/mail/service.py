@@ -8,7 +8,7 @@ from typing import NamedTuple
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session, defer
 
-from app.core.time import utcnow
+from app.core.time import as_utc, utcnow
 from app.database.query import contains
 from app.modules.events.models import Job
 from app.modules.events.service import enqueue
@@ -35,6 +35,8 @@ JOB_KIND = "mail_notice"
 TEXT_KEPT = timedelta(days=30)
 # Older email is not sorted: a model chosen today must not announce last week's.
 SORTED_WITHIN = timedelta(days=2)
+# Three checks of `app.mail_worker` in a row that did not happen.
+STOPPED_AFTER = timedelta(minutes=15)
 # In one import. Asking again brings the next ones.
 IMPORT_MAX = 500
 
@@ -335,6 +337,12 @@ def current_mailbox(db: Session, user: User) -> Mailbox | None:
     stmt = scope_to_owner(select(Mailbox), Mailbox.user_id, user).order_by(last_used.desc())
     mailbox: Mailbox | None = db.scalar(stmt.limit(1))
     return mailbox
+
+
+def has_stopped(mailbox: Mailbox) -> bool:
+    """Only this tells the owner: a process that is not running cannot report it."""
+    last_sign = as_utc(mailbox.checked_at or mailbox.created_at)
+    return mailbox.last_error is None and last_sign < utcnow() - STOPPED_AFTER
 
 
 def sender_for(db: Session, user: User, email: Email) -> str | None:

@@ -16,6 +16,8 @@ class MailStatusOut(BaseModel):
     set_up: bool
     checked_at: UtcDatetime | None = None
     last_error: Literal["auth", "connection"] | None = None
+    # Nothing has read it for a while, and without an error: the mail process is not running.
+    stopped: bool = False
     # Of older email: whether one is under way, how many the last one added (null if there was
     # none) and whether it left some out.
     importing: bool = False

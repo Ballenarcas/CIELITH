@@ -34,7 +34,7 @@ export function useMailStatus() {
   const status = useQuery({
     queryKey: ['mail', 'status'],
     queryFn: fetchMailStatus,
-    refetchInterval: ({ state }) => (state.data?.importing ? 2_000 : false),
+    refetchInterval: ({ state }) => (state.data?.importing ? 2_000 : 60_000),
   })
   // The list grows with the import.
   const count = status.data?.import_count
@@ -70,6 +70,7 @@ export function useEmails(params: EmailListParams) {
       ...new Map(pages.flatMap((page) => page.items).map((item) => [item.id, item])).values(),
     ],
     placeholderData: keepPreviousData,
+    refetchInterval: 60_000,
   })
 }
 

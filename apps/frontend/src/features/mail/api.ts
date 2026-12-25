@@ -8,6 +8,7 @@ const statusSchema = z.object({
   set_up: z.boolean(),
   checked_at: isoDateTime.nullable(),
   last_error: z.enum(['auth', 'connection']).nullable(),
+  stopped: z.boolean(),
   // Older email the owner asked for: null if they never did.
   importing: z.boolean(),
   import_count: z.number().nullable(),

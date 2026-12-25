@@ -400,6 +400,7 @@ export function fakeApi(
       set_up: false,
       checked_at: null,
       last_error: null,
+      stopped: false,
       importing: false,
       import_count: null,
       import_capped: false,
