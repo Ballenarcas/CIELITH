@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from app.ai.providers.base import (
+    ChatMessage,
     Completed,
     ErrorKind,
     GenerationRequest,
@@ -43,10 +44,19 @@ _INPUT_COUNTS = ("input_tokens", "cache_creation_input_tokens", "cache_read_inpu
 _CACHE = {"type": "ephemeral"}  # lasts 5 minutes from its last use
 
 
+def _content(message: ChatMessage, cache: bool) -> Any:
+    if not message.aside:
+        return message.content
+    text: dict[str, Any] = {"type": "text", "text": message.content}
+    if cache:
+        text["cache_control"] = _CACHE
+    return [text, {"type": "text", "text": message.aside}]
+
+
 def _input_params(request: GenerationRequest) -> dict[str, Any]:
     """What the model reads, shared by generation and counting so the two cannot diverge."""
     messages: list[dict[str, Any]] = [
-        {"role": m.role, "content": m.content} for m in request.messages
+        {"role": m.role, "content": _content(m, request.cache)} for m in request.messages
     ]
     for round_ in request.tool_rounds:
         # The whole assistant turn, thinking blocks included and unchanged: the API rejects

@@ -31,7 +31,7 @@ export function MemoryPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Memory"
-        description="Pinned memories are added to every conversation. The assistant can save and edit them too, and you can undo it from the chat."
+        description="Pinned memories are sent with every message; the others, only when they share words with yours. The assistant can save and edit them too, and you can undo it from the chat."
       />
 
       <NewMemoryForm />
@@ -152,7 +152,7 @@ function NewMemoryForm() {
             onChange={(e) => setPinned(e.target.checked)}
             className="size-4 accent-[var(--color-accent)]"
           />
-          Use in conversations
+          Always send
         </label>
         <Button type="submit" disabled={!content.trim() || create.isPending}>
           {create.isPending ? 'Saving…' : 'Save memory'}
@@ -207,7 +207,7 @@ function MemoryItem({ memory }: { memory: Memory }) {
           </form>
         )}
         <div className="flex flex-wrap items-center gap-2 text-xs text-subtle">
-          <span>{memory.pinned ? 'Used in conversations' : 'Not used in conversations'}</span>
+          <span>{memory.pinned ? 'Always sent' : 'Sent when related'}</span>
           <span className="ml-auto flex gap-1">
             <Button
               variant="ghost"

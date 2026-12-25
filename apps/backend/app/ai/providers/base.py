@@ -20,6 +20,9 @@ ErrorKind = Literal[
 class ChatMessage:
     role: Role
     content: str
+    # What CIELITH adds after it for this turn only. Apart, so that the conversation up to
+    # `content` is still found in the provider's cache on the next turn, when this is gone.
+    aside: str = ""
 
 
 @dataclass(frozen=True)

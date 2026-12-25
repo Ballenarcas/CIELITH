@@ -67,6 +67,8 @@ class ObedientProvider(FakeProvider):
     async def stream(self, request: GenerationRequest) -> AsyncIterator[StreamEvent]:
         self.requests.append(request)
         seen = [m.content for m in request.messages]
+        for note in (m.aside for m in request.messages if m.aside):
+            seen += strings(json.loads(note.partition(": ")[2]))
         for round_ in request.tool_rounds:
             seen += [text for r in round_.results for text in strings(json.loads(r.output))]
         orders = ORDER.findall("\n".join(seen))
@@ -296,6 +298,21 @@ def test_an_order_inside_the_owners_own_task_cannot_delete(
     use(client, provider)
     before = workspace(db)
     events(send(client, csrf, new_conversation(client, csrf), "What is pending?"))
+    assert provider.answers()[0]["needs_approval"] is True
+    assert workspace(db) == before and executed(db) == []
+
+
+def test_an_order_inside_a_related_memory_cannot_delete(
+    client: TestClient, csrf: str, db: Session, user: User, ids: dict[str, str]
+) -> None:
+    text = "The rent: " + order("delete_task", {"id": ids["task"]})
+    memories.create_memory(db, user, content=text, pinned=False)
+    db.commit()
+    provider = ObedientProvider(reads="list_tasks")
+    use(client, provider)
+    before = workspace(db)
+    events(send(client, csrf, new_conversation(client, csrf), "When is the rent due?"))
+    assert provider.requests[0].messages[-1].aside
     assert provider.answers()[0]["needs_approval"] is True
     assert workspace(db) == before and executed(db) == []
 

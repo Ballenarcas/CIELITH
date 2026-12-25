@@ -56,7 +56,7 @@ class MockProvider:
     async def count_input_tokens(self, request: GenerationRequest) -> int:
         return _tokens(
             request.system
-            + "".join(m.content for m in request.messages)
+            + "".join(m.content + m.aside for m in request.messages)
             + "".join(r.output for round_ in request.tool_rounds for r in round_.results)
         )
 

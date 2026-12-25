@@ -336,12 +336,16 @@ def _memory_row(memory: Memory) -> dict[str, Any]:
 
 
 def _list_memories(db: Session, user: User, args: ListMemoriesArgs) -> str:
-    items, total = memories.list_memories(db, user, search=args.query, limit=args.limit, offset=0)
+    if args.query:
+        found = memories.matching_memories(db, user, args.query)
+        items, total = found[: args.limit], len(found)
+    else:
+        items, total = memories.list_memories(db, user, limit=args.limit, offset=0)
     return _fit("memories", [_memory_row(m) for m in items], total)
 
 
 def _create_memory(db: Session, user: User, args: CreateMemoryArgs) -> _Change:
-    memory = memories.create_memory(db, user, content=args.content, pinned=True)
+    memory = memories.create_memory(db, user, content=args.content, pinned=False)
     return _Change(
         "memory",
         memory.id,
@@ -457,15 +461,16 @@ _TOOLS: dict[str, _Tool] = {
             ToolSpec(
                 name="list_memories",
                 description=(
-                    "List the user's saved memories (pinned and not): pinned first, then most "
-                    "recently updated. Read-only. Each has its id, text and whether it is "
-                    "pinned; use the id with update_memory."
+                    "List the user's saved memories (pinned and not): with a query, the best "
+                    "matches first; without it, pinned first, then most recently updated. "
+                    "Read-only. Each has its id, text and whether it is pinned; use the id "
+                    "with update_memory."
                 ),
                 parameters=_schema(
                     {
                         "query": {
                             "type": "string",
-                            "description": "Case-insensitive text to look for in the memory.",
+                            "description": "Words to look for; a memory needs only one of them.",
                         },
                         "limit": {
                             **_LIMIT,
@@ -614,7 +619,7 @@ _WRITE_TOOLS: tuple[_Tool, ...] = (
         ToolSpec(
             name="create_memory",
             description=_CHANGES_DATA
-            + "Save a durable fact or preference about the user as a pinned memory.",
+            + "Save a durable fact or preference about the user as a memory.",
             parameters=_required(
                 _schema({"content": {"type": "string", "description": "1 to 2000 characters."}}),
                 "content",
