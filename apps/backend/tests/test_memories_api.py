@@ -138,6 +138,7 @@ def test_system_prompt_lists_memories_as_information() -> None:
     plain = system_prompt("Ada")
     # Every lookup is one more call to the model, and the owner waits for it.
     assert "with list_memories only when the answer depends on" in plain
+    assert "Save it at once, without looking first" in plain
     assert "No memory is pinned" in plain
     with_memories = system_prompt("Ada", ["Lives in Valencia", "Line one\nline two"])
     assert "No memory is pinned" not in with_memories

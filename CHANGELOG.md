@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Made for wide 16:9 screens: pages use the whole width instead of a narrow column in the middle. Home and Tasks go in columns, an open email has the list next to it and the reply beside its text, and Settings has two columns. Phones keep one column.
 - Open tasks are grouped: today, later and without a date.
 - Today, in the home page and in Tasks, also shows the tasks in progress, whatever their date.
+- Faster replies: saving a memory takes two calls to the model instead of three, and asking what to do today looks at tasks, reminders, calendar and email in one go. The log of the server says how long each reply took to show its first word.
 - The assistant is told to look for more memories only when the answer needs them, because each search is one more call to the model and makes you wait.
 - New interface icons, from the Solar Linear collection of SVG Repo.
 - The logo and the icons of the app no longer carry a black background.

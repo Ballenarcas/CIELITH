@@ -169,6 +169,7 @@ class PreparedTurn:
     estimated_input_tokens: int
     thresholds: list[int]
     started_payload: dict[str, Any]
+    started: float  # when the message arrived, on the monotonic clock
 
 
 def prepare_turn(
@@ -181,6 +182,7 @@ def prepare_turn(
     registry: ProviderRegistry,
     catalog: Catalog,
 ) -> PreparedTurn:
+    started = time.monotonic()
     conversation = conversations.get_conversation(db, user, conversation_id)
     settings = get_ai_settings(db, user, config, catalog)
     budget.lock(db, settings)
@@ -285,6 +287,7 @@ def prepare_turn(
             "provider": settings.provider,
             "model": settings.model,
         },
+        started=started,
     )
 
 
@@ -332,6 +335,8 @@ class TurnState:
     action_ids: list[uuid.UUID] = field(default_factory=list)  # writes this turn committed
     approval_ids: list[uuid.UUID] = field(default_factory=list)  # and those left waiting
     provenance: str = "owner"  # or the external content the turn has read, until it ends
+    first_text: float | None = None  # when the first word came, on the monotonic clock
+    tools_ms: int = 0
 
     @property
     def text(self) -> str:
@@ -356,6 +361,8 @@ async def _call_model(turn: PreparedTurn, state: TurnState) -> AsyncGenerator[Ev
                     state.parts.append("\n\n")
                     yield "content_delta", {"text": "\n\n"}
                 state.separate = False
+                if state.first_text is None:
+                    state.first_text = time.monotonic()
                 state.parts.append(event.text)
                 call.text += event.text
                 yield "content_delta", {"text": event.text}
@@ -389,6 +396,7 @@ async def _run_tools(
     Returns the `action` events for the writes the round committed and the `approval` events
     for those it left waiting for the owner.
     """
+    started = time.monotonic()
     outcome = await run_in_threadpool(
         run_tools,
         open_session,
@@ -397,6 +405,7 @@ async def _run_tools(
         turn.conversation_id,
         state.provenance,
     )
+    state.tools_ms += int((time.monotonic() - started) * 1000)
     state.provenance = outcome.provenance
     results = outcome.results
     state.rounds.append(ToolRound(items=request.continuation, results=results))
@@ -505,6 +514,22 @@ def _finalize(
         }
 
 
+def _log_times(turn: PreparedTurn, state: TurnState, status: str) -> None:
+    """Where the time of a reply went, to see what makes the owner wait. Never what it says."""
+
+    def since_start(moment: float) -> int:
+        return int((moment - turn.started) * 1000)
+
+    logger.info(
+        "Reply %s: first word %s ms, total %d ms, model calls %s ms, tools %d ms",
+        status,
+        "-" if state.first_text is None else since_start(state.first_text),
+        since_start(time.monotonic()),
+        [call.duration_ms for call in state.calls],
+        state.tools_ms,
+    )
+
+
 async def run_turn(turn: PreparedTurn, open_session: SessionOpener) -> AsyncGenerator[Event, None]:
     """Stream one reply as `(event, payload)` pairs.
 
@@ -574,6 +599,7 @@ async def run_turn(turn: PreparedTurn, open_session: SessionOpener) -> AsyncGene
         handed_off = True
         try:
             result = await run_in_threadpool(finalize, status)
+            _log_times(turn, state, status)
         except Exception:
             # The write itself failed: store the turn below only if nothing was committed.
             handed_off = stored
