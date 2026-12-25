@@ -51,7 +51,7 @@ Index `ix_tasks_user_id_status_due_date (user_id, status, due_date)` serves the 
 | `id` | UUID | PK |
 | `user_id` | UUID | FK to `users`, `ON DELETE CASCADE`, not null |
 | `content` | text | `ck_memories_content_not_blank`; `ck_memories_content_length` caps it at 2000 characters |
-| `pinned` | boolean | default true; pinned memories are added to the assistant's context |
+| `pinned` | boolean | default true, false for the ones the assistant saves; pinned memories go with every message, the others when they are related to it |
 | `created_at`, `updated_at` | timestamptz | index `(user_id, updated_at)` |
 
 Revision `0007` revises `0005`.

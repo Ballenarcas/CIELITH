@@ -4,6 +4,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
+Memory that brings what is related to your message.
+
+On a homelab with Portainer it installs itself. On your computer, pull and run `docker compose up --build -d`. There are no migrations and no new variables in `.env`.
+
+Finding memories by meaning, planned for this version, is left out until a measurement shows that it finds enough more than words alone.
+
+### Changed
+
+- The chat now receives the memories that share words with your message, not only the pinned ones. **A memory you had unpinned is no longer kept from the model**: it is sent when it is related. Delete the ones it should never see.
+- What the assistant saves is no longer pinned, so it does not take room in every message. The memories you already have stay as they are.
+- The assistant looks for memories by words instead of by exact text: "médico" finds "médicos".
+
 ## [0.5.2] - 2026-12-24
 
 Choose how much the model thinks before it answers.

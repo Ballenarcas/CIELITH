@@ -839,23 +839,29 @@ def test_list_memories_is_scoped_ordered_and_filtered(
     assert out["memories"][1]["id"] == str(old.id)
     found = json.loads(tools.run_tool(db, user, call("list_memories", {"query": "TEA"})))
     assert [m["content"] for m in found["memories"]] == ["Likes tea"]
+    # Any of the words is enough, and the one that has more of them goes first.
+    found = json.loads(
+        tools.run_tool(db, user, call("list_memories", {"query": "tea or coffee in Valencia, tea"}))
+    )
+    assert found["total"] == 2
     assert json.loads(tools.run_tool(db, user, call("list_memories", {"limit": 1})))["shown"] == 1
     assert "error" in json.loads(tools.run_tool(db, user, call("list_memories", {"limit": 99})))
 
 
-def test_create_memory_pins_records_an_action_and_reaches_the_next_prompt(
+def test_create_memory_records_an_action_and_does_not_pin(
     db: Session, user: User, convo: Conversation
 ) -> None:
     result = act(db, user, convo, "create_memory", {"content": "  Prefers Spanish  "})
     assert set(result) == {"ok", "action_id", "memory"}
-    assert result["memory"]["content"] == "Prefers Spanish" and result["memory"]["pinned"] is True
+    assert result["memory"]["content"] == "Prefers Spanish"
+    assert result["memory"]["pinned"] is False  # sent when a message is related (ADR 0017)
     row = action_row(db, result)
     assert (row.entity, row.operation, row.before) == ("memory", "create", None)
     assert row.after is not None
     assert set(row.after) == {"id", "content", "pinned", "created_at", "updated_at"}
-    assert memories.pinned_contents(db, user) == ["Prefers Spanish"]  # the next turn's context
+    assert memories.pinned_contents(db, user) == []
     # Pinning is never the model's to choose.
-    refused = act(db, user, convo, "create_memory", {"content": "x", "pinned": False})
+    refused = act(db, user, convo, "create_memory", {"content": "x", "pinned": True})
     assert refused["error"].startswith("Invalid arguments: ")
 
 

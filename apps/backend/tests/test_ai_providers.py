@@ -1019,6 +1019,22 @@ def test_openai_cache_true_sends_developer_breakpoint_and_implicit_mode() -> Non
     assert counted == {k: sent[k] for k in shared}
 
 
+def test_openai_keeps_what_goes_with_a_message_out_of_the_cached_part() -> None:
+    server = FakeOpenAI([final()])
+    provider = openai_provider(server)
+    asked = replace(REQUEST.messages[-1], aside="Related")
+    request = replace(REQUEST, messages=(*REQUEST.messages[:-1], asked))
+
+    collect(provider, replace(request, cache=True))
+    collect(provider, replace(request, cache=False))
+    cached, plain = (sent["input"][-1] for sent in server.calls)
+    text = {"type": "input_text", "text": "?"}
+    aside = {"type": "input_text", "text": "Related"}
+    assert plain == {"role": "user", "content": [text, aside]}
+    text["prompt_cache_breakpoint"] = {"mode": "explicit"}  # type: ignore[assignment]
+    assert cached == {"role": "user", "content": [text, aside]}
+
+
 def test_openai_cache_false_uses_explicit_mode_without_breakpoints() -> None:
     server = FakeOpenAI([final()], counted={"input_tokens": 25})
     provider = openai_provider(server)

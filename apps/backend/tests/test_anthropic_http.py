@@ -723,6 +723,21 @@ def test_cache_true_sets_top_level_and_system_cache_control() -> None:
     }
 
 
+def test_what_goes_with_a_message_stays_out_of_the_cached_part() -> None:
+    asked = replace(REQUEST.messages[-1], aside="Related")
+    request = replace(REQUEST, messages=(*REQUEST.messages[:-1], asked))
+    for cache in (True, False):
+        server = FakeAnthropic(anthropic_stream("Hi"))
+        collect(anthropic_provider(server), replace(request, cache=cache))
+        text: dict[str, Any] = {"type": "text", "text": asked.content}
+        if cache:
+            text["cache_control"] = {"type": "ephemeral"}
+        assert server.calls[0]["messages"][-1] == {
+            "role": "user",
+            "content": [text, {"type": "text", "text": "Related"}],
+        }
+
+
 def test_cache_false_keeps_plain_system_and_no_cache_control() -> None:
     server = FakeAnthropic(anthropic_stream("Hi"), counted={"input_tokens": 12})
     provider = anthropic_provider(server)

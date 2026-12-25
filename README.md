@@ -20,7 +20,7 @@ A self-hosted personal AI agent being built around four promises:
 | Chat with streamed replies and saved conversations | Works with Anthropic and OpenAI; needs your own API key |
 | Monthly budget | The worst case of each request is priced before sending it |
 | Tasks, by hand or through the assistant | Works; the assistant's changes can be undone, and it needs your approval to delete |
-| Memory | The assistant saves lasting facts you state; you can edit or undo them |
+| Memory | The assistant saves lasting facts you state; you can edit or undo them. Pinned ones go with every message, the others when they share words with it |
 | Activity | A read-only page with what the assistant did, what you approved or rejected, and whether the audit log is intact |
 | Reminders | Ask for one in the chat; it appears in the bell of the app at its time, while the worker is running. No email or phone notices, and no repeating reminders |
 | Background jobs | Survive a crash, are retried and wait for the end of your quiet hours, except reminders |
@@ -73,7 +73,7 @@ Open http://localhost:5173. To use the assistant, set `OPENAI_API_KEY` or `ANTHR
 | v0.5.0 (released) | Model routing, prompt caching and providers over raw HTTP |
 | v0.5.1 (released) | Importing older email when you ask, and each release deployed to a homelab with Portainer, with private access from the phone |
 | v0.5.2 (released) | Choosing how much the model thinks in the chat |
-| v0.6.0 | Hybrid memory |
+| v0.6.0 (released) | Memory that finds what shares words with your message. Finding it by meaning waits until a measurement shows that it helps |
 | v0.7.0 | An app you can install on your computer and phone, notifications with the app closed, and briefings |
 | v0.8.0 | Voice in the browser and phone calls |
 | v0.9.0 | Production hardening, scheduled backups and benchmarks |
