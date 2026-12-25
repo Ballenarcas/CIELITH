@@ -127,6 +127,14 @@ export interface AiSettingsChanges {
   background_daily_eur?: number
 }
 
+/** What it costs, or why that is not known. Never an unverified model's prices. */
+export function modelPrices(model: AiModel): string | undefined {
+  if (model.verification.metadata !== 'verified') return 'unverified'
+  if (model.unavailable_reason === 'provider_not_configured') return 'API key missing'
+  if (model.input_per_mtok_usd === null || model.output_per_mtok_usd === null) return undefined
+  return `$${model.input_per_mtok_usd} / $${model.output_per_mtok_usd}`
+}
+
 /** An option label that never shows an unverified model's prices or capabilities. */
 export function modelOption(model: AiModel): string {
   if (model.verification.metadata !== 'verified') return `${model.label} — unverified`

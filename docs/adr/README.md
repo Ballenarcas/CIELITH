@@ -23,3 +23,4 @@ One file per decision: context, options, trade-offs, decision. An accepted ADR i
 | [0015](0015-import-older-email.md) | Import older email when the owner asks | v0.5.1 |
 | [0016](0016-homelab-deployment.md) | Deploy each release to a homelab with Portainer, reached through Tailscale | v0.5.1 |
 | [0017](0017-memory-by-meaning.md) | Memory by meaning, without a database extension | v0.6.0 (by words; by meaning, not measured yet) |
+| [0018](0018-voice-in-the-chat.md) | Voice in the chat, without a realtime relay or phone calls | v0.8.0 |

@@ -19,6 +19,11 @@ afterEach(() => setCsrfToken(null))
 
 const composer = () => screen.findByRole('textbox', { name: 'Message' })
 const thread = () => screen.findByRole('list', { name: 'Messages' })
+const picker = () => screen.findByRole('button', { name: /^Model: / })
+const choices = (group: 'Model' | 'Effort') =>
+  within(screen.getByRole('group', { name: group })).getAllByRole('button')
+const choice = (group: 'Model' | 'Effort', name: RegExp) =>
+  within(screen.getByRole('group', { name: group })).getByRole('button', { name })
 
 describe('assistant', () => {
   it('starts a conversation, streams the reply and renders it as safe Markdown', async () => {
@@ -30,7 +35,7 @@ describe('assistant', () => {
     // First render of the lazy assistant page in this run: its cold import can exceed the
     // global 5 s wait when every test file runs in parallel.
     expect(await screen.findByText('How can I help?', {}, { timeout: 10_000 })).toBeInTheDocument()
-    expect(await screen.findByRole('combobox', { name: 'Model' })).toHaveValue('openai/gpt-6-luna')
+    expect(await picker()).toHaveAccessibleName('Model: GPT-6 Luna. Effort: Medium')
     await userEvent.type(await composer(), 'What is a monad?{Enter}')
 
     const messages = await thread()
@@ -341,9 +346,7 @@ describe('assistant', () => {
     renderApp('/assistant/new')
 
     // The page renders the stored model (whose prices are null) by its label.
-    expect(
-      await screen.findByRole('option', { name: 'Claude Opus 5.5 — unverified' }),
-    ).toBeInTheDocument()
+    expect(await picker()).toHaveAccessibleName('Model: Claude Opus 5.5')
     const status = await screen.findByText(
       /Your selected model, claude-opus-5-5, is not available: its details have not been verified/,
     )
@@ -358,9 +361,11 @@ describe('assistant', () => {
     expect(api.sent('PATCH', '/ai/settings')).toHaveLength(0) // nothing selected in its place
 
     // The unusable model stays visible, and choosing a usable one here unblocks the chat.
-    const picker = screen.getByRole('combobox', { name: 'Model' })
-    expect(picker).toHaveValue('anthropic/claude-opus-5-5')
-    await userEvent.selectOptions(picker, 'openai/gpt-6-luna')
+    await userEvent.click(await picker())
+    const stored = choice('Model', /^Claude Opus 5.5/)
+    expect(stored).toHaveTextContent('unverified')
+    expect(stored).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(choice('Model', /^GPT-6 Luna/))
     await waitFor(async () => expect(await composer()).toBeEnabled())
   })
 
@@ -368,15 +373,17 @@ describe('assistant', () => {
     const api = fakeApi()
     renderApp('/assistant/new')
 
-    const picker = await screen.findByRole('combobox', { name: 'Model' })
-    const options = within(picker).getAllByRole('option')
-    expect(options.every((o) => /^GPT.+\$.+ per 1M tokens$/.test(o.textContent))).toBe(true)
+    // Closed, only the name and the effort show; the prices are in the list.
+    expect(await picker()).toHaveTextContent(/^GPT-6 LunaMedium$/)
+    await userEvent.click(await picker())
+    expect(choices('Model').every((o) => /^GPT.+\$.+ \/ \$/.test(o.textContent))).toBe(true)
 
-    // Closed, only the name shows; the prices are in the list.
-    expect(screen.getByText('GPT-6 Luna')).toBeInTheDocument()
-
-    await userEvent.selectOptions(picker, 'openai/gpt-6.1-terra')
-    await waitFor(() => expect(picker).toHaveValue('openai/gpt-6.1-terra'))
+    await userEvent.click(choice('Model', /^GPT-6.1 Terra/))
+    await waitFor(() =>
+      expect(choice('Model', /^GPT-6.1 Terra/)).toHaveAttribute('aria-pressed', 'true'),
+    )
+    // Still open, to choose the effort next.
+    expect(choice('Effort', /^High/)).toBeInTheDocument()
     expect(api.sent('PATCH', '/ai/settings').map((call) => call.body)).toEqual([
       { provider: 'openai', model: 'gpt-6.1-terra' },
     ])
@@ -387,19 +394,24 @@ describe('assistant', () => {
     const api = fakeApi()
     renderApp('/assistant/new')
 
-    const picker = await screen.findByRole('combobox', { name: 'Effort' })
-    expect(picker).toHaveValue('')
-    expect(
-      within(picker)
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual(['Default (medium)', 'none', 'low', 'medium', 'high', 'extra high', 'max'])
+    await userEvent.click(await picker())
+    expect(choices('Effort').map((o) => o.textContent)).toEqual([
+      'None',
+      'Low',
+      'MediumDefault',
+      'High',
+      'Extra high',
+      'Max',
+    ])
+    expect(choice('Effort', /^Medium/)).toHaveAttribute('aria-pressed', 'true')
 
-    await userEvent.selectOptions(picker, 'extra high')
-    expect(await screen.findByText('Effort: extra high')).toBeInTheDocument()
-    await waitFor(() => expect(picker).toBeEnabled())
-    await userEvent.selectOptions(picker, 'Default (medium)')
-    expect(await screen.findByText('Effort: default')).toBeInTheDocument()
+    await userEvent.click(choice('Effort', /^Extra high/))
+    await waitFor(async () => expect(await picker()).toHaveAccessibleName(/Effort: Extra high$/))
+    await waitFor(() =>
+      expect(choice('Effort', /^Medium/)).toHaveAttribute('aria-disabled', 'false'),
+    )
+    await userEvent.click(choice('Effort', /^Medium/))
+    await waitFor(async () => expect(await picker()).toHaveAccessibleName(/Effort: Medium$/))
     expect(api.sent('PATCH', '/ai/settings').map((call) => call.body)).toEqual([
       { reasoning_effort: 'xhigh' },
       { reasoning_effort: null },
@@ -417,36 +429,76 @@ describe('assistant', () => {
     }
     fakeApi({ aiSettings: plain })
     renderApp('/assistant/new')
-    await screen.findByRole('combobox', { name: 'Model' })
-    expect(screen.queryByRole('combobox', { name: 'Effort' })).not.toBeInTheDocument()
+    await userEvent.click(await picker())
+    expect(choices('Model').length).toBeGreaterThan(0)
+    expect(screen.queryByRole('group', { name: 'Effort' })).not.toBeInTheDocument()
   })
 
   it('explains that the effort could not be changed', async () => {
     fakeApi({}, { 'PATCH /ai/settings': serverError })
     renderApp('/assistant/new')
-    const picker = await screen.findByRole('combobox', { name: 'Effort' })
-    await userEvent.selectOptions(picker, 'high')
+    await userEvent.click(await picker())
+    await userEvent.click(choice('Effort', /^High/))
     expect(await screen.findByText(/The effort could not be changed/)).toBeInTheDocument()
-    expect(picker).toHaveValue('')
+    expect(await picker()).toHaveAccessibleName(/Effort: Medium$/)
+  })
+
+  it('offers "Default" for a model that does not say its usual effort', async () => {
+    const settings = aiSettings()
+    const api = fakeApi({
+      aiSettings: {
+        ...settings,
+        reasoning_effort: 'high',
+        providers: settings.providers.map((p) => ({
+          ...p,
+          models: p.models.map((m) => ({ ...m, default_reasoning_effort: null })),
+        })),
+      },
+    })
+    renderApp('/assistant/new')
+    await userEvent.click(await picker())
+    await userEvent.click(choice('Effort', /^Default/))
+    await waitFor(async () => expect(await picker()).toHaveAccessibleName(/Effort: Default$/))
+    expect(api.sent('PATCH', '/ai/settings')[0]?.body).toEqual({ reasoning_effort: null })
+  })
+
+  it('works with the keyboard and closes on Escape or a click outside', async () => {
+    fakeApi()
+    renderApp('/assistant/new')
+    const button = await picker()
+
+    button.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(choice('Model', /^GPT-6 Luna/)).toHaveFocus()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('group', { name: 'Model' })).not.toBeInTheDocument()
+    expect(button).toHaveFocus()
+
+    await userEvent.click(button)
+    await userEvent.click(await composer())
+    expect(screen.queryByRole('group', { name: 'Model' })).not.toBeInTheDocument()
   })
 
   it('holds messages while the model is being changed', async () => {
     let finish: (response: Response) => void = () => {}
-    fakeApi(
+    const api = fakeApi(
       {},
       { 'PATCH /ai/settings': () => new Promise<Response>((resolve) => (finish = resolve)) },
     )
     renderApp('/assistant/new')
 
-    const picker = await screen.findByRole('combobox', { name: 'Model' })
-    await userEvent.selectOptions(picker, 'openai/gpt-6.1-terra')
+    await userEvent.click(await picker())
+    await userEvent.click(choice('Model', /^GPT-6.1 Terra/))
     expect(await composer()).toBeDisabled()
-    expect(picker).toBeDisabled()
+    // A second choice waits for the first one.
+    expect(choice('Model', /^GPT-6.1 Terra/)).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.click(choice('Effort', /^High/))
+    expect(api.sent('PATCH', '/ai/settings')).toHaveLength(1)
 
     // A refused change leaves the stored model selected and the chat usable.
     finish(serverError())
     expect(await screen.findByText(/The model could not be changed/)).toBeInTheDocument()
-    expect(picker).toHaveValue('openai/gpt-6-luna')
+    expect(await picker()).toHaveAccessibleName(/^Model: GPT-6 Luna/)
     expect(await composer()).toBeEnabled()
   })
 
