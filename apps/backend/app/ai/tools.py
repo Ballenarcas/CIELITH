@@ -64,7 +64,9 @@ logger = logging.getLogger(__name__)
 
 # Provider calls per turn are at most MAX_TOOL_ROUNDS + 1: the budget check covers them all.
 MAX_TOOL_ROUNDS = 2
-MAX_CALLS_PER_ROUND = 3
+# Four, so that tasks, reminders, calendar and email fit in one round: another round is one more
+# call to the model, and the owner waits for it.
+MAX_CALLS_PER_ROUND = 4
 RESULT_MAX_CHARS = 8000
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 50
