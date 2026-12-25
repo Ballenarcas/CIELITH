@@ -22,6 +22,8 @@ import {
 import { useAiSettings, useAiUsage, useUpdateAiSettings } from '@/features/ai/useAi'
 import type { UserSettings } from '@/features/auth/api'
 import { useCurrentUser, useUpdateUserSettings } from '@/features/auth/useAuth'
+import type { PushState } from '@/features/notifications/push'
+import { usePush, useSwitchPush } from '@/features/notifications/useNotifications'
 import { cn } from '@/lib/utils'
 
 const ENV_VAR: Record<string, string> = {
@@ -99,6 +101,7 @@ export function SettingsPage() {
         </>
       )}
 
+      <PushSection />
       {auth && <QuietHoursSection settings={auth.settings} />}
     </div>
   )
@@ -136,6 +139,58 @@ function More({ label, children }: { label: string; children: ReactNode }) {
       </summary>
       <div className="mt-3 flex flex-col gap-3">{children}</div>
     </details>
+  )
+}
+
+const PUSH_HELP: Record<Exclude<PushState, 'on' | 'off'>, string> = {
+  unsupported:
+    'This browser cannot receive them. On an iPhone or iPad, add CIELITH to the Home Screen and open it from there.',
+  no_key: 'The server cannot send them yet: it needs PUSH_PRIVATE_KEY in its environment.',
+  blocked: 'You blocked them for this site. Allow them in the settings of the browser first.',
+}
+
+function PushSection() {
+  const { data: state, isError } = usePush()
+  const update = useSwitchPush()
+
+  return (
+    <Section
+      id="push-heading"
+      title="Notifications on this device"
+      description="With CIELITH closed, know that a reminder is due, an email needs a reply or a change waits for your approval. They never say who wrote or what it says."
+    >
+      {isError ? (
+        <p role="alert" className="text-sm text-danger">
+          Unable to check them. Reload the page to try again.
+        </p>
+      ) : !state ? (
+        <p role="status" className="text-sm text-muted">
+          Checking this device…
+        </p>
+      ) : state === 'on' || state === 'off' ? (
+        <div className="flex items-center gap-3">
+          <Button
+            variant={state === 'on' ? 'secondary' : 'primary'}
+            disabled={update.isPending}
+            onClick={() => update.mutate(state === 'off')}
+          >
+            {state === 'on' ? 'Turn off' : 'Turn on'}
+          </Button>
+          {state === 'on' && (
+            <span role="status" className="text-xs text-success">
+              On
+            </span>
+          )}
+        </div>
+      ) : (
+        <p className="text-sm text-muted">{PUSH_HELP[state]}</p>
+      )}
+      {update.isError && (
+        <p role="alert" className="text-sm text-danger">
+          They could not be changed. Try again.
+        </p>
+      )}
+    </Section>
   )
 }
 
