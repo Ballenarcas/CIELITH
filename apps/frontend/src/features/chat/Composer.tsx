@@ -43,7 +43,7 @@ export function Composer({
   }
 
   return (
-    <form onSubmit={(event) => void submit(event)} className="pt-2">
+    <form onSubmit={(event) => void submit(event)} className="mx-auto w-full max-w-3xl pt-2">
       <div
         className={cn(
           'flex items-end gap-2 rounded-xl border border-border bg-surface px-3 py-2 transition-colors focus-within:border-accent',

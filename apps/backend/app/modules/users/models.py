@@ -58,6 +58,9 @@ class UserSettings(Base):
     # Local times in `timezone`; an end before the start is on the next day. Null: off.
     quiet_start: Mapped[time | None] = mapped_column(Time, default=None)
     quiet_end: Mapped[time | None] = mapped_column(Time, default=None)
+    # Local time of the daily briefing, and when the next one is due. Null: off.
+    briefing_at: Mapped[time | None] = mapped_column(Time, default=None)
+    briefing_next: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow

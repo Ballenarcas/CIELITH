@@ -90,7 +90,10 @@ export function ActivityPage() {
                     After reading your {item.provenance.replace('+', ' and ')}
                   </Badge>
                 )}
-                <time dateTime={item.created_at} className="shrink-0 text-xs text-subtle">
+                <time
+                  dateTime={item.created_at}
+                  className="shrink-0 text-xs text-subtle sm:order-first sm:w-36"
+                >
                   {formatDateTime(item.created_at, auth?.settings.locale, auth?.settings.timezone)}
                 </time>
               </li>

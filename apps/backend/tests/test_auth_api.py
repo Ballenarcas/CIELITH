@@ -34,6 +34,7 @@ def test_login_success_sets_cookie_and_hides_secrets(client: TestClient, user: U
         "locale": "es-ES",
         "quiet_start": None,
         "quiet_end": None,
+        "briefing_at": None,
     }
     assert body["csrf_token"]
     assert "password" not in res.text

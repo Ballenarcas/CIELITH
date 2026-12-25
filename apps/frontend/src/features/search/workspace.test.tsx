@@ -32,7 +32,9 @@ describe('dashboard', () => {
 
     expect(await within(main).findByText('2 tasks need your attention today.')).toBeInTheDocument()
 
-    const focus = await within(main).findByRole('list', { name: 'Due today or overdue' })
+    const focus = await within(main).findByRole('list', {
+      name: 'Due today, overdue or in progress',
+    })
     expect(within(focus).getByText('Water plants')).toBeInTheDocument()
     expect(within(focus).getByText('Late bill')).toBeInTheDocument()
 
@@ -41,14 +43,31 @@ describe('dashboard', () => {
     expect(within(main).queryByText('Far away')).not.toBeInTheDocument()
   })
 
+  it('shows what is in progress in Today, whatever its date, and only there', async () => {
+    const soon = addDays(todayIn('UTC'), 3)
+    fakeApi({
+      tasks: [
+        task({ title: 'Started', status: 'in_progress' }),
+        task({ title: 'Started, due soon', status: 'in_progress', due_date: soon }),
+      ],
+    })
+    renderApp('/')
+    const today = await screen.findByRole('list', { name: 'Due today, overdue or in progress' })
+    expect(within(today).getByText('Started')).toBeInTheDocument()
+    expect(within(today).getByText('Started, due soon')).toBeInTheDocument()
+    expect(await screen.findByText('Nothing scheduled for the coming week.')).toBeInTheDocument()
+  })
+
   it('captures a task for today without leaving the dashboard', async () => {
     const api = fakeApi()
     renderApp('/')
     expect(await screen.findByText('You are clear for today')).toBeInTheDocument()
-    expect(screen.getByText('Nothing is due today. A good day to get ahead.')).toBeInTheDocument()
+    expect(
+      screen.getByText('Nothing is due or in progress. A good day to get ahead.'),
+    ).toBeInTheDocument()
 
     await userEvent.type(screen.getByRole('textbox', { name: 'New task title' }), 'Stretch{Enter}')
-    const focus = await screen.findByRole('list', { name: 'Due today or overdue' })
+    const focus = await screen.findByRole('list', { name: 'Due today, overdue or in progress' })
     expect(within(focus).getByText('Stretch')).toBeInTheDocument()
     expect(api.sent('POST', '/tasks')[0]?.body).toEqual({ title: 'Stretch', due_date: today })
     expect(await screen.findByText('1 task needs your attention today.')).toBeInTheDocument()

@@ -645,9 +645,11 @@ def test_deleting_the_conversation_deletes_its_actions_and_snapshots(
 VERSIONS = Path(__file__).resolve().parent.parent / "alembic" / "versions"
 
 
-def test_there_is_a_single_head_and_it_is_0026() -> None:
+def test_there_is_a_single_head_and_it_is_0027() -> None:
     script = ScriptDirectory.from_config(Config("alembic.ini"))
-    assert script.get_heads() == ["0026"]
+    assert script.get_heads() == ["0027"]
+    rev_0027 = script.get_revision("0027")
+    assert rev_0027 is not None and rev_0027.down_revision == "0026"
     rev_0026 = script.get_revision("0026")
     assert rev_0026 is not None and rev_0026.down_revision == "0025"
     rev_0025 = script.get_revision("0025")

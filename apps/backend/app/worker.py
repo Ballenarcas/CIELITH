@@ -19,6 +19,7 @@ from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.database.session import get_session_opener
 from app.demo import EVENT_KIND, show_event
+from app.modules.briefing import service as briefing
 from app.modules.events import queue
 from app.modules.events.models import Job
 from app.modules.mail import service as mail
@@ -39,6 +40,7 @@ HANDLERS: dict[str, Handler] = {
     mail.JOB_KIND: mail.deliver_notice,
     approvals.JOB_KIND: approvals.announce_waiting,
     push.JOB_KIND: push.deliver,
+    briefing.JOB_KIND: briefing.deliver,
     EVENT_KIND: show_event,  # only the demo creates these
 }
 

@@ -8,6 +8,8 @@ import { renderApp } from '@/test/renderApp'
 
 const today = todayIn('UTC')
 const list = (name: string) => screen.findByRole('list', { name })
+// Open tasks come in three lists.
+const open = () => screen.findByRole('group', { name: 'Open tasks' })
 
 afterEach(() => setCsrfToken(null))
 
@@ -41,13 +43,34 @@ describe('tasks page', () => {
     })
     renderApp('/tasks')
 
-    const items = within(await list('Open tasks')).getAllByRole('listitem')
+    const items = within(await open()).getAllByRole('listitem')
     expect(items).toHaveLength(2)
     expect(within(items[0]!).getByText('Pay rent')).toBeInTheDocument()
     expect(within(items[0]!).getByText('Overdue:')).toBeInTheDocument()
     expect(within(items[0]!).getByText('High priority')).toBeInTheDocument()
     expect(within(items[1]!).getByText('Today')).toBeInTheDocument()
     expect(screen.queryByText('Old chore')).not.toBeInTheDocument()
+  })
+
+  it('groups open tasks by when they have to be done', async () => {
+    fakeApi({
+      tasks: [
+        task({ title: 'Overdue', due_date: addDays(today, -1) }),
+        task({ title: 'Started', status: 'in_progress', due_date: addDays(today, 9) }),
+        task({ title: 'Next week', due_date: addDays(today, 7) }),
+      ],
+    })
+    renderApp('/tasks')
+    const titles = async (name: string) =>
+      within(await list(name))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent)
+    expect(await titles('Today')).toEqual([
+      expect.stringContaining('Overdue'),
+      expect.stringContaining('Started'),
+    ])
+    expect(await titles('Later')).toEqual([expect.stringContaining('Next week')])
+    expect(screen.queryByRole('list', { name: 'No date' })).not.toBeInTheDocument()
   })
 
   it('captures a task with one line and keeps the input ready', async () => {
@@ -58,7 +81,7 @@ describe('tasks page', () => {
     const input = screen.getByRole('textbox', { name: 'New task title' })
     await userEvent.type(input, '  Call the bank {Enter}')
 
-    expect(within(await list('Open tasks')).getByText('Call the bank')).toBeInTheDocument()
+    expect(within(await open()).getByText('Call the bank')).toBeInTheDocument()
     await waitFor(() => expect(input).toHaveValue(''))
     const [post] = api.sent('POST', '/tasks')
     expect(post?.body).toEqual({ title: 'Call the bank' })
@@ -103,7 +126,7 @@ describe('tasks page', () => {
       ],
     })
     const router = renderApp('/tasks')
-    await list('Open tasks')
+    await open()
     const last = () => api.sent('GET', '/tasks').at(-1)!.url.searchParams
 
     await userEvent.click(screen.getByRole('button', { name: 'Today' }))
@@ -128,9 +151,7 @@ describe('tasks page', () => {
     expect(await screen.findByText('No matching tasks')).toBeInTheDocument()
     expect(last().get('q')).toBe('zzz')
     await userEvent.click(screen.getByRole('button', { name: 'Clear search' }))
-    await waitFor(async () =>
-      expect(within(await list('Open tasks')).getAllByRole('listitem')).toHaveLength(4),
-    )
+    await waitFor(async () => expect(within(await open()).getAllByRole('listitem')).toHaveLength(4))
   })
 
   it('creates a detailed task from the dialog', async () => {

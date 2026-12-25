@@ -41,6 +41,7 @@ class UserSettingsOut(BaseModel):
     locale: str
     quiet_start: LocalTime | None
     quiet_end: LocalTime | None
+    briefing_at: LocalTime | None
 
 
 class UserSettingsUpdate(BaseModel):
@@ -50,6 +51,7 @@ class UserSettingsUpdate(BaseModel):
     timezone: str | None = None
     quiet_start: LocalTime | None = None
     quiet_end: LocalTime | None = None
+    briefing_at: LocalTime | None = None
 
     _required = field_validator("timezone")(reject_null)
 
