@@ -1,6 +1,6 @@
-import { X } from 'lucide-react'
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 
+import { X } from '@/components/ui/icons'
 import { cn } from '@/lib/utils'
 
 let cachedDisplayTransition: boolean | undefined

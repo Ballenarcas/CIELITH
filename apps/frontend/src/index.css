@@ -104,11 +104,6 @@
     cursor: pointer;
   }
 
-  /* Unified icon stroke across the whole app. */
-  .lucide {
-    stroke-width: 1.5;
-  }
-
   ::selection {
     background-color: color-mix(in oklab, var(--color-accent) 30%, transparent);
     color: var(--color-foreground);

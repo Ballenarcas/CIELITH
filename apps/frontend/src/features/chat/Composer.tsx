@@ -1,6 +1,6 @@
-import { ArrowUp, Square } from 'lucide-react'
 import { useState, type FormEvent, type KeyboardEvent } from 'react'
 
+import { ArrowUp, Square } from '@/components/ui/icons'
 import { cn } from '@/lib/utils'
 
 import { MESSAGE_MAX_LENGTH } from './api'

@@ -1,8 +1,8 @@
-import { Bell } from 'lucide-react'
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/Button'
 import { Dialog } from '@/components/ui/Dialog'
+import { Bell } from '@/components/ui/icons'
 import { useCurrentUser } from '@/features/auth/useAuth'
 import { formatDateTime } from '@/lib/dates'
 

@@ -1,4 +1,3 @@
-import { AlertTriangle, KeyRound } from 'lucide-react'
 import { useState, type FormEvent, type ReactNode } from 'react'
 
 import { ApiError } from '@/api/client'
@@ -6,6 +5,7 @@ import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { AlertTriangle, KeyRound } from '@/components/ui/icons'
 import { Input } from '@/components/ui/Input'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { SectionHeader } from '@/components/ui/SectionHeader'

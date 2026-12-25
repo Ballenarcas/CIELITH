@@ -1,8 +1,8 @@
-import { CalendarCheck, CheckCircle2, ListTodo, Plus, Search, SearchX } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 
 import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { CalendarCheck, CheckCircle2, ListTodo, Plus, Search, SearchX } from '@/components/ui/icons'
 import { Input } from '@/components/ui/Input'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { useCurrentUser } from '@/features/auth/useAuth'

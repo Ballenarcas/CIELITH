@@ -1,8 +1,8 @@
-import { LogOut, X } from 'lucide-react'
 import { Link, NavLink } from 'react-router-dom'
 
 import { Avatar } from '@/components/ui/Avatar'
 import { Brand } from '@/components/ui/Brand'
+import { LogOut, X } from '@/components/ui/icons'
 import { cn } from '@/lib/utils'
 
 import { navigation, type NavigationItem } from './navigation'

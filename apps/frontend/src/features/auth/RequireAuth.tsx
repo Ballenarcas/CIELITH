@@ -31,7 +31,9 @@ export function RequireAuth() {
           <BrandMark className="size-10" />
           <div className="space-y-1">
             <p className="text-sm font-medium text-foreground">Unable to reach the server.</p>
-            <p className="text-sm text-muted">Check that the backend is running, then try again.</p>
+            <p className="text-sm text-muted">
+              Check your connection and that the server is on, then try again.
+            </p>
           </div>
           <Button variant="secondary" onClick={() => void refetch()}>
             Retry

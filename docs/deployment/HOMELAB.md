@@ -27,6 +27,8 @@ The `deploy` branch and the images appear with the first version tag after v0.5.
 
 Do not use `tailscale funnel`: it would publish CIELITH to the internet.
 
+Once the stack of step 3 is running, you can install CIELITH as an app on each device. On a computer, use the install button in the address bar of Chrome or Edge. On Android, Chrome menu > Install app. On iPhone and iPad, Safari > Share > Add to Home Screen, and sign in again there. It still needs Tailscale and the server: without them it only says that it cannot reach it.
+
 ## 3. The stack in Portainer
 
 Stacks > Add stack > Repository:

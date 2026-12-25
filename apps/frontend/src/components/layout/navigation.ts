@@ -6,12 +6,12 @@ import {
   Mail,
   MessageSquare,
   Settings,
-  type LucideIcon,
-} from 'lucide-react'
+  type Icon,
+} from '@/components/ui/icons'
 
 export interface NavigationItem {
   label: string
-  icon: LucideIcon
+  icon: Icon
   to: string
 }
 

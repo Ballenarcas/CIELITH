@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query'
-import { CornerDownLeft, ListTodo, Plus, Search, type LucideIcon } from 'lucide-react'
 import { useId, useRef, useState, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { z } from 'zod'
@@ -7,6 +6,7 @@ import { z } from 'zod'
 import { apiFetch } from '@/api/client'
 import { withQuery } from '@/api/query'
 import { navigation } from '@/components/layout/navigation'
+import { CornerDownLeft, ListTodo, Plus, Search, type Icon } from '@/components/ui/icons'
 import { useDebounced } from '@/lib/useDebounced'
 import { useModal } from '@/lib/useModal'
 import { cn } from '@/lib/utils'
@@ -28,7 +28,7 @@ interface Command {
   key: string
   label: string
   hint: string
-  icon: LucideIcon
+  icon: Icon
   to: string
 }
 
@@ -51,7 +51,7 @@ const ACTIONS: Command[] = [
   },
 ]
 
-const HIT: Record<Hit['type'], { icon: LucideIcon; hint: string; to: (id: string) => string }> = {
+const HIT: Record<Hit['type'], { icon: Icon; hint: string; to: (id: string) => string }> = {
   task: { icon: ListTodo, hint: 'Task', to: (id) => `/tasks?task=${id}` },
 }
 

@@ -1,7 +1,7 @@
-import { ChevronDown } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
+import { ChevronDown } from '@/components/ui/icons'
 import { Select } from '@/components/ui/Select'
 
 import { modelOption, type AiSettings, type AiSettingsChanges } from './api'

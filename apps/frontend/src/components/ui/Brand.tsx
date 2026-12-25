@@ -2,19 +2,7 @@ import { cn } from '@/lib/utils'
 
 export function BrandMark({ className }: { className?: string }) {
   return (
-    <span
-      className={cn(
-        'grid size-7 shrink-0 place-items-center overflow-hidden rounded-md',
-        className,
-      )}
-    >
-      <img
-        src="/logo.png"
-        alt=""
-        aria-hidden="true"
-        className="size-full scale-[1.8] object-cover"
-      />
-    </span>
+    <img src="/logo.png" alt="" aria-hidden="true" className={cn('size-7 shrink-0', className)} />
   )
 }
 
