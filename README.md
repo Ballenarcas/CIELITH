@@ -22,12 +22,14 @@ A self-hosted personal AI agent being built around four promises:
 | Tasks, by hand or through the assistant | Works; the assistant's changes can be undone, and it needs your approval to delete |
 | Memory | The assistant saves lasting facts you state; you can edit or undo them. Pinned ones go with every message, the others when they share words with it |
 | Activity | A read-only page with what the assistant did, what you approved or rejected, and whether the audit log is intact |
-| Reminders | Ask for one in the chat; it appears in the bell of the app at its time, while the worker is running. No email or phone notices, and no repeating reminders |
+| Reminders | Ask for one in the chat; it appears in the bell of the app at its time, while the worker is running, and on your devices if you turn notifications on. No repeating reminders |
+| Daily briefing | Optional, at the time you choose: how many tasks, reminders and emails wait, and which tasks are in progress. Written by code, not by a model |
+| App and notifications | Installs on your computer and phone from the address with HTTPS. Each device can get notices with the app closed. They never say who wrote or what it says, and nothing can be approved from them. Not yet tried on a real phone |
 | Background jobs | Survive a crash, are retried and wait for the end of your quiet hours, except reminders |
-| Calendar | Optional, read-only, from one or more iCal links. Recurring events appear only on their first date |
+| Calendar | Optional, read-only, from one or more iCal links. Repeating events appear on each of their dates, except those with rules that calendar apps do not usually offer |
 | Email | Optional: stores the text of new email from one inbox over IMAP, without changing it. A model you choose sorts it, and the bell says when one needs a reply. You read it as plain text on the Email page, and the assistant can list it but never sees the text. You can import the last 7 or 30 days, which no model reads on its own. That model, or another you choose, drafts a reply when you ask, for you to edit. It is sent over SMTP only after you approve the exact recipient, subject, text and files, and never twice by itself |
 | Accounts | Server-side sessions, CSRF protection, login limits and invite-only registration |
-| Production deployment | On a private server with Portainer and Tailscale, updated by each release: [how](docs/deployment/HOMELAB.md). Not yet used for real |
+| Production deployment | On a private server with Portainer and Tailscale, updated by each release: [how](docs/deployment/HOMELAB.md) |
 
 ## Try the demo
 
@@ -74,7 +76,7 @@ Open http://localhost:5173. To use the assistant, set `OPENAI_API_KEY` or `ANTHR
 | v0.5.1 (released) | Importing older email when you ask, and each release deployed to a homelab with Portainer, with private access from the phone |
 | v0.5.2 (released) | Choosing how much the model thinks in the chat |
 | v0.6.0 (released) | Memory that finds what shares words with your message. Finding it by meaning waits until a measurement shows that it helps |
-| v0.7.0 | An app you can install on your computer and phone, notifications with the app closed, briefings, and faster replies in the chat, measuring first where the time goes |
+| v0.7.0 (released) | An app you can install on your computer and phone, notifications with the app closed, a daily briefing, pages made for wide screens and fewer calls to the model in the chat |
 | v0.8.0 | Voice in the browser and phone calls |
 | v0.9.0 | Production hardening, scheduled backups and benchmarks |
 | v1.0.0 | The whole loop, stable |

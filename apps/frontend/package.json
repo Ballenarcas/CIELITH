@@ -1,7 +1,7 @@
 {
   "name": "cielith-frontend",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "packageManager": "pnpm@10.34.9",
   "type": "module",
   "scripts": {

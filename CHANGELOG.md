@@ -4,10 +4,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-25
+
+An app that tells you things when it is closed, and what your day looks like.
+
+On a homelab with Portainer it installs itself. On your computer, pull, run `docker compose up --build -d` and then `docker compose exec backend alembic upgrade head`: there are two migrations, `0026` and `0027`, which only add a table and two columns. Notifications with the app closed need a new variable, `PUSH_PRIVATE_KEY`; the rest works without it.
+
 ### Added
 
 - Install CIELITH as an app on your computer and phone, from the address with HTTPS. Without a connection it opens and says so: no email, task, memory or conversation is stored on the device.
-
 - Notifications with the app closed, on each device where you turn them on in Settings: a reminder is due, an email needs a reply or a change waits for your approval. They never say who wrote or what it says, and nothing can be approved from them. They need a new variable, `PUSH_PRIVATE_KEY`, and there is a database migration: see the [homelab guide](docs/deployment/HOMELAB.md#notifications-with-the-app-closed).
 - Daily briefing: choose a time in Settings and the bell, and your devices if you turned notifications on, tell you how many tasks, reminders and new emails wait and which tasks are in progress. No model writes it, so it costs nothing. The home page adds what else today has: calendar, reminders and email to answer.
 - Repeating calendar events appear on each of their dates, in the home page and for the assistant. Before, only the first one did.
