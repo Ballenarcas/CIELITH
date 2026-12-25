@@ -93,7 +93,7 @@ class Settings(BaseSettings):
     # Model ids must exist in the pricing catalog (app/ai/pricing.json or AI_PRICING_FILE).
     # The default provider's model must also be verified there; the other provider's model
     # is tolerated while unverified (that provider then has no selectable default).
-    ai_anthropic_model: str = "claude-opus-5-5"
+    ai_anthropic_model: str = "claude-opus-5-6"
     ai_openai_model: str = "gpt-6-luna"
     ai_max_output_tokens: int = Field(default=4096, ge=256, le=32_000)
     ai_request_timeout_seconds: int = Field(default=120, ge=5, le=600)

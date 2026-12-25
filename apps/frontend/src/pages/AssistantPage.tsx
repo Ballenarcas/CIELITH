@@ -230,17 +230,6 @@ export function AssistantPage() {
             <h1 className="truncate text-sm font-semibold text-foreground">
               {current?.title ?? (conversationId ? 'Conversation' : 'New conversation')}
             </h1>
-            <ModelPicker
-              settings={settings.data}
-              disabled={switchModel.isPending || chat.isStreaming}
-              onChange={(changes) => switchModel.mutate(changes)}
-            />
-            {switchModel.isError && (
-              <p role="alert" className="mt-1 text-xs text-danger">
-                The {switchModel.variables.model ? 'model' : 'effort'} could not be changed. Try
-                again.
-              </p>
-            )}
           </div>
           {current && (
             <>
@@ -389,6 +378,12 @@ export function AssistantPage() {
           </p>
         )}
 
+        {switchModel.isError && (
+          <p role="alert" className="mb-1 text-sm text-danger">
+            The {switchModel.variables.model ? 'model' : 'effort'} could not be changed. Try again.
+          </p>
+        )}
+
         <Composer
           key={conversationId ?? 'new'}
           onSend={send}
@@ -397,7 +392,13 @@ export function AssistantPage() {
           // A message must not leave with the previous choice while the change is being saved.
           disabledReason={switchModel.isPending ? 'Saving your choice…' : disabledReason}
           autoFocus
-        />
+        >
+          <ModelPicker
+            settings={settings.data}
+            disabled={switchModel.isPending || chat.isStreaming}
+            onChange={(changes) => switchModel.mutate(changes)}
+          />
+        </Composer>
       </div>
 
       <RenameDialog

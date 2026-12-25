@@ -2,7 +2,7 @@
 
 - **Status:** accepted, 2026-12-16
 - **Delivered in:** v0.1.0 to v1.0.0
-- **Amended by:** [0013](0013-installable-app.md) (an installable web app on the phone is in scope; native apps are not)
+- **Amended by:** [0013](0013-installable-app.md) (an installable web app on the phone is in scope; native apps are not), [0018](0018-voice-in-the-chat.md) (urgent items escalate to a notification, not to a call)
 
 ## Context
 

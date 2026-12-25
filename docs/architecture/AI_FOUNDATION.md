@@ -69,7 +69,7 @@ API keys are read from the server environment only. They are never stored in the
 |---|---|---|
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | empty | Provider credentials. A provider without a key cannot be selected or used |
 | `AI_DEFAULT_PROVIDER` | `openai` | Provider for a user who has not chosen yet. It must have a verified model, or the backend refuses to start |
-| `AI_ANTHROPIC_MODEL` | `claude-opus-5-5` | Default Anthropic model. Must be in the catalog and verified when Anthropic is the default provider; otherwise tolerated (Anthropic then has no default) |
+| `AI_ANTHROPIC_MODEL` | `claude-opus-5-6` | Default Anthropic model. Must be in the catalog and verified when Anthropic is the default provider; otherwise tolerated (Anthropic then has no default) |
 | `AI_OPENAI_MODEL` | `gpt-6-luna` | Default OpenAI model. Must be in the catalog and verified while OpenAI is the default provider, or the backend refuses to start |
 | `AI_MAX_OUTPUT_TOKENS` | `4096` | Default output limit per reply (256–32 000) |
 | `AI_REQUEST_TIMEOUT_SECONDS` | `120` | How long to wait for the provider each time it is silent. A whole call can take twice that |
@@ -147,18 +147,18 @@ With the shipped catalog and no environment rate, the effective rate is 1.05 (un
 
 **In the API.** `GET`/`PATCH /ai/settings` return `usd_to_eur` (the effective rate, the only rate published) and an `fx` object that explains it: `source`, `reference`, `as_of`, `estimated`, `stale`, `margin`, `max_age_days`. `GET /ai/usage` and the budget summary in the chat stream include `fx_estimated`, which describes the current rate used for new costs and for the cap check; past records keep their own rate. The Settings page shows the rate, its origin and, when it is an estimate, why.
 
-Shipped catalog (2026-12-24), prices in USD per million input / cache read / cache write / output tokens, all with metadata verified against the providers' documentation and live access unverified:
+Shipped catalog (2026-12-25), prices in USD per million input / cache read / cache write / output tokens, all with metadata verified against the providers' documentation and live access unverified:
 
 | Anthropic | Price | OpenAI | Price |
 |---|---|---|---|
 | `claude-fable-5-2` | $8 / $0.20 / $10 / $40 | `gpt-6.3-astra` | $8 / $0.40 / $10 / $40 |
-| `claude-opus-5-5` | $4 / $0.20 / $5 / $20 | `gpt-6.2-sol` | $2 / $0.10 / $2.50 / $10 |
-| `claude-sonnet-5-5` | $2 / $0.10 / $2.50 / $10 | `gpt-6.1-terra` | $1 / $0.05 / $1.25 / $5 |
+| `claude-opus-5-6`, `claude-opus-5-5` | $4 / $0.20 / $5 / $20 | `gpt-6.2-sol` | $2 / $0.10 / $2.50 / $10 |
+| `claude-sonnet-5-6`, `claude-sonnet-5-5` | $2 / $0.10 / $2.50 / $10 | `gpt-6.1-terra` | $1 / $0.05 / $1.25 / $5 |
 | `claude-haiku-5-5` | $0.10 / $0.01 / $0.125 / $0.50 | `gpt-6-luna` | $0.10 / $0.01 / $0.125 / $0.50 |
 
 `cache_read_per_mtok` and `cache_write_per_mtok` are optional, but always together. The chat only caches with a model that has them.
 
-Context is 1,000,000 tokens (Anthropic) or 1,050,000 (OpenAI) and output 128,000. `gpt-6.2-sol` has no effort list because its documentation gives none. `long_context_threshold_tokens` is metadata only: above it OpenAI (272,000) and Claude Haiku 5.5 (100,000; the other Claude models have one price) charge more, and those prices are not modelled. The default context stays far below both; with `AI_CONTEXT_MAX_CHARS` near its maximum, Haiku's cost could be underestimated. Re-check the sources before relying on any of them.
+Context is 1,000,000 tokens (Anthropic) or 1,050,000 (OpenAI) and output 128,000. The levels of `gpt-6.2-sol` come from the list of models, because its own page only says that it rejects `none`. Claude Opus 5.6 needs an Anthropic account with 30-day data retention, the standard one; otherwise its requests fail. The 5.6 models reject a request whose instructions, tools or earlier messages changed after they produced a thinking block: a turn builds them once, and thinking never leaves its turn. `long_context_threshold_tokens` is metadata only: above it OpenAI (272,000) and Claude Haiku 5.5 (100,000; the other Claude models have one price) charge more, and those prices are not modelled. The default context stays far below both; with `AI_CONTEXT_MAX_CHARS` near its maximum, Haiku's cost could be underestimated. Re-check the sources before relying on any of them.
 
 ### Live verification (`verify-provider`)
 

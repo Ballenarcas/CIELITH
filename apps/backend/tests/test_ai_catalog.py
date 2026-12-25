@@ -81,13 +81,15 @@ SHIPPED: dict[str, dict[str, Any]] = {
     # id: (input, output, efforts, default effort)
     "anthropic": {
         "claude-fable-5-2": ("8", "40", ALL_EFFORTS[1:], "high"),
+        "claude-opus-5-6": ("4", "20", ALL_EFFORTS[1:], "medium"),
         "claude-opus-5-5": ("4", "20", ALL_EFFORTS[1:], "medium"),
+        "claude-sonnet-5-6": ("2", "10", ALL_EFFORTS[1:], "medium"),
         "claude-sonnet-5-5": ("2", "10", ALL_EFFORTS[1:], "high"),
         "claude-haiku-5-5": ("0.1", "0.5", ALL_EFFORTS[1:], "medium"),
     },
     "openai": {
         "gpt-6.3-astra": ("8", "40", ALL_EFFORTS[1:], None),
-        "gpt-6.2-sol": ("2", "10", None, None),  # its page does not list them
+        "gpt-6.2-sol": ("2", "10", ALL_EFFORTS[1:], None),
         "gpt-6.1-terra": ("1", "5", ALL_EFFORTS, "medium"),
         "gpt-6-luna": ("0.1", "0.5", ALL_EFFORTS, "medium"),
     },
@@ -119,9 +121,11 @@ def test_shipped_models_are_documented_but_not_live_tested(
         assert entry.auto_routable is False
         assert entry.verification.metadata == "verified"
         assert entry.verification.live_access == "unverified"  # never implied by metadata
-        assert entry.verification.last_checked_on == date(2026, 12, 16)
+        earlier = entry.id in ("claude-opus-5-5", "claude-sonnet-5-5")
+        assert entry.verification.last_checked_on == date(2026, 12, 16 if earlier else 25)
         assert entry.verification.source == (
-            OPENAI_DOCS + entry.id
+            # The page of Sol does not list its levels; the list of models does.
+            (OPENAI_DOCS + entry.id).removesuffix("/gpt-6.2-sol")
             if provider == "openai"
             else ANTHROPIC_DOCS.format(entry.id.removeprefix("claude-"))
         )
@@ -133,7 +137,7 @@ def test_shipped_models_are_documented_but_not_live_tested(
 
 def test_shipped_catalog_keeps_version_and_currency_block() -> None:
     catalog = load_catalog()
-    assert catalog.version == "2026-12-24"
+    assert catalog.version == "2026-12-25"
     assert catalog.currency.base_usd_to_eur == Decimal("1")
     assert catalog.currency.as_of is None
     assert catalog.currency.reference == "parity fallback: no verified reference rate configured"
@@ -149,7 +153,9 @@ def test_no_automatic_routing_anywhere_in_the_shipped_catalog() -> None:
 
 SHIPPED_CACHE_PRICES: dict[str, tuple[Decimal, Decimal]] = {
     "claude-fable-5-2": (Decimal("0.20"), Decimal("10")),
+    "claude-opus-5-6": (Decimal("0.20"), Decimal("5")),
     "claude-opus-5-5": (Decimal("0.20"), Decimal("5")),
+    "claude-sonnet-5-6": (Decimal("0.10"), Decimal("2.50")),
     "claude-sonnet-5-5": (Decimal("0.10"), Decimal("2.50")),
     "claude-haiku-5-5": (Decimal("0.01"), Decimal("0.125")),
     "gpt-6.3-astra": (Decimal("0.40"), Decimal("10")),
@@ -284,9 +290,9 @@ TODAY = date(2026, 11, 13)
 
 def test_shipped_catalog_passes_v1_to_v9() -> None:
     catalog = load_catalog()  # V1, V3, V4, V6, V7, V8, V9: model validation
-    assert catalog.version == "2026-12-24"  # unchanged by V9
+    assert catalog.version == "2026-12-25"  # unchanged by V9
     check_catalog_at_startup(
-        catalog, ProviderRegistry(defaults()).names(), date(2026, 12, 16)
+        catalog, ProviderRegistry(defaults()).names(), date(2026, 12, 25)
     )  # V2, V5
 
 
@@ -391,7 +397,7 @@ def test_v12_default_model_is_the_configured_verified_one_or_none() -> None:
     )
     # Unknown: no fallback to the provider's first catalog model.
     assert default_model(defaults(ai_openai_model="gpt-retired"), catalog, "openai") is None
-    assert default_model(defaults(), catalog, "anthropic") == "claude-opus-5-5"
+    assert default_model(defaults(), catalog, "anthropic") == "claude-opus-5-6"
     # Unverified: no default, and no substitute.
     assert default_model(defaults(), catalog_with_unverified_anthropic(), "anthropic") is None
     assert default_model(defaults(), catalog, "nobody") is None
@@ -400,7 +406,7 @@ def test_v12_default_model_is_the_configured_verified_one_or_none() -> None:
 def test_v13_shipped_defaults_pass_and_tolerate_an_unverified_anthropic_model() -> None:
     config = defaults()
     assert (config.ai_default_provider, config.ai_openai_model) == ("openai", "gpt-6-luna")
-    assert config.ai_anthropic_model == "claude-opus-5-5"
+    assert config.ai_anthropic_model == "claude-opus-5-6"
     check_ai_defaults(config, load_catalog())  # does not raise, and needs no API key
     check_ai_defaults(config, catalog_with_unverified_anthropic())
     check_ai_defaults(defaults(ai_default_provider="anthropic"), load_catalog())

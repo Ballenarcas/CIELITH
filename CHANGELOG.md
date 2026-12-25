@@ -4,6 +4,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Claude Opus 5.6 and Claude Sonnet 5.6, at the same price as the 5.5 ones, which stay. A new installation with Anthropic starts with Opus 5.6; the model you already chose does not change. Opus 5.6 needs an Anthropic account with the standard 30-day data retention.
+- Choosing how much GPT-6.2 Sol thinks: OpenAI now says which levels it has.
+
+### Changed
+
+- The model and its effort are chosen in one list next to the send button, with the price of each model, instead of two small menus under the title.
+
 ## [0.7.0] - 2026-12-25
 
 An app that tells you things when it is closed, and what your day looks like.
