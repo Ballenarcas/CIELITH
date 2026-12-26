@@ -17,8 +17,8 @@ A self-hosted personal AI agent being built around four promises:
 
 | Area | State |
 |---|---|
-| Chat with streamed replies and saved conversations | Works with Anthropic and OpenAI; needs your own API key |
-| Voice | Dictate a message and read it before sending it, or talk without hands and hear the answer. Off by default: what you say goes to OpenAI, so it needs that key |
+| Chat with streamed replies and saved conversations | Works with Anthropic and OpenAI; needs your own API key. You can write how the assistant speaks |
+| Voice | Dictate a message and read it before sending it, or talk without hands and hear the answer, in a voice that runs on your server. You can write how it says a word. Off by default: what you say goes to OpenAI, so it needs that key |
 | Monthly budget | The worst case of each request is priced before sending it |
 | Tasks, by hand or through the assistant | Works; the assistant's changes can be undone, and it needs your approval to delete |
 | Memory | The assistant saves lasting facts you state; you can edit or undo them. Pinned ones go with every message, the others when they share words with it |
@@ -78,7 +78,7 @@ Open http://localhost:5173. To use the assistant, set `OPENAI_API_KEY` or `ANTHR
 | v0.5.2 (released) | Choosing how much the model thinks in the chat |
 | v0.6.0 (released) | Memory that finds what shares words with your message. Finding it by meaning waits until a measurement shows that it helps |
 | v0.7.0 (released) | An app you can install on your computer and phone, notifications with the app closed, a daily briefing, pages made for wide screens and fewer calls to the model in the chat |
-| v0.8.0 | Choosing the model and its effort next to the message, the newest models, and voice in the chat: dictating and talking without hands |
+| v0.8.0 (released) | Choosing the model and its effort next to the message, the newest models, a personality for the assistant, and voice in the chat: dictating, and talking without hands with a voice that runs on the server |
 | v0.9.0 | Production hardening, scheduled backups and benchmarks |
 | v1.0.0 | The whole loop, stable |
 
