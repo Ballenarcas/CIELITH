@@ -4,6 +4,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-26
+
+Ready to be trusted with your data: it is copied every day, and each copy is restored to check that it works.
+
+On a homelab with Portainer it installs itself, after saving a copy of the database, and a new `daily-backup` container starts. There are no migrations. Two things are optional, as variables of the stack:
+
+- `POSTGRES_APP_PASSWORD`, a new password of 16 characters or more, so that the application cannot change its own audit log. Recommended.
+- `CIELITH_BACKUPS`, a folder of the server on another disk, for the copies.
+
+To restore a copy, follow [the guide](https://github.com/Ballenarcas/CIELITH/blob/main/docs/deployment/HOMELAB.md#copies). The apps for Windows and Android only change their version number.
+
 ### Added
 
 - A copy of the database every day, restored in a separate database to check that it works. There are seven, one for each day of the week, and the bell tells you if one fails. `CIELITH_BACKUPS` keeps them in a folder of your server, better on another disk.
