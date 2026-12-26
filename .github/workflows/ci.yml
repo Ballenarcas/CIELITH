@@ -147,6 +147,9 @@ jobs:
       - name: Measure it with years of data
         run: |
           set -o pipefail
+          # Again from the start: the step before has already loaded the voice.
+          docker compose -f docker-compose.demo.yml restart backend
+          docker compose -f docker-compose.demo.yml up -d --wait
           docker compose -f docker-compose.demo.yml exec -T backend python - \
             < infra/scripts/benchmark.py | tee -a "$GITHUB_STEP_SUMMARY"
           for name in worker mail; do
