@@ -4,6 +4,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-26
+
+An app for Android.
+
+Download `cielith.apk` below on your phone, let the browser install it, and write the address of your server. If you turned on notifications in Chrome on that phone, turn them off there first, or each one arrives twice.
+
+On a homelab with Portainer the server updates itself. On your computer, pull and run `docker compose up --build -d`. There are no migrations.
+
 ### Added
 
 - An app for Android, to download from the release and install: its own icon, notifications with the app closed that do not depend on the browser, and the microphone. The first time it asks for the address of your server. Its pages come from your server, so they update with it; only a change in the app itself needs installing it again.
