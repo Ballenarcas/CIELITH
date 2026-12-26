@@ -244,6 +244,7 @@ def prepare_turn(
         today=f"{day.isoformat()} ({zone})",
         calendar=calendar,
         email=email,
+        personality=settings.personality,
     )
     tools_text = json.dumps([(t.name, t.description, t.parameters) for t in tools])
     estimated_input = estimate_tokens(

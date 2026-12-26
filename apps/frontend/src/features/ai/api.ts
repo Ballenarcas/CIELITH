@@ -67,6 +67,7 @@ const settingsSchema = z.object({
   // The server has the key it needs.
   dictation_available: z.boolean(),
   dictation_per_minute_usd: z.number().nullable(),
+  personality: z.string(),
   warning_thresholds: z.array(z.number()),
   request_timeout_seconds: z.number(),
   providers: z.array(providerSchema),
@@ -81,6 +82,7 @@ const settingsSchema = z.object({
     min_background_daily_eur: z.number(),
     max_background_daily_eur: z.number(),
     max_dictation_seconds: z.number().int(),
+    max_personality_length: z.number().int(),
   }),
 })
 export type AiSettings = z.infer<typeof settingsSchema>
@@ -131,6 +133,8 @@ export interface AiSettingsChanges {
   writer_model?: string | null
   background_daily_eur?: number
   dictation_enabled?: boolean
+  /** Empty removes it. */
+  personality?: string
 }
 
 /** What it costs, or why that is not known. Never an unverified model's prices. */

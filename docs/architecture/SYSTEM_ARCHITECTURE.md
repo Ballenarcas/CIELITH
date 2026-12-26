@@ -126,6 +126,7 @@ Errors use `{"error": {"code", "message"}}`. Only `model_not_verified` (422: the
 | `0027` | Time of the daily briefing in `user_settings` |
 | `0028` | `dictation_enabled` in `ai_settings` |
 | `0029` | `spoken` in `messages`; more room for `provenance` in `audit_log` and `approvals` |
+| `0030` | `personality` in `ai_settings` |
 
 ## Frontend (`apps/frontend/src`)
 

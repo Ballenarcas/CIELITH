@@ -426,6 +426,25 @@ describe('AI settings', () => {
     expect(await screen.findByText(/That value is not allowed/)).toBeInTheDocument()
   })
 
+  it('saves the personality of the assistant and removes it', async () => {
+    const api = fakeApi()
+    renderApp('/settings')
+    const text = await screen.findByRole('textbox', { name: 'Personality' })
+    const save = screen.getByRole('button', { name: 'Save personality' })
+    expect(save).toBeDisabled()
+    await userEvent.type(text, 'Start with «Respuesta.» ')
+    await userEvent.click(save)
+    await waitFor(() => expect(save).toBeDisabled())
+    await userEvent.clear(text)
+    await userEvent.click(save)
+    await waitFor(() =>
+      expect(api.sent('PATCH', '/ai/settings').map((call) => call.body)).toEqual([
+        { personality: 'Start with «Respuesta.»' },
+        { personality: '' },
+      ]),
+    )
+  })
+
   it('shows an error with retry when settings cannot be loaded', async () => {
     let failing = true
     fakeApi(

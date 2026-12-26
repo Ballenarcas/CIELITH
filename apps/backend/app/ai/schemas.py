@@ -1,9 +1,16 @@
 import uuid
 from datetime import date
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.ai.models import (
     MAX_BACKGROUND_DAILY_EUR,
@@ -12,6 +19,7 @@ from app.ai.models import (
     MIN_BACKGROUND_DAILY_EUR,
     MIN_BUDGET_EUR,
     MIN_OUTPUT_TOKENS,
+    PERSONALITY_MAX_LENGTH,
 )
 from app.core.schemas import UtcDatetime, reject_null
 
@@ -94,6 +102,7 @@ class AiSettingsOut(BaseModel):
     dictation_enabled: bool
     dictation_available: bool
     dictation_per_minute_usd: float | None
+    personality: str
     warning_thresholds: list[int]
     request_timeout_seconds: int
     providers: list[ProviderOut]
@@ -128,6 +137,10 @@ class AiSettingsUpdate(BaseModel):
     )
 
     dictation_enabled: bool | None = None
+    # Empty removes it.
+    personality: Annotated[str, StringConstraints(strip_whitespace=True)] | None = Field(
+        default=None, max_length=PERSONALITY_MAX_LENGTH
+    )
 
     _required = field_validator(
         "provider",
@@ -137,6 +150,7 @@ class AiSettingsUpdate(BaseModel):
         "max_output_tokens",
         "background_daily_eur",
         "dictation_enabled",
+        "personality",
     )(reject_null)
 
     @model_validator(mode="after")
