@@ -280,6 +280,10 @@ class ApprovalOut(BaseModel):
     decided_at: UtcDatetime | None
 
 
+class ApprovalsWaiting(BaseModel):
+    ids: list[uuid.UUID]
+
+
 class ActivityOut(BaseModel):
     """One entry of the audit log, with the name of the item if it is still known."""
 

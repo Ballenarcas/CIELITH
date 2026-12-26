@@ -157,6 +157,20 @@ jobs:
           cache: gradle
       - run: ./gradlew testDebugUnitTest lintDebug assembleRelease
 
+  windows:
+    runs-on: windows-latest # it brings Rust, Node and the Windows SDK
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/windows
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: npx --yes @tauri-apps/cli@2.13.1 build --ci -- --locked
+
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 15

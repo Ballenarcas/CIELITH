@@ -35,6 +35,7 @@ Assume the model obeys the attacker. The code must hold anyway.
 | `app/worker.py` | Runs jobs. No model calls |
 | `app/mail_worker.py` | The only process that receives the email password |
 | `apps/android` | A shell for the owner's own address. The page can ask it only for what `browser.js` offers |
+| `apps/windows` | The same on Windows, where the page can ask for nothing: no commands, no capabilities |
 | `apps/frontend/src/api/client.ts` | The only `fetch`. Responses are validated with Zod |
 
 - **Ownership:** every user-owned row has an owner and every query goes through `scope_to_owner`. Another user's item answers 404, never 403.
@@ -67,6 +68,7 @@ Assume the model obeys the attacker. The code must hold anyway.
 cd apps/backend  && uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
 cd apps/frontend && pnpm lint && pnpm typecheck && pnpm format:check && pnpm test && pnpm build
 cd apps/android  && ./gradlew testDebugUnitTest lintDebug assembleDebug   # needs the Android SDK
+cd apps/windows  && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test   # on Windows, needs Rust
 ```
 
 More: [contributing](CONTRIBUTING.md), [coding standards](docs/development/CODING_STANDARDS.md), [architecture](docs/architecture/SYSTEM_ARCHITECTURE.md), [security design](docs/architecture/SECURITY.md).

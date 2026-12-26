@@ -27,7 +27,7 @@ The `deploy` branch and the images appear with the first version tag after v0.5.
 
 Do not use `tailscale funnel`: it would publish CIELITH to the internet.
 
-Once the stack of step 3 is running, you can install CIELITH as an app on each device. On a computer, use the install button in the address bar of Chrome or Edge. On Android, download `cielith.apk` from the [latest release](https://github.com/Ballenarcas/CIELITH/releases/latest), let the browser install it and write the address of step 2. On iPhone and iPad, Safari > Share > Add to Home Screen, and sign in again there. It still needs Tailscale and the server: without them it only says that it cannot reach it.
+Once the stack of step 3 is running, you can install CIELITH as an app on each device. On Windows, download `cielith-setup.exe` from the [latest release](https://github.com/Ballenarcas/CIELITH/releases/latest) and write the address of step 2. Windows warns that the publisher is unknown, because the app is not signed: choose More info > Run anyway. On another computer, use the install button in the address bar of Chrome or Edge. On Android, download `cielith.apk` from the [latest release](https://github.com/Ballenarcas/CIELITH/releases/latest), let the browser install it and write the address of step 2. On iPhone and iPad, Safari > Share > Add to Home Screen, and sign in again there. It still needs Tailscale and the server: without them it only says that it cannot reach it.
 
 ## 3. The stack in Portainer
 
@@ -87,6 +87,8 @@ They are optional and off until you do this:
 3. To try it, ask the assistant to remind you of something in two minutes and close the app.
 
 They travel through the push service of the browser's maker (Google, Mozilla, Apple or Microsoft), so the server needs to reach the internet. The device gets them without Tailscale, but opening one needs it. Signing out turns them off on that device. If you change the key, turn them on again on each one.
+
+The Windows app needs none of this. While it runs, also with its window closed, it asks the server every minute what waits, so it needs Tailscale. Right-click its icon next to the clock to turn notices off. If you do not use it for the time that ends a session (a day), it asks you to sign in again. If none appear, allow them in Settings > System > Notifications of Windows.
 
 ## Updates
 

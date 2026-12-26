@@ -464,3 +464,29 @@ def test_a_deleted_approval_or_one_of_someone_else_is_not_announced(
         approvals.announce_waiting(db, Job(user_id=owner, kind=approvals.JOB_KIND, payload=payload))
     work(db)
     assert service.sent == []
+
+
+def test_the_windows_app_asks_which_ones_wait(
+    db: Session, client: TestClient, proposed: Approval, other_user: User
+) -> None:
+    def waiting() -> list[str]:
+        response = client.get("/api/v1/ai/approvals/waiting")
+        assert response.status_code == 200
+        ids: list[str] = response.json()["ids"]
+        return ids
+
+    session = db.scalars(select(UserSession)).one()
+    before = session.last_seen_at = utcnow() - timedelta(hours=1)
+    assert waiting() == []  # the owner may be looking at it
+    proposed.created_at = utcnow() - timedelta(minutes=1)
+    db.commit()
+    assert waiting() == [str(proposed.id)]
+    assert session.last_seen_at == before  # asking is not activity
+    proposed.expires_at = utcnow()
+    db.commit()
+    assert waiting() == []
+    proposed.expires_at, proposed.user_id = utcnow() + timedelta(minutes=5), other_user.id
+    db.commit()
+    assert waiting() == []
+    client.cookies.clear()
+    assert client.get("/api/v1/ai/approvals/waiting").status_code == 401

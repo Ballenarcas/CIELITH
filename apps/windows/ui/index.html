@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>CIELITH</title>
+    <link rel="stylesheet" href="page.css" />
+    <script src="page.js" defer></script>
+  </head>
+  <body>
+    <main id="ask" hidden>
+      <h1>Where is your CIELITH?</h1>
+      <p id="help">The address of your own server. It has to start with https.</p>
+      <form action="connect">
+        <label for="address">Address</label>
+        <input
+          id="address"
+          name="address"
+          placeholder="https://server.example.ts.net"
+          aria-describedby="help error"
+          autocomplete="off"
+          spellcheck="false"
+          required
+        />
+        <p id="error" role="alert" hidden>That is not an address over https. Check it.</p>
+        <label class="check"><input id="start" name="start" type="checkbox" /> Open it when Windows starts</label>
+        <button>Connect</button>
+      </form>
+    </main>
+    <main id="wait" hidden>
+      <h1>Connecting…</h1>
+      <p role="status">Waiting for <b id="host"></b>. If it takes long, check that Tailscale is on and the server is running.</p>
+      <a id="other">Use another address</a>
+    </main>
+  </body>
+</html>

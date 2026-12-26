@@ -168,3 +168,14 @@ def list_approvals(
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     page = stmt.order_by(Approval.created_at, Approval.id).limit(limit).offset(offset)
     return list(db.scalars(page)), total
+
+
+def waiting(db: Session, user: User) -> list[uuid.UUID]:
+    """Those that would be announced now: the Windows app asks for them (ADR 0020)."""
+    now = utcnow()
+    stmt = scope_to_owner(select(Approval.id), Approval.user_id, user).where(
+        Approval.status == "pending",
+        Approval.created_at <= now - ANNOUNCED_AFTER,
+        Approval.expires_at > now,
+    )
+    return list(db.scalars(stmt))

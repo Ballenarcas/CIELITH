@@ -106,6 +106,16 @@ describe('Notifications on this device', () => {
     expect(await screen.findByText(/add CIELITH to the Home Screen/)).toBeInTheDocument()
   })
 
+  it('leaves them to the Windows app, which cannot register', async () => {
+    vi.stubGlobal('cielithWindows', true)
+    const { subscribe } = browser()
+    server()
+    renderApp('/settings')
+    expect(await screen.findByText(/icon next to the clock/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Turn on' })).not.toBeInTheDocument()
+    expect(subscribe).not.toHaveBeenCalled()
+  })
+
   it('says when the server has no key', async () => {
     browser()
     server(null)
