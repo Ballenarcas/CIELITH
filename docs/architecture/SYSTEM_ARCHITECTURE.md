@@ -67,7 +67,7 @@ All under `/api/v1`; state-changing requests pass the Origin check, and authenti
 | PATCH | `/settings` | cookie + CSRF | Time zone, quiet hours and time of the daily briefing; `/auth/me` returns the current ones |
 | GET | `/notifications` | cookie | The notices of the bell, unread first (`Page` plus `unread`). The page asks every 30 seconds while it is visible |
 | POST | `/notifications/read` | cookie + CSRF | Mark notices as read: `{"ids": [...]}` |
-| GET | `/briefing` | cookie | What today has besides the tasks: `{items, emails, calendar_failed, calendar_incomplete}`. Reads the calendar each time and never stores it |
+| GET | `/briefing` | cookie | What today has besides the tasks: `{items, emails, calendar_failed, calendar_incomplete}`. Reads the calendar, at most every 5 minutes, and never stores it in the database |
 | GET | `/push` | cookie | `{public_key}`: what a browser needs to turn notifications on; null while the server cannot send them |
 | PUT, DELETE | `/push/device` | cookie + CSRF | Turn them on (`{endpoint, p256dh, auth}`) or off for the browser of this session |
 | GET | `/mail/status` | cookie | `{"set_up", "checked_at", "last_error", "stopped"}` of the inbox in use (`stopped`: no error, but nothing has read it for 15 minutes), and `importing`, `import_count` and `import_capped` of its older email |
@@ -129,6 +129,7 @@ Errors use `{"error": {"code", "message"}}`. Only `model_not_verified` (422: the
 | `0029` | `spoken` in `messages`; more room for `provenance` in `audit_log` and `approvals` |
 | `0030` | `personality` in `ai_settings` |
 | `0031` | `pronunciation` in `ai_settings` |
+| `0032` | `talk_provider` and `talk_model` in `ai_settings` |
 
 ## Frontend (`apps/frontend/src`)
 

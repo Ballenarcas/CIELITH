@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { setCsrfToken } from '@/api/client'
@@ -158,6 +158,22 @@ describe('dictation', () => {
       { dictation_enabled: false },
     ])
     expect(screen.getByText(/goes to OpenAI/)).toHaveTextContent('$0.0045 a minute')
+  })
+
+  it('has its own model for talking', async () => {
+    const api = fakeApi({ aiSettings: on() })
+    renderApp('/settings')
+    const model = await screen.findByLabelText('Model that answers when you talk')
+    const small = within(model).getByRole<HTMLOptionElement>('option', { name: /Luna/ })
+    await userEvent.selectOptions(model, small)
+    await waitFor(() => expect(model).toHaveValue(small.value))
+    await userEvent.selectOptions(model, 'The one of the chat')
+    await waitFor(() => expect(model).toHaveValue(''))
+    const [provider, id] = small.value.split('/')
+    expect(api.sent('PATCH', '/ai/settings').map((call) => call.body)).toEqual([
+      { talk_provider: provider, talk_model: id },
+      { talk_provider: null, talk_model: null },
+    ])
   })
 
   it('saves how words sound', async () => {

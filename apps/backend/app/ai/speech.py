@@ -19,7 +19,12 @@ MAX_LENGTH = 600
 _VOICE = 0
 _STEPS = 8  # more sounds better and takes longer
 _THREADS = 4
+# Faster than 1.2 it skips words, and the short ones already at less.
+_SPEED = 1.1
 _PAUSE_SECONDS = 0.25
+# The voice leaves half a second of silence on each side of what it says.
+_SILENCE = 0.01
+_MARGIN_SECONDS = 0.05  # a word can start very softly
 # "na" is the voice's own word for any other language.
 _LANGUAGES = frozenset(
     [
@@ -78,6 +83,7 @@ class Voice:
             how = sherpa_onnx.GenerationConfig()
             how.sid = _VOICE
             how.num_steps = _STEPS
+            how.speed = _SPEED if len(text) > 20 else 1.0
             how.extra = {"lang": language if language in _LANGUAGES else "na"}
             sound = self._engine.generate(text, how)
         return sound.samples, sound.sample_rate
@@ -145,15 +151,23 @@ def split(text: str, language: str, sounds: dict[str, str]) -> list[tuple[str, s
     return [(part, code) for part, code in clean if re.search(r"\w", part)] or [(text, language)]
 
 
+def _trim(sound: list[float], rate: int) -> list[float]:
+    """Without the silence at both ends."""
+    loud = [i for i, value in enumerate(sound) if abs(value) > _SILENCE]
+    if not loud:
+        return sound
+    margin = int(_MARGIN_SECONDS * rate)
+    return sound[max(0, loud[0] - margin) : loud[-1] + 1 + margin]
+
+
 def read_aloud(voice: Voice, text: str, language: str, sounds: dict[str, str]) -> bytes:
     """A WAV file. Raises `VoiceUnavailableError`."""
     samples = array("h")
     rate = 0
     for part, code in split(text, language, sounds):
         sound, rate = voice.say(part, code)
-        if samples:
-            samples.extend([0] * int(_PAUSE_SECONDS * rate))
-        samples.extend(int(max(-1.0, min(1.0, value)) * 32_767) for value in sound)
+        samples.extend(int(max(-1.0, min(1.0, value)) * 32_767) for value in _trim(sound, rate))
+        samples.extend([0] * int(_PAUSE_SECONDS * rate))
     file = io.BytesIO()
     with wave.open(file, "wb") as audio:
         audio.setnchannels(1)

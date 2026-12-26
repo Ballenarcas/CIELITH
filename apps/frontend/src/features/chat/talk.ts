@@ -26,8 +26,12 @@ const TICK_MS = 50
 const START_MS = 200
 /** Over the voice it takes a little longer, because its echo reaches the microphone. */
 const INTERRUPT_MS = 300
-/** The silence that ends a sentence. */
-const PAUSE_MS = 1_200
+/** The silence that ends what somebody says. */
+const PAUSE_MS = 900
+/** A shorter one: what was said until then is turned into text while the pause goes on. */
+const CUT_MS = 400
+/** Each piece is a request to the server, so a slow speaker does not use them all up. */
+const MAX_PIECES = 3
 /** Kept from before the first loud moment, so the first word is whole. */
 const BEFORE_SECONDS = 0.4
 /** The first moment of an answer only measures how loud the voice comes back. */
@@ -51,6 +55,9 @@ export function startTalk(options: TalkOptions): { end: () => void } {
   let screen: WakeLockSentinel | undefined
   let recorder: MediaRecorder | undefined
   let recordingSince = 0
+  /** What has been said so far, piece by piece. */
+  let pieces: ReturnType<typeof transcribe>[] = []
+  let unsent = false // something was said after the last piece
 
   const startedAt = Date.now()
   let quietSince = 0
@@ -119,12 +126,27 @@ export function startTalk(options: TalkOptions): { end: () => void } {
     setPhase('listening')
   }
 
-  const answer = async (from: number) => {
-    const samples = await toSamples(await recorded(), maxSeconds, from)
+  /** Turn into text what was said until now, and go on recording. */
+  const cut = () => {
+    const from = pieces.length ? 0 : (loudSince - recordingSince) / 1000 - BEFORE_SECONDS
+    const piece = recorded()
+      .then((sound) => toSamples(sound, maxSeconds, from))
+      .then(transcribe)
+      .finally(options.onHeard)
+    piece.catch(() => undefined) // `answer` tells the owner
+    pieces.push(piece)
+    unsent = false
+    record()
+  }
+
+  const answer = async () => {
+    const heard = await Promise.all(pieces)
     if (ended) return
-    const heard = await transcribe(samples).finally(options.onHeard)
-    if (ended) return
-    if (!heard.text) {
+    const said = heard
+      .map((piece) => piece.text)
+      .join(' ')
+      .trim()
+    if (!said) {
       listen()
       return
     }
@@ -132,10 +154,17 @@ export function startTalk(options: TalkOptions): { end: () => void } {
       cancel()
       await turn
     }
-    const mine = { reader: createReader(audio, heard.language, options.onNoVoice), done: false }
+    const mine = {
+      reader: createReader(
+        audio,
+        heard.find((piece) => piece.language)?.language ?? '',
+        options.onNoVoice,
+      ),
+      done: false,
+    }
     current = mine
     let answered = false
-    turn = ask(heard.text, (piece) => {
+    turn = ask(said, (piece) => {
       answered = true
       if (current === mine) mine.reader.add(piece)
     })
@@ -151,9 +180,9 @@ export function startTalk(options: TalkOptions): { end: () => void } {
   }
 
   const finishSentence = () => {
-    const from = (loudSince - recordingSince) / 1000 - BEFORE_SECONDS
+    if (unsent) cut()
     setPhase('thinking')
-    answer(from).catch((error: unknown) =>
+    answer().catch((error: unknown) =>
       end(
         error instanceof ApiError
           ? error.message
@@ -166,6 +195,8 @@ export function startTalk(options: TalkOptions): { end: () => void } {
     setPhase('hearing')
     loudSince = since
     lastLoud = Date.now()
+    pieces = []
+    unsent = true
   }
 
   const tick = () => {
@@ -184,8 +215,13 @@ export function startTalk(options: TalkOptions): { end: () => void } {
       if (loudSince && now - loudSince >= START_MS) hear(loudSince)
       else if (now - quietSince > IDLE_MS) end('Talking ended because nobody spoke for a minute.')
     } else if (phase === 'hearing') {
-      if (loud) lastLoud = now
-      if (now - lastLoud > PAUSE_MS || now - loudSince > maxSeconds * 1000) finishSentence()
+      if (loud) {
+        lastLoud = now
+        unsent = true
+      }
+      const quiet = now - lastLoud
+      if (quiet > PAUSE_MS || now - loudSince > maxSeconds * 1000) finishSentence()
+      else if (quiet > CUT_MS && unsent && pieces.length < MAX_PIECES) cut()
     } else if (phase === 'thinking') {
       if (current?.reader.isSounding()) {
         record()

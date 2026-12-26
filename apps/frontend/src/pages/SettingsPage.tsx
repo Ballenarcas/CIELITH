@@ -256,6 +256,7 @@ function PersonalitySection({ settings }: { settings: AiSettings }) {
 function VoiceSection({ settings }: { settings: AiSettings }) {
   const update = useUpdateAiSettings()
   const { dictation_enabled: on, dictation_available, dictation_per_minute_usd } = settings
+  const talk = settings.talk_model ? `${settings.talk_provider}/${settings.talk_model}` : ''
   const price =
     dictation_per_minute_usd === null ? '' : ` It costs $${dictation_per_minute_usd} a minute.`
 
@@ -290,6 +291,43 @@ function VoiceSection({ settings }: { settings: AiSettings }) {
         <p className="text-sm text-muted">
           This browser cannot record here. Open CIELITH by its https address.
         </p>
+      )}
+      {on && (
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="talk-model" className="text-sm font-medium text-foreground">
+            Model that answers when you talk
+          </label>
+          <Select
+            id="talk-model"
+            value={talk}
+            disabled={update.isPending}
+            onChange={(event) => {
+              const [provider, ...model] = event.target.value.split('/')
+              update.mutate({
+                talk_provider: provider || null,
+                talk_model: model.join('/') || null,
+              })
+            }}
+            aria-describedby="talk-model-hint"
+            className="sm:max-w-md"
+          >
+            <option value="">The one of the chat</option>
+            {settings.providers.flatMap((provider) =>
+              provider.models.map((model) => (
+                <option
+                  key={`${provider.id}/${model.id}`}
+                  value={`${provider.id}/${model.id}`}
+                  disabled={!model.available}
+                >
+                  {provider.label}: {modelOption(model)}
+                </option>
+              )),
+            )}
+          </Select>
+          <p id="talk-model-hint" className="text-xs leading-relaxed text-subtle">
+            A small one answers sooner. When you talk, every model thinks as little as it can.
+          </p>
+        </div>
       )}
       {on && <PronunciationForm settings={settings} />}
       {update.isError && (

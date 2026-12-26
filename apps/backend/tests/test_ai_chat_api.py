@@ -1666,6 +1666,34 @@ def test_a_spoken_message_says_so_to_the_model_and_only_then(
     assert [(m.content, m.spoken) for m in stored] == [("What is due?", True), ("Thanks", False)]
 
 
+def test_talking_has_its_own_model_and_thinks_as_little_as_it_can(
+    client: TestClient, csrf: str
+) -> None:
+    chat, talk = FakeProvider(), FakeProvider("anthropic")
+    use(client, chat, talk)
+    headers = {"X-CSRF-Token": csrf}
+    choice = {"provider": "openai", "model": "gpt-6.2-sol", "reasoning_effort": "high"}
+    assert client.patch(SETTINGS, json=choice, headers=headers).status_code == 200
+
+    def ask(**body: Any) -> dict[str, Any]:
+        url = f"/api/v1/conversations/{new_conversation(client, csrf)}/messages/stream"
+        res = client.post(url, json={"content": "What is due?", **body}, headers=headers)
+        return events(res)[0][1]
+
+    # Without a model of its own it is the one of the chat, in a hurry.
+    assert ask(spoken=True)["model"] == "gpt-6.2-sol"
+    assert chat.requests[-1].reasoning_effort == "low"
+
+    own = {"talk_provider": "anthropic", "talk_model": "claude-haiku-5-5"}
+    assert client.patch(SETTINGS, json=own, headers=headers).json().items() >= own.items()
+    assert ask(spoken=True)["model"] == "claude-haiku-5-5"
+    assert talk.requests[-1].reasoning_effort == "low"
+
+    assert ask()["model"] == "gpt-6.2-sol"
+    assert chat.requests[-1].reasoning_effort == "high"
+    assert len(talk.requests) == 1
+
+
 def test_a_spoken_message_needs_its_text(client: TestClient, csrf: str) -> None:
     url = f"{URL}/{new_conversation(client, csrf)}/messages/stream"
     res = client.post(url, json={"spoken": True}, headers={"X-CSRF-Token": csrf})

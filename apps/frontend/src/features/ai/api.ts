@@ -62,6 +62,9 @@ const settingsSchema = z.object({
   // Writes the drafts and looks again at unsure email; both null: the same model.
   writer_provider: z.string().nullable(),
   writer_model: z.string().nullable(),
+  // Answers when the owner talks; both null: the model of the chat.
+  talk_provider: z.string().nullable(),
+  talk_model: z.string().nullable(),
   background_daily_eur: z.number(),
   dictation_enabled: z.boolean(),
   // The server has the key it needs.
@@ -133,6 +136,9 @@ export interface AiSettingsChanges {
   /** Sent together; both null mean the background model. */
   writer_provider?: string | null
   writer_model?: string | null
+  /** Sent together; both null mean the model of the chat. */
+  talk_provider?: string | null
+  talk_model?: string | null
   background_daily_eur?: number
   dictation_enabled?: boolean
   /** Empty removes it. */

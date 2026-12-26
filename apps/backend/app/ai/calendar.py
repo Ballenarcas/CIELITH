@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from http.client import HTTPMessage
 from itertools import chain
+from time import monotonic
 from typing import IO
 from zoneinfo import ZoneInfo
 
@@ -20,11 +21,16 @@ from app.demo import demo_ics
 
 MAX_BYTES = 2_000_000
 TIMEOUT_SECONDS = 10.0
+# A calendar takes more than a second to download, which is a long silence when talking.
+KEEP_SECONDS = 300.0
 # Of a repeating event: a longer one is taken as this long when looking for those in progress.
 _LONGEST = timedelta(days=366)
 
 # A line of an event: its parameters and its value. A name can come several times.
 _Props = dict[str, list[tuple[dict[str, str], str]]]
+
+# What each calendar had and when it was read. Only in memory, and never a failure.
+_kept: dict[tuple[str, tzinfo], tuple[float, list["CalendarEvent"]]] = {}
 
 
 class CalendarError(Exception):
@@ -285,11 +291,16 @@ def parse_events(text: str, zone: tzinfo) -> list[CalendarEvent]:
 def read_events(urls: list[str], zone: tzinfo) -> tuple[list[CalendarEvent], int]:
     """The events of every calendar, and how many calendars could not be read.
 
+    What was read less than KEEP_SECONDS ago is not downloaded again.
     Raises CalendarError when none could, so an outage never looks like an empty agenda.
     """
     events: list[CalendarEvent] = []
     failed = 0
     for url in urls:
+        read_at, found = _kept.get((url, zone), (0.0, None))
+        if found is not None and monotonic() - read_at < KEEP_SECONDS:
+            events.extend(found)
+            continue
         try:
             text = fetch_ics(url)
         except CalendarError:
@@ -298,7 +309,9 @@ def read_events(urls: list[str], zone: tzinfo) -> tuple[list[CalendarEvent], int
         if "BEGIN:VCALENDAR" not in text.upper():  # e.g. a sign-in page
             failed += 1
             continue
-        events.extend(parse_events(text, zone))
+        found = parse_events(text, zone)
+        _kept[url, zone] = (monotonic(), found)
+        events.extend(found)
     if failed == len(urls):
         raise CalendarError("No calendar could be read.")
     return events, failed

@@ -13,7 +13,7 @@ router = APIRouter(prefix="/briefing", tags=["briefing"])
 
 @router.get("", response_model=BriefingOut)
 def briefing(user: CurrentUser, db: DbDep, settings: SettingsDep) -> BriefingOut:
-    """The calendar is read each time and never stored."""
+    """The calendar is never stored in the database."""
     zone, _ = user_zone(get_settings_for(db, user.id).timezone)
     today = utcnow().astimezone(zone).date()
     items = [

@@ -572,6 +572,12 @@ def test_several_calendars_are_merged_and_an_unreadable_one_is_reported(
     assert [e["title"] for e in both["events"]] == ["Class", "Essay due"]
     assert "unreadable_calendars" not in both
 
+    # For a few minutes it is not downloaded again. Then it is, and a failure is not kept.
+    with monkeypatch.context() as offline:
+        offline.setattr(calendar, "fetch_ics", lambda url: pytest.fail("downloaded again"))
+        assert run(db, user, "list_calendar_events", dates) == both
+    monkeypatch.setattr(calendar, "KEEP_SECONDS", 0.0)
+
     # A private link that answers with a sign-in page is a failure, not an empty calendar.
     feeds["https://b.test/secret"] = "<html>Sign in</html>"
     one = run(db, user, "list_calendar_events", dates)
@@ -581,7 +587,14 @@ def test_several_calendars_are_merged_and_an_unreadable_one_is_reported(
     feeds["https://a.test/secret"] = "<html>Sign in</html>"
     with caplog.at_level(logging.DEBUG):
         assert "error" in run(db, user, "list_calendar_events", dates)
+        calendar._kept.clear()
+        monkeypatch.setattr(calendar, "KEEP_SECONDS", 300.0)
+        assert "error" in run(db, user, "list_calendar_events", dates)
     assert ".test" not in caplog.text
+
+    feeds["https://a.test/secret"] = feed("Essay due", 12)
+    back = run(db, user, "list_calendar_events", dates)
+    assert [e["title"] for e in back["events"]] == ["Essay due"]
 
 
 def test_calendar_results_never_contain_the_link(

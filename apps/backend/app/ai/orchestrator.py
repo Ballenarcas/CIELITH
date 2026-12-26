@@ -191,22 +191,6 @@ def prepare_turn(
     settings = get_ai_settings(db, user, config, catalog)
     budget.lock(db, settings)
 
-    price = catalog.find(settings.provider, settings.model)
-    if price is None:
-        raise UnknownModelError(
-            f"The selected model ({settings.model}) is not in the pricing catalog. "
-            "Choose another model in Settings."
-        )
-    if not catalog.is_verified(price):
-        # Refused before the provider registry is touched; no other model is ever tried.
-        raise ModelNotVerifiedError(settings.provider, settings.model, price.label)
-    try:
-        provider = registry.get(settings.provider)
-    except ProviderError as exc:
-        raise not_configured(exc) from exc
-
-    check_request_rate(user.id)
-
     recent = db.scalars(
         select(Message)
         .where(Message.conversation_id == conversation.id)
@@ -217,6 +201,26 @@ def prepare_turn(
     if content is not None:
         # Not added to the session yet: nothing is stored until every check has passed.
         history.append(Message(role="user", content=content, status="completed", spoken=spoken))
+
+    heard = is_spoken(history)
+    provider_id, model = settings.provider, settings.model
+    if heard and settings.talk_provider and settings.talk_model:
+        provider_id, model = settings.talk_provider, settings.talk_model
+    price = catalog.find(provider_id, model)
+    if price is None:
+        raise UnknownModelError(
+            f"The selected model ({model}) is not in the pricing catalog. "
+            "Choose another model in Settings."
+        )
+    if not catalog.is_verified(price):
+        # Refused before the provider registry is touched; no other model is ever tried.
+        raise ModelNotVerifiedError(provider_id, model, price.label)
+    try:
+        provider = registry.get(provider_id)
+    except ProviderError as exc:
+        raise not_configured(exc) from exc
+
+    check_request_rate(user.id)
 
     # Memories and history share AI_CONTEXT_MAX_CHARS; memories take at most their share.
     max_chars = config.ai_context_max_chars
@@ -230,7 +234,6 @@ def prepare_turn(
     context = build_context(history, max_chars - sum(len(m) for m in memories))
     if not context or context[-1].role != "user":
         raise NothingToAnswerError("There is no unanswered message to reply to.")
-    heard = is_spoken(history)
     notes = [related_note(memories[len(pinned) :]), SPOKEN_NOTE if heard else ""]
     context[-1] = replace(context[-1], aside="\n\n".join(filter(None, notes)))
 
@@ -254,6 +257,12 @@ def prepare_turn(
         price, _worst_case_usage(estimated_input, settings.max_output_tokens, price.caches)
     )
     budget.check_request(db, user, settings, worst_case)
+    efforts = price.reasoning_efforts or ()
+    effort = settings.reasoning_effort
+    if heard and efforts:
+        effort = efforts[0]  # somebody waits in silence, so it thinks as little as it can
+    elif effort not in efforts:
+        effort = price.default_reasoning_effort
     # If the reply never starts, this runs out by itself.
     budget.reserve_chat(settings, worst_case, timedelta(seconds=longest_turn_seconds(config)))
 
@@ -272,15 +281,13 @@ def prepare_turn(
         price=price,
         catalog=catalog,
         request=GenerationRequest(
-            model=settings.model,
+            model=model,
             system=system,
             messages=context,
             max_output_tokens=settings.max_output_tokens,
             timeout_seconds=float(config.ai_request_timeout_seconds),
             temperature=config.ai_temperature if price.supports_temperature else None,
-            reasoning_effort=settings.reasoning_effort
-            if settings.reasoning_effort in (price.reasoning_efforts or ())
-            else price.default_reasoning_effort,
+            reasoning_effort=effort,
             tools=tools,
             cache=price.caches,
         ),
@@ -291,8 +298,8 @@ def prepare_turn(
             "user_message": MessageOut.model_validate(user_message).model_dump(mode="json")
             if user_message is not None
             else None,
-            "provider": settings.provider,
-            "model": settings.model,
+            "provider": provider_id,
+            "model": model,
         },
         provenance="voice" if heard else "owner",
         started=started,
@@ -340,7 +347,6 @@ class TurnState:
     rounds: list[ToolRound] = field(default_factory=list)
     # What later calls re-send, to estimate their input if usage is not reported.
     carried: str = ""
-    separate: bool = False  # the next text follows a tool round
     action_ids: list[uuid.UUID] = field(default_factory=list)  # writes this turn committed
     approval_ids: list[uuid.UUID] = field(default_factory=list)  # and those left waiting
     first_text: float | None = None  # when the first word came, on the monotonic clock
@@ -348,7 +354,8 @@ class TurnState:
 
     @property
     def text(self) -> str:
-        return "".join(self.parts)
+        # Without the separation that goes before a lookup, if no answer came after it.
+        return "".join(self.parts).removesuffix("\n\n")
 
 
 async def _call_model(turn: PreparedTurn, state: TurnState) -> AsyncGenerator[Event, None]:
@@ -364,11 +371,6 @@ async def _call_model(turn: PreparedTurn, state: TurnState) -> AsyncGenerator[Ev
     try:
         async for event in turn.provider.stream(request):
             if isinstance(event, TextDelta):
-                if state.separate and state.parts:
-                    # Text from before a tool call and the answer after it.
-                    state.parts.append("\n\n")
-                    yield "content_delta", {"text": "\n\n"}
-                state.separate = False
                 if state.first_text is None:
                     state.first_text = time.monotonic()
                 state.parts.append(event.text)
@@ -417,7 +419,6 @@ async def _run_tools(
     state.provenance = outcome.provenance
     results = outcome.results
     state.rounds.append(ToolRound(items=request.continuation, results=results))
-    state.separate = True
     state.carried += (
         state.calls[-1].text
         + "".join(c.arguments for c in request.tool_calls)
@@ -585,6 +586,11 @@ async def run_turn(turn: PreparedTurn, open_session: SessionOpener) -> AsyncGene
                 request = _next_tool_request(turn, state)
                 if request is None:
                     break
+                if state.calls[-1].text:
+                    # Between this text and the answer. It goes before the lookup, so a voice
+                    # knows that the sentence is over and reads it while the lookup runs.
+                    state.parts.append("\n\n")
+                    yield "content_delta", {"text": "\n\n"}
                 for event in await _run_tools(turn, state, request, open_session):
                     yield event
         except ProviderError as exc:

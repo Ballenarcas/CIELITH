@@ -122,7 +122,7 @@ describe('talking without hands', () => {
   it('sends a sentence after a silence, marked as spoken, and reads the answer aloud', async () => {
     browser()
     const { api } = await start({
-      reply: ['Two **tasks**. See [this](https://x.test', '/a). ', 'Bye'],
+      reply: ['Two **tasks**. See [this](https://x.test', '/a). Then', ' rest. ', 'Bye'],
     })
     await say()
 
@@ -134,10 +134,10 @@ describe('talking without hands', () => {
     // Sentence by sentence and without the marks, each one ready before its turn.
     await waitFor(() =>
       expect(read(api)).toEqual(
-        ['Two tasks.', 'See this.', 'Bye'].map((text) => ({ text, language: 'en' })),
+        ['Two tasks.', 'See this.', 'Then rest.', 'Bye'].map((text) => ({ text, language: 'en' })),
       ),
     )
-    for (let sentence = 0; sentence < 3; sentence++) {
+    for (let sentence = 0; sentence < 4; sentence++) {
       await sounds()
       await seconds(0.1)
       expect(status()).toMatch(/^Speak or touch/)
@@ -152,6 +152,31 @@ describe('talking without hands', () => {
     await userEvent.click(screen.getByRole('button', { name: 'End' }))
     expect(track.stop).toHaveBeenCalled()
     expect(screen.getByRole('textbox', { name: 'Message' })).toBeInTheDocument()
+  })
+
+  it('writes down what is said before the sentence ends, and sends it whole', async () => {
+    browser()
+    const texts = ['What do I have', 'to do today?']
+    const api = fakeApi(
+      { aiSettings: aiSettings({ dictation_enabled: true }), reply: ['Two tasks.'] },
+      { 'POST /ai/transcriptions': () => json({ text: texts.shift(), language: 'en' }) },
+    )
+    renderApp('/assistant/new')
+    await userEvent.click(await screen.findByRole('button', talk))
+    await screen.findByText(/^Listening\. /)
+    room.level = 0.2
+    await seconds(1)
+    room.level = 0
+    await seconds(0.6) // a pause to breathe
+    expect(api.sent('POST', '/ai/transcriptions')).toHaveLength(1)
+    expect(status()).toMatch(/A pause sends it/)
+    await say()
+    await waitFor(() => expect(api.sent('POST', '/conversations')).toHaveLength(2))
+    expect(api.sent('POST', '/ai/transcriptions')).toHaveLength(2)
+    expect(api.sent('POST', '/conversations').at(-1)?.body).toEqual({
+      content: 'What do I have to do today?',
+      spoken: true,
+    })
   })
 
   it('stops the voice when the owner speaks over it, but not because of its own echo', async () => {
