@@ -7,8 +7,8 @@ If a task needs to cross a boundary, stop and ask the owner. A structural or tec
 ## Product
 
 - v1.0 is one loop: an event arrives, a rule or a model decides if it matters, the agent proposes, the owner approves, it runs at most once and is audited ([0002](docs/adr/0002-v1-scope.md)).
-- **Out of scope:** chat-platform integrations, web browsing, a plugin system, multiple agents inside the product, native mobile apps and Kubernetes. Projects and notes were retired: do not bring them back.
-- Python, PostgreSQL and one modular monolith. No second language, Redis, queue service or vector database.
+- **Out of scope:** chat-platform integrations, web browsing, a plugin system, multiple agents inside the product, an app for iPhone and Kubernetes. The apps for Windows and Android only show the web app ([0020](docs/adr/0020-app-for-windows-and-android.md)): no feature or rule lives in them. Projects and notes were retired: do not bring them back.
+- Python, PostgreSQL and one modular monolith. No second language (except in the shells of the apps), Redis, queue service or vector database.
 - Work on the current release of the [roadmap](README.md#roadmap). Do not build ahead for later ones.
 
 ## Security
@@ -34,6 +34,7 @@ Assume the model obeys the attacker. The code must hold anyway.
 | `app/ai/pricing.json` | The only place for model ids and prices (`pricing.demo.json` for the demo) |
 | `app/worker.py` | Runs jobs. No model calls |
 | `app/mail_worker.py` | The only process that receives the email password |
+| `apps/android` | A shell for the owner's own address. The page can ask it only for what `browser.js` offers |
 | `apps/frontend/src/api/client.ts` | The only `fetch`. Responses are validated with Zod |
 
 - **Ownership:** every user-owned row has an owner and every query goes through `scope_to_owner`. Another user's item answers 404, never 403.
@@ -65,6 +66,7 @@ Assume the model obeys the attacker. The code must hold anyway.
 ```bash
 cd apps/backend  && uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
 cd apps/frontend && pnpm lint && pnpm typecheck && pnpm format:check && pnpm test && pnpm build
+cd apps/android  && ./gradlew testDebugUnitTest lintDebug assembleDebug   # needs the Android SDK
 ```
 
 More: [contributing](CONTRIBUTING.md), [coding standards](docs/development/CODING_STANDARDS.md), [architecture](docs/architecture/SYSTEM_ARCHITECTURE.md), [security design](docs/architecture/SECURITY.md).

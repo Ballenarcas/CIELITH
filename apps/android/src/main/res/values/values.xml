@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#0e121a</color>
+    <color name="accent">#7aa7fa</color>
+
+    <style name="App" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowSplashScreenBackground" tools:targetApi="31" xmlns:tools="http://schemas.android.com/tools">@color/background</item>
+    </style>
+
+    <string name="app_name">CIELITH</string>
+    <string name="address_title">Where is your CIELITH?</string>
+    <string name="address_help">The address you open in the browser. It starts with https://</string>
+    <string name="address_hint">https://server.your-network.ts.net</string>
+    <string name="address_wrong">It has to be an address with https://</string>
+    <string name="open">Open</string>
+    <string name="unreachable_title">CIELITH cannot be reached</string>
+    <string name="unreachable_help">Check that the server is on and that Tailscale is connected on this phone.\n\n%1$s</string>
+    <string name="retry">Try again</string>
+    <string name="change_address">Change the address</string>
+    <string name="old_webview">Update “Android System WebView” in the Play Store and open CIELITH again.</string>
+    <string name="notices">What waits for you</string>
+    <string name="notice_reminder">A reminder is due</string>
+    <string name="notice_mail">An email needs a reply</string>
+    <string name="notice_approval">A change waits for your approval</string>
+    <string name="notice_briefing">Your day is ready</string>
+    <string name="notice_other">Something waits for you</string>
+</resources>

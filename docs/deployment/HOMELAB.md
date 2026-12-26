@@ -27,7 +27,7 @@ The `deploy` branch and the images appear with the first version tag after v0.5.
 
 Do not use `tailscale funnel`: it would publish CIELITH to the internet.
 
-Once the stack of step 3 is running, you can install CIELITH as an app on each device. On a computer, use the install button in the address bar of Chrome or Edge. On Android, Chrome menu > Install app. On iPhone and iPad, Safari > Share > Add to Home Screen, and sign in again there. It still needs Tailscale and the server: without them it only says that it cannot reach it.
+Once the stack of step 3 is running, you can install CIELITH as an app on each device. On a computer, use the install button in the address bar of Chrome or Edge. On Android, download `cielith.apk` from the [latest release](https://github.com/Ballenarcas/CIELITH/releases/latest), let the browser install it and write the address of step 2. On iPhone and iPad, Safari > Share > Add to Home Screen, and sign in again there. It still needs Tailscale and the server: without them it only says that it cannot reach it.
 
 ## 3. The stack in Portainer
 
@@ -83,7 +83,7 @@ To bring the data of another computer, both must run the same version:
 They are optional and off until you do this:
 
 1. Open a console in the `backend` container and run `python -m app.cli create-push-key`. Put what it prints in the stack as `PUSH_PRIVATE_KEY` and update the stack.
-2. On each device, open CIELITH, go to Settings > Notifications on this device and choose Turn on. On iPhone and iPad (iOS 16.4 or later), only the app added to the Home Screen offers it.
+2. On each device, open CIELITH (on Android, the app), go to Settings > Notifications on this device and choose Turn on. On iPhone and iPad (iOS 16.4 or later), only the app added to the Home Screen offers it.
 3. To try it, ask the assistant to remind you of something in two minutes and close the app.
 
 They travel through the push service of the browser's maker (Google, Mozilla, Apple or Microsoft), so the server needs to reach the internet. The device gets them without Tailscale, but opening one needs it. Signing out turns them off on that device. If you change the key, turn them on again on each one.
@@ -115,4 +115,4 @@ Publishing a version tag is what updates the server: GitHub runs all the checks,
 
 ## Copies
 
-One is saved before each update and none is deleted: remove the old ones when you want. They are on the same disk as the database, so copy them somewhere else from time to time. Scheduled backups arrive in v0.9.0.
+One is saved before each update and none is deleted: remove the old ones when you want. They are on the same disk as the database, so copy them somewhere else from time to time. Scheduled backups arrive in v0.10.0.
