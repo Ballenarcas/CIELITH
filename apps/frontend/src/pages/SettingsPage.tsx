@@ -263,7 +263,7 @@ function VoiceSection({ settings }: { settings: AiSettings }) {
     <Section
       id="voice-heading"
       title="Voice"
-      description={`In the chat, dictate a message and read it before sending it, or talk without hands and hear the answer in a voice of your device. What you say goes to OpenAI to be turned into text and is not kept.${price}`}
+      description={`In the chat, dictate a message and read it before sending it, or talk without hands and hear the answer. What you say goes to OpenAI to be turned into text and is not kept.${price} The voice that answers runs on your server and is free.`}
     >
       {!dictation_available && (
         <p className="text-sm text-muted">
@@ -291,12 +291,62 @@ function VoiceSection({ settings }: { settings: AiSettings }) {
           This browser cannot record here. Open CIELITH by its https address.
         </p>
       )}
+      {on && <PronunciationForm settings={settings} />}
       {update.isError && (
         <p role="alert" className="text-sm text-danger">
           {errorMessage(update.error)}
         </p>
       )}
     </Section>
+  )
+}
+
+function PronunciationForm({ settings }: { settings: AiSettings }) {
+  const update = useUpdateAiSettings()
+  const [text, setText] = useState(settings.pronunciation)
+  const pronunciation = text.trim()
+  const dirty = pronunciation !== settings.pronunciation
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    update.mutate({ pronunciation })
+  }
+
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="pronunciation" className="text-sm font-medium text-foreground">
+          Pronunciation
+        </label>
+        <Textarea
+          id="pronunciation"
+          aria-describedby="pronunciation-help"
+          placeholder={'CIELITH = sílith\nArigato = ありがとう'}
+          maxLength={settings.limits.max_pronunciation_length}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+        />
+        <p id="pronunciation-help" className="text-xs text-muted">
+          One word on each line and how it sounds. What you write in Japanese is said in Japanese.
+          The written answer does not change.
+        </p>
+      </div>
+      {update.isError && (
+        <p role="alert" className="text-sm text-danger">
+          {errorMessage(update.error)}
+        </p>
+      )}
+      <div className="flex items-center gap-3">
+        <Button type="submit" disabled={!dirty || update.isPending}>
+          {update.isPending ? 'Saving…' : 'Save pronunciation'}
+        </Button>
+        {update.isSuccess && !dirty && (
+          <span role="status" className="text-xs text-success">
+            Saved
+          </span>
+        )}
+      </div>
+    </form>
   )
 }
 

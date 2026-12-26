@@ -1,9 +1,9 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 
-from app.ai import actions, activity, approvals, budget, dictation, tools
+from app.ai import actions, activity, approvals, budget, dictation, speech, tools
 from app.ai.errors import ApprovalRefusedError, RecordingTooLongError
 from app.ai.models import (
     MAX_BACKGROUND_DAILY_EUR,
@@ -13,6 +13,7 @@ from app.ai.models import (
     MIN_BUDGET_EUR,
     MIN_OUTPUT_TOKENS,
     PERSONALITY_MAX_LENGTH,
+    PRONUNCIATION_MAX_LENGTH,
     AiSettings,
 )
 from app.ai.orchestrator import SessionOpener, check_request_rate, count_request
@@ -32,6 +33,7 @@ from app.ai.schemas import (
     ModelOut,
     ModelVerificationOut,
     ProviderOut,
+    SpeechIn,
     TranscriptionOut,
 )
 from app.ai.settings_service import (
@@ -99,6 +101,7 @@ def _out(
         dictation_available=can_listen and registry.is_configured(name),
         dictation_per_minute_usd=float(speech.per_minute) if speech and can_listen else None,
         personality=settings.personality,
+        pronunciation=settings.pronunciation,
         warning_thresholds=config.ai_warning_threshold_list,
         request_timeout_seconds=config.ai_request_timeout_seconds,
         providers=[
@@ -133,6 +136,7 @@ def _out(
             "max_background_daily_eur": float(MAX_BACKGROUND_DAILY_EUR),
             "max_dictation_seconds": dictation.MAX_SECONDS,
             "max_personality_length": PERSONALITY_MAX_LENGTH,
+            "max_pronunciation_length": PRONUNCIATION_MAX_LENGTH,
         },
     )
 
@@ -198,6 +202,23 @@ async def transcribe(
         catalog=catalog,
     )
     return TranscriptionOut(text=heard.text, language=heard.language)
+
+
+@router.post("/speech", response_class=Response)
+def read_aloud(
+    body: SpeechIn,
+    user: CurrentUser,
+    db: DbDep,
+    config: SettingsDep,
+    catalog: CatalogDep,
+    voice: Annotated[speech.Voice, Depends(speech.get_voice)],
+) -> Response:
+    """A sentence of an answer as sound, a WAV file. It is made on this server."""
+    settings = get_ai_settings(db, user, config, catalog)
+    sounds = speech.parse_pronunciation(settings.pronunciation)
+    db.commit()  # it may take seconds, and needs no connection meanwhile
+    sound = speech.read_aloud(voice, body.text, body.language, sounds)
+    return Response(sound, media_type="audio/wav")
 
 
 @router.get("/usage", response_model=BudgetOut)

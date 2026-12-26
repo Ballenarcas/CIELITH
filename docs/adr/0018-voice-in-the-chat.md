@@ -3,6 +3,7 @@
 - **Status:** accepted, 2026-12-26
 - **Delivered in:** v0.8.0
 - **Amends:** [0002](0002-v1-scope.md), [0009](0009-voice-adapter.md)
+- **Amended by:** [0019](0019-voice-on-the-server.md) (the server reads the answer, not the device)
 
 ## Context
 

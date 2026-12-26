@@ -32,6 +32,7 @@ _PLAIN_FIELDS = (
     "background_daily_eur",
     "dictation_enabled",
     "personality",
+    "pronunciation",
 )
 # Each has a provider and a model that change together.
 _ROLES = ("background", "writer")

@@ -24,3 +24,4 @@ One file per decision: context, options, trade-offs, decision. An accepted ADR i
 | [0016](0016-homelab-deployment.md) | Deploy each release to a homelab with Portainer, reached through Tailscale | v0.5.1 |
 | [0017](0017-memory-by-meaning.md) | Memory by meaning, without a database extension | v0.6.0 (by words; by meaning, not measured yet) |
 | [0018](0018-voice-in-the-chat.md) | Voice in the chat, without a realtime relay or phone calls | v0.8.0 |
+| [0019](0019-voice-on-the-server.md) | Read the answers aloud with a voice that runs on the server | v0.8.0 |

@@ -160,6 +160,20 @@ describe('dictation', () => {
     expect(screen.getByText(/goes to OpenAI/)).toHaveTextContent('$0.0045 a minute')
   })
 
+  it('saves how words sound', async () => {
+    const api = fakeApi({ aiSettings: on() })
+    renderApp('/settings')
+    const save = await screen.findByRole('button', { name: 'Save pronunciation' })
+    expect(save).toBeDisabled()
+    await userEvent.type(screen.getByRole('textbox', { name: 'Pronunciation' }), 'Kai = かい ')
+    await userEvent.click(save)
+    await waitFor(() =>
+      expect(api.sent('PATCH', '/ai/settings').map((call) => call.body)).toEqual([
+        { pronunciation: 'Kai = かい' },
+      ]),
+    )
+  })
+
   it('names the missing key in Settings and offers nothing to turn on', async () => {
     fakeApi({ aiSettings: aiSettings({ dictation_available: false }) })
     renderApp('/settings')

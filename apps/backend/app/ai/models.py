@@ -32,6 +32,7 @@ MIN_BACKGROUND_DAILY_EUR = Decimal("0.01")
 MAX_BACKGROUND_DAILY_EUR = Decimal("5")
 # It is sent, and paid for, with every message.
 PERSONALITY_MAX_LENGTH = 4_000
+PRONUNCIATION_MAX_LENGTH = 2_000
 
 USAGE_STATUSES = ("completed", "truncated", "interrupted", "error")
 USAGE_SOURCES = ("provider", "estimated")
@@ -85,6 +86,8 @@ class AiSettings(Base):
     dictation_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # How the assistant speaks in the chat, in the owner's words. Empty: as the prompt says.
     personality: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # How the voice says some words, one a line: "word = sound". See `speech.py`.
+    pronunciation: Mapped[str] = mapped_column(Text, default="", server_default="")
     # The worst case of the reply being generated in the chat, until its cost is recorded.
     chat_reserved_eur: Mapped[Decimal | None] = mapped_column(Numeric(12, 6), default=None)
     chat_reserved_until: Mapped[datetime | None] = mapped_column(

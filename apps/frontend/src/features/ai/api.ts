@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { apiFetch } from '@/api/client'
+import { apiFetch, apiStream } from '@/api/client'
 
 // Prices and capabilities are null (never 0) for a model whose metadata is not verified.
 const modelSchema = z.object({
@@ -68,6 +68,7 @@ const settingsSchema = z.object({
   dictation_available: z.boolean(),
   dictation_per_minute_usd: z.number().nullable(),
   personality: z.string(),
+  pronunciation: z.string(),
   warning_thresholds: z.array(z.number()),
   request_timeout_seconds: z.number(),
   providers: z.array(providerSchema),
@@ -83,6 +84,7 @@ const settingsSchema = z.object({
     max_background_daily_eur: z.number(),
     max_dictation_seconds: z.number().int(),
     max_personality_length: z.number().int(),
+    max_pronunciation_length: z.number().int(),
   }),
 })
 export type AiSettings = z.infer<typeof settingsSchema>
@@ -135,6 +137,8 @@ export interface AiSettingsChanges {
   dictation_enabled?: boolean
   /** Empty removes it. */
   personality?: string
+  /** One word a line, `word = how it sounds`. Empty removes it. */
+  pronunciation?: string
 }
 
 /** What it costs, or why that is not known. Never an unverified model's prices. */
@@ -188,6 +192,18 @@ export async function transcribe(samples: Int16Array<ArrayBuffer>) {
     headers: { 'Content-Type': 'application/octet-stream' },
   })
   return transcriptionSchema.parse(answer)
+}
+
+/** A sentence as sound, made by the server. */
+export async function speech(text: string, language: string, signal: AbortSignal) {
+  const body = JSON.stringify({ text, language })
+  const answer = await apiStream('/ai/speech', {
+    method: 'POST',
+    body,
+    signal,
+    headers: { Accept: 'audio/wav' },
+  })
+  return answer.arrayBuffer()
 }
 
 export async function fetchUsage(): Promise<Budget> {

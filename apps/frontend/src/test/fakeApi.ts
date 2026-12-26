@@ -249,6 +249,7 @@ export function aiSettings(overrides: Partial<AiSettings> = {}): AiSettings {
     dictation_available: true,
     dictation_per_minute_usd: 0.0045,
     personality: '',
+    pronunciation: '',
     warning_thresholds: [50, 80, 100],
     request_timeout_seconds: 120,
     pricing_version: 'test-1',
@@ -271,6 +272,7 @@ export function aiSettings(overrides: Partial<AiSettings> = {}): AiSettings {
       max_background_daily_eur: 5,
       max_dictation_seconds: 120,
       max_personality_length: 4000,
+      max_pronunciation_length: 2000,
     },
     // Mirrors the shipped catalog: Anthropic has a key but no verified model.
     providers: [
@@ -736,6 +738,7 @@ export function fakeApi(
     if (call.path === '/ai/transcriptions') {
       return Promise.resolve(json({ text: 'What tasks are due?', language: 'en' }))
     }
+    if (call.path === '/ai/speech') return Promise.resolve(new Response('sound'))
     if (call.path === '/ai/usage') return Promise.resolve(json(db.budget))
     if (call.path === '/ai/settings') {
       if (call.method === 'PATCH') {
@@ -776,6 +779,7 @@ export function fakeApi(
           ...(background_daily_eur !== undefined && { background_daily_eur }),
           ...(dictation_enabled !== undefined && { dictation_enabled }),
           ...(changes.personality !== undefined && { personality: changes.personality }),
+          ...(changes.pronunciation !== undefined && { pronunciation: changes.pronunciation }),
         }
         if (changes.monthly_budget_eur !== undefined) {
           db.budget = { ...db.budget, budget_eur: changes.monthly_budget_eur }

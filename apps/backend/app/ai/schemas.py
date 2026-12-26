@@ -20,7 +20,10 @@ from app.ai.models import (
     MIN_BUDGET_EUR,
     MIN_OUTPUT_TOKENS,
     PERSONALITY_MAX_LENGTH,
+    PRONUNCIATION_MAX_LENGTH,
 )
+from app.ai.speech import MAX_LENGTH as SPEECH_MAX_LENGTH
+from app.ai.speech import parse_pronunciation
 from app.core.schemas import UtcDatetime, reject_null
 
 
@@ -103,6 +106,7 @@ class AiSettingsOut(BaseModel):
     dictation_available: bool
     dictation_per_minute_usd: float | None
     personality: str
+    pronunciation: str
     warning_thresholds: list[int]
     request_timeout_seconds: int
     providers: list[ProviderOut]
@@ -141,6 +145,9 @@ class AiSettingsUpdate(BaseModel):
     personality: Annotated[str, StringConstraints(strip_whitespace=True)] | None = Field(
         default=None, max_length=PERSONALITY_MAX_LENGTH
     )
+    pronunciation: Annotated[str, StringConstraints(strip_whitespace=True)] | None = Field(
+        default=None, max_length=PRONUNCIATION_MAX_LENGTH
+    )
 
     _required = field_validator(
         "provider",
@@ -151,7 +158,14 @@ class AiSettingsUpdate(BaseModel):
         "background_daily_eur",
         "dictation_enabled",
         "personality",
+        "pronunciation",
     )(reject_null)
+
+    @field_validator("pronunciation")
+    @classmethod
+    def _readable(cls, value: str) -> str:
+        parse_pronunciation(value)
+        return value
 
     @model_validator(mode="after")
     def _pairs_together(self) -> "AiSettingsUpdate":
@@ -168,6 +182,11 @@ class AiSettingsUpdate(BaseModel):
 class TranscriptionOut(BaseModel):
     text: str
     language: str  # its code, such as "es"; empty if unknown
+
+
+class SpeechIn(BaseModel):
+    text: str = Field(min_length=1, max_length=SPEECH_MAX_LENGTH)
+    language: str = Field(default="", max_length=8)
 
 
 class ModelUsageOut(BaseModel):
