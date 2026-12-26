@@ -6,7 +6,7 @@ x-logging: &logging
   options: { max-size: 10m, max-file: "3" }
 
 x-app: &app
-  image: ghcr.io/ballenarcas/cielith-backend@sha256:34c22fa0fcca5ab3e07149788f38f2daccc1c0e6d7b7e6837f9ede47e6a7e6af
+  image: ghcr.io/ballenarcas/cielith-backend@sha256:a86bacb8ad2f07e82628bb8ef16aa237e61a2cca8b723cde9d33f06ddf70fa39
   restart: unless-stopped
   read_only: true
   tmpfs: [/tmp]
@@ -24,8 +24,16 @@ x-app-env: &app-env
   LOG_JSON: ${LOG_JSON:-false}
   POSTGRES_HOST: database
   POSTGRES_DB: cielith
-  POSTGRES_USER: cielith
-  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+  # With POSTGRES_APP_PASSWORD, a role that only reads and writes rows, and only its password.
+  # Without it, the one that owns the tables.
+  POSTGRES_USER: ${POSTGRES_APP_PASSWORD:+cielith_app}
+  POSTGRES_PASSWORD: ${POSTGRES_APP_PASSWORD:-${POSTGRES_PASSWORD:?}}
+
+x-owner-env: &owner-env
+  PGHOST: database
+  PGUSER: cielith
+  PGDATABASE: cielith
+  PGPASSWORD: ${POSTGRES_PASSWORD:?}
 
 x-ai-env: &ai-env
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
@@ -53,6 +61,7 @@ services:
       timeout: 3s
       retries: 10
       start_period: 30s
+    security_opt: ["no-new-privileges:true"]
     networks: [internal]
     logging: *logging
 
@@ -60,11 +69,7 @@ services:
   # version does not start.
   backup:
     image: postgres:17-alpine
-    environment:
-      PGHOST: database
-      PGUSER: cielith
-      PGDATABASE: cielith
-      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+    environment: *owner-env
     command:
       - sh
       - -euc
@@ -75,18 +80,79 @@ services:
         mv "$$file.part" "$$file"
         echo "Saved $$file"
     volumes:
-      - backups:/backups
+      - ${CIELITH_BACKUPS:-backups}:/backups
     depends_on:
       database:
         condition: service_healthy
     networks: [internal]
     logging: *logging
 
+  # Every day: a copy, restored in a database of its own to prove that it works. One for each
+  # day of the week, which takes the place of the one from the week before.
+  daily-backup:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE] # a folder of the server can belong to someone else
+    security_opt: ["no-new-privileges:true"]
+    environment: *owner-env
+    command:
+      - sh
+      - -uc
+      - |
+        umask 077
+        part=/backups/daily.part
+        trial=cielith_restore_test
+        copy() {
+          pg_dump -Fc -f "$$part" &&
+          dropdb --if-exists --force "$$trial" && createdb -T template0 "$$trial" &&
+          pg_restore --no-owner --no-privileges --exit-on-error -d "$$trial" "$$part" &&
+          [ "$$(psql -Atd "$$trial" -c 'SELECT count(*) FROM alembic_version')" = 1 ] &&
+          dropdb --force "$$trial" &&
+          mv "$$part" "/backups/daily-$$(date -u +%u).dump"
+        }
+        told=
+        while :; do
+          pause=600
+          if [ -z "$$(find /backups -name 'daily-?.dump' -mmin -1440)" ]; then
+            if copy; then
+              echo "Saved a copy and restored it as a test"
+              told=
+            else
+              echo "The copy failed" >&2
+              pause=3600
+              [ "$$told" ] || psql -qc "INSERT INTO notifications (id, user_id, kind, text, created_at)
+                SELECT gen_random_uuid(), id, 'backup', 'The daily copy of the database failed. Look at the log of the daily-backup container.', now()
+                FROM users" && told=1
+            fi
+          fi
+          sleep "$$pause"
+        done
+    volumes:
+      - ${CIELITH_BACKUPS:-backups}:/backups
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      # A copy that works, from the last 26 hours.
+      test: ["CMD-SHELL", "find /backups -name 'daily-?.dump' -mmin -1560 | grep -q ."]
+      interval: 10s
+      start_period: 10m
+    networks: [internal]
+    logging: *logging
+
   migrate:
     <<: *app
     restart: "no"
-    command: ["alembic", "upgrade", "head"]
-    environment: *app-env
+    command: ["sh", "-c", "alembic upgrade head && python -m app.cli protect-database"]
+    environment:
+      <<: *app-env
+      POSTGRES_USER: cielith
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-}
     depends_on:
       backup:
         condition: service_completed_successfully
@@ -149,7 +215,7 @@ services:
       MAIL_USER_EMAIL: ${MAIL_USER_EMAIL:-}
 
   frontend:
-    image: ghcr.io/ballenarcas/cielith-frontend@sha256:6513cbcd9e071e2082db0e0db97d1db0d9a41db4358bc9728b2f047d1e3545e5
+    image: ghcr.io/ballenarcas/cielith-frontend@sha256:7374a0098d340f83841bcb49de919f58c137fae4d7bba230dbf0767e8b67f5f3
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp]
