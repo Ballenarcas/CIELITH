@@ -46,6 +46,7 @@ Environment variables:
 | Variable | Value |
 |---|---|
 | `POSTGRES_PASSWORD` | A new one, long and random. It cannot be changed here alone afterwards |
+| `POSTGRES_APP_PASSWORD` | Optional, better with it: another one, also long and random. The application then uses a role of the database that cannot change its audit log. You can add it, change it or remove it at any time |
 | `ALLOWED_ORIGINS` | The address of step 2, without a final `/` |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | The ones you use |
 | `PUSH_PRIVATE_KEY` | For notifications with the app closed: see [below](#notifications-with-the-app-closed) |
@@ -55,7 +56,7 @@ Some go together, and nothing starts with only a part of them: `MAIL_IMAP_HOST`,
 
 The rest of [.env.example](../../.env.example) works too, except `POSTGRES_DB`, `POSTGRES_USER`, `TRUSTED_PROXY_IPS`, `COMPOSE_PROFILES` and the ports. `CIELITH_PORT` (8420) and `CIELITH_SUBNET` (`172.30.77.0/24`) change the port and the internal network if something else uses them.
 
-When it finishes, `database`, `backend`, `worker` and `frontend` are running, and `backup` and `migrate` have exited with code 0.
+When it finishes, `database`, `backend`, `worker`, `daily-backup` and `frontend` are running, and `backup` and `migrate` have exited with code 0.
 
 ## 4. Your account
 
@@ -75,6 +76,7 @@ To bring the data of another computer, both must run the same version:
    docker stop cielith-backend-1 cielith-worker-1 cielith-mail-1
    docker exec -i cielith-database-1 pg_restore -U cielith -d cielith --clean --if-exists \
      --no-owner --no-privileges --single-transaction --exit-on-error < cielith.dump
+   docker start -a cielith-migrate-1
    docker start cielith-backend-1 cielith-worker-1 cielith-mail-1
    ```
 
@@ -99,7 +101,7 @@ Publishing a version tag is what updates the server: GitHub runs all the checks,
 **To go back to an earlier version:**
 
 1. In Portainer, stop the stack and turn off GitOps updates.
-2. Start only the database and restore the copy from before the update, as in step 4. The copies are in the `cielith_backups` volume, named by date.
+2. Start the `database` and `daily-backup` containers and [restore](#copies) the copy from before the update, without the last two commands.
 3. Edit the stack to use the images of the earlier version: they are in the history of the `deploy` branch.
 
 ## If something fails
@@ -108,6 +110,7 @@ Publishing a version tag is what updates the server: GitHub runs all the checks,
 |---|---|
 | There is no `backup` or `migrate`, or port 8000 is in use | The stack uses `main`. Remove it and its volumes, if they have no data yet, and create it from `refs/heads/deploy` |
 | `address already in use` for port 8420 | Set `CIELITH_PORT` to a free one, such as `8400`, and run `tailscale serve --bg 8400` |
+| `daily-backup` is unhealthy, or the bell says that a copy failed | Look at its log. Usually there is no room left on the disk |
 | `password authentication failed` in `backup` | `POSTGRES_PASSWORD` is not the one the database was created with |
 | The address does not open on one device | Tailscale is not installed or not connected there |
 | The address opens nowhere, with a certificate error | Compare it with `tailscale serve status`. If your private network changed its name, `serve` keeps the old one: `tailscale serve reset` removes every address of the server, then create them again |
@@ -117,4 +120,20 @@ Publishing a version tag is what updates the server: GitHub runs all the checks,
 
 ## Copies
 
-One is saved before each update and none is deleted: remove the old ones when you want. They are on the same disk as the database, so copy them somewhere else from time to time. Scheduled backups arrive in v0.10.0.
+- **Every day,** `daily-backup` saves one and restores it in a separate database to check that it works. There are seven: `daily-1.dump` is the one of Monday and `daily-7.dump` the one of Sunday (UTC), and each takes the place of the one from the week before. If one fails, the bell tells you.
+- **Before each update** there is another, named by date. None of these is deleted: remove the old ones when you want.
+
+They are in the `cielith_backups` volume, on the same disk as the database: if it breaks, you lose both. To keep them somewhere else, set `CIELITH_BACKUPS` to a folder of the server on another disk or on a network drive, such as `/mnt/nas/cielith`. The folder has to exist, and the copies made until then stay in the volume. They contain all your data and are not encrypted.
+
+**To restore one,** choose it from the list and run this on the server. What is in the database now is replaced:
+
+```bash
+docker exec cielith-daily-backup-1 ls -l /backups
+docker stop cielith-backend-1 cielith-worker-1 cielith-mail-1
+docker exec cielith-daily-backup-1 pg_restore -d cielith --clean --if-exists \
+  --no-owner --no-privileges --single-transaction --exit-on-error /backups/daily-1.dump
+docker start -a cielith-migrate-1
+docker start cielith-backend-1 cielith-worker-1 cielith-mail-1
+```
+
+`cielith-migrate-1` brings the copy up to date and gives the application its permissions again.

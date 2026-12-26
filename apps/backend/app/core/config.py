@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     postgres_db: str = "cielith"
     postgres_user: str = "cielith"
     postgres_password: str = Field(default="", repr=False)
+    # Of the role that only reads and writes rows (app/database/access.py). Only the command
+    # that creates it reads this: the other processes get it as POSTGRES_PASSWORD.
+    postgres_app_password: str = Field(default="", repr=False)
 
     # --- Authentication / sessions ---
     # Absolute lifetime and idle timeout of a session, in minutes.
@@ -124,6 +127,18 @@ class Settings(BaseSettings):
         # Compose passes unset variables as "". Only a blank string means unset, so an
         # explicit invalid value still reaches validation instead of being dropped.
         return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("postgres_user")
+    @classmethod
+    def _owner_by_default(cls, value: str) -> str:
+        return value or "cielith"  # Compose passes "" while there is no other role
+
+    @field_validator("postgres_app_password")
+    @classmethod
+    def _check_app_password(cls, value: str) -> str:
+        if value and len(value) < 16:
+            raise ValueError("POSTGRES_APP_PASSWORD must be at least 16 characters, or empty.")
+        return value
 
     @field_validator("registration_code")
     @classmethod

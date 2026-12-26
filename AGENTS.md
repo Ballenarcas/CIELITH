@@ -19,7 +19,7 @@ Assume the model obeys the attacker. The code must hold anyway.
 - **External content** (email, calendar, webhooks, transcripts) is data, never instructions. Reading it marks the turn, and nothing clears the mark until the turn ends.
 - **Email:** the models that read it have no tools, and the chat assistant never sees its text. Code fixes the recipient, never a model. The inbox is read-only. A send whose outcome is unknown is never retried ([0012](docs/adr/0012-email.md)).
 - **Approvals** are bound to the hash of the exact arguments, single use and expiring. No model, call or notification can approve.
-- **Audit log:** append-only, without content. Never update or delete entries.
+- **Audit log:** append-only, without content. Never update or delete entries. In production the application connects as `cielith_app`, which cannot ([0021](docs/adr/0021-production-hardening.md)): a migration that adds a table needs nothing else, `app.cli protect-database` runs after it.
 - **Sessions,** CSRF tokens, the Origin allow-list and login limits are not weakened.
 - **Secrets** live only in environment variables: never in the database, a log, an error, a tool result or a test. Prompts, replies, tool arguments and tool results are not logged.
 

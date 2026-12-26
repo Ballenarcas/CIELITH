@@ -30,6 +30,7 @@ services:
       CALENDAR_ICS_URL: https://calendar.invalid/demo.ics
       CALENDAR_ICS_USER_EMAIL: demo@example.com
       ALLOWED_ORIGINS: http://localhost:5180,http://127.0.0.1:5180
+      AI_REQUESTS_PER_MINUTE: ${AI_REQUESTS_PER_MINUTE:-20} # more for infra/scripts/benchmark.py
       POSTGRES_HOST: database
       POSTGRES_PASSWORD: demo-only-password
     command:

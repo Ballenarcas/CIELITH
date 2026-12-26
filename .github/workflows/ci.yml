@@ -78,6 +78,7 @@ jobs:
     timeout-minutes: 15
     env:
       POSTGRES_PASSWORD: ci-only-password
+      AI_REQUESTS_PER_MINUTE: "1000" # for the benchmark
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build the production images and use them
@@ -94,6 +95,31 @@ jobs:
           curl -fsS http://localhost:8420/api/v1/health
           curl -fsSI http://localhost:8420/mail | grep -i "content-security-policy: default-src 'none'"
           docker compose -f docker-compose.prod.yml exec -T backend alembic check
+      - name: Give the application its own role, and restore a daily copy
+        env:
+          BACKEND_IMAGE: cielith-backend:ci
+          FRONTEND_IMAGE: cielith-frontend:ci
+          ALLOWED_ORIGINS: http://localhost:8420
+          POSTGRES_APP_PASSWORD: ci-only-app-password
+        run: |
+          stack() { docker compose -f docker-compose.prod.yml "$@"; }
+          create_user() {
+            echo ci-only-password | stack exec -T backend \
+              python -m app.cli create-user --email ci@example.com --name CI --password-stdin
+          }
+          stack up -d --wait
+          stack logs migrate | grep "uses the role cielith_app"
+          stack exec -T backend sh -c '[ "$POSTGRES_USER $POSTGRES_PASSWORD" = "cielith_app ci-only-app-password" ]'
+          create_user
+          # As in docs/deployment/HOMELAB.md. The copy is from before the account.
+          docker stop cielith-prod-backend-1 cielith-prod-worker-1
+          docker exec cielith-prod-daily-backup-1 sh -c 'pg_restore -d cielith --clean --if-exists \
+            --no-owner --no-privileges --single-transaction --exit-on-error /backups/daily-?.dump'
+          docker start -a cielith-prod-migrate-1
+          docker start cielith-prod-backend-1 cielith-prod-worker-1
+          stack up -d --wait
+          create_user
+          stack exec -T backend python -m app.cli verify-audit
       - name: Fill in the images as a release does
         run: |
           digest="sha256:$(printf '0%.0s' {1..64})"
@@ -118,6 +144,14 @@ jobs:
               python -m app.cli simulate-event "Sent twice by CI" --id ci
           done
           python3 infra/scripts/smoke_demo.py http://localhost:5180 "Sent twice by CI"
+      - name: Measure it with years of data
+        run: |
+          set -o pipefail
+          docker compose -f docker-compose.demo.yml exec -T backend python - \
+            < infra/scripts/benchmark.py | tee -a "$GITHUB_STEP_SUMMARY"
+          for name in worker mail; do
+            echo "$name: $(docker compose -f docker-compose.demo.yml exec -T "$name" grep VmRSS /proc/1/status)"
+          done
       - name: Stop the workers cleanly
         run: |
           docker stats --no-stream
