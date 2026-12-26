@@ -4,6 +4,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-26
+
+An app for Windows.
+
+Download `cielith-setup.exe` below, run it and write the address of your server. Windows warns that the publisher is unknown, because the app is not signed: choose More info > Run anyway. If you installed CIELITH from the browser on that computer, uninstall it there, or you will have two.
+
+On a homelab with Portainer the server updates itself. On your computer, pull and run `docker compose up --build -d`. There are no migrations.
+
 ### Added
 
 - A copy of the database every day, restored in a separate database to check that it works. There are seven, one for each day of the week, and the bell tells you if one fails. `CIELITH_BACKUPS` keeps them in a folder of your server, better on another disk.
