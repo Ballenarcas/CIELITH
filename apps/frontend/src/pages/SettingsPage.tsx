@@ -23,7 +23,7 @@ import { useAiSettings, useAiUsage, useUpdateAiSettings } from '@/features/ai/us
 import type { UserSettings } from '@/features/auth/api'
 import { useCurrentUser, useUpdateUserSettings } from '@/features/auth/useAuth'
 import type { PushState } from '@/features/notifications/push'
-import { canRecord } from '@/features/chat/useDictation'
+import { canRecord } from '@/features/chat/microphone'
 import { usePush, useSwitchPush } from '@/features/notifications/useNotifications'
 import { cn } from '@/lib/utils'
 
@@ -108,7 +108,7 @@ export function SettingsPage() {
               settings={settings.data}
             />
           )}
-          {settings.data && <DictationSection settings={settings.data} />}
+          {settings.data && <VoiceSection settings={settings.data} />}
           <PushSection />
           {auth && <BriefingSection settings={auth.settings} />}
           {auth && <QuietHoursSection settings={auth.settings} />}
@@ -205,7 +205,7 @@ function PushSection() {
   )
 }
 
-function DictationSection({ settings }: { settings: AiSettings }) {
+function VoiceSection({ settings }: { settings: AiSettings }) {
   const update = useUpdateAiSettings()
   const { dictation_enabled: on, dictation_available, dictation_per_minute_usd } = settings
   const price =
@@ -213,9 +213,9 @@ function DictationSection({ settings }: { settings: AiSettings }) {
 
   return (
     <Section
-      id="dictation-heading"
-      title="Dictation"
-      description={`A microphone in the chat turns what you say into text, and you read it before sending it. The recording goes to OpenAI and is not kept.${price}`}
+      id="voice-heading"
+      title="Voice"
+      description={`In the chat, dictate a message and read it before sending it, or talk without hands and hear the answer in a voice of your device. What you say goes to OpenAI to be turned into text and is not kept.${price}`}
     >
       {!dictation_available && (
         <p className="text-sm text-muted">
@@ -229,7 +229,7 @@ function DictationSection({ settings }: { settings: AiSettings }) {
             disabled={update.isPending}
             onClick={() => update.mutate({ dictation_enabled: !on })}
           >
-            {on ? 'Turn off dictation' : 'Turn on dictation'}
+            {on ? 'Turn off voice' : 'Turn on voice'}
           </Button>
           {on && (
             <span role="status" className="text-xs text-success">

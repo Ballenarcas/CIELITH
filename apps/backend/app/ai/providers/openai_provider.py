@@ -14,6 +14,7 @@ from app.ai.providers.base import (
     StreamEvent,
     TextDelta,
     ToolCall,
+    Transcript,
     Usage,
     checked_token_count,
 )
@@ -50,7 +51,7 @@ class OpenAIProvider:
         )
         return checked_token_count(self.name, result.get("input_tokens"))
 
-    async def transcribe(self, wav: bytes, *, model: str, timeout_seconds: float) -> str:
+    async def transcribe(self, wav: bytes, *, model: str, timeout_seconds: float) -> Transcript:
         """OpenAI does not keep the audio of this endpoint or train on it."""
         result = await self._http.upload(
             "/audio/transcriptions", {"model": model}, ("speech.wav", wav), timeout_seconds
@@ -58,7 +59,11 @@ class OpenAIProvider:
         text = result.get("text")
         if not isinstance(text, str):
             raise ProviderError("unknown", self.name, "the answer has no text")
-        return text.strip()
+        # [{"code": "es"}], and an empty list if it is not sure.
+        match result.get("languages"):
+            case [{"code": str(code)}, *_] if re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z]{2,4})?", code):
+                return Transcript(text.strip(), code)
+        return Transcript(text.strip())
 
     async def stream(self, request: GenerationRequest) -> AsyncIterator[StreamEvent]:
         params: dict[str, Any] = {

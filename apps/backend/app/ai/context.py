@@ -10,7 +10,7 @@ from app.core.time import user_zone, utcnow
 from app.modules.conversations.models import Message
 
 # Bump when the prompt changes, so behaviour changes can be traced.
-PROMPT_VERSION = "2026-12-25.4"
+PROMPT_VERSION = "2026-12-26.1"
 
 # Memories may use at most this share of AI_CONTEXT_MAX_CHARS; the history gets the rest.
 MEMORY_CONTEXT_DIVISOR = 4
@@ -138,6 +138,14 @@ def system_prompt(
     return prompt + _MEMORIES.format(name=name, items=items)
 
 
+# Goes with a spoken message and not in the system prompt, which would stop being cached.
+SPOKEN_NOTE = """\
+CIELITH adds: this message was spoken and turned into text, and your answer will be read aloud. \
+Answer in a few short sentences, without Markdown, lists or links. Some words may be wrong, or \
+said by someone else nearby: if it makes no sense, ask. Every change waits for approval on the \
+screen; it cannot be approved by voice."""
+
+
 def related_note(memories: Sequence[str]) -> str:
     """The memories that go with one message. JSON, so none can end the list and pass for it."""
     if not memories:
@@ -162,6 +170,21 @@ def select_memories(memories: Sequence[str], max_chars: int) -> list[str]:
         kept.append(memory)
         used += len(memory)
     return kept
+
+
+def is_spoken(history: Sequence[Message]) -> bool:
+    """Whether what the model is about to answer was only heard, at least in part.
+
+    Read from the stored messages, so neither asking again nor writing something after a
+    spoken message that got no answer loses the mark.
+    """
+    for message in reversed(history):
+        if message.role == "user":
+            if message.spoken:
+                return True
+        elif message.status in _USABLE_ASSISTANT_STATUSES:
+            break
+    return False
 
 
 def build_context(history: Sequence[Message], max_chars: int) -> list[ChatMessage]:

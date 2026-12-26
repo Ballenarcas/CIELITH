@@ -149,7 +149,12 @@ export interface ChatStream {
   isStreaming: boolean
   error: ChatError | null
   /** Returns false when the request was refused and nothing was sent. */
-  send: (conversationId: string, content: string | null) => Promise<boolean>
+  send: (
+    conversationId: string,
+    content: string | null,
+    /** `spoken`: nobody read it first. `onText`: each piece of the answer. */
+    options?: { spoken?: boolean; onText?: (piece: string) => void },
+  ) => Promise<boolean>
   stop: () => void
   dismissError: () => void
 }
@@ -183,8 +188,8 @@ export function useChatStream(): ChatStream {
 
   useEffect(() => () => controller.current?.abort(), [])
 
-  const send = useCallback(
-    async (id: string, content: string | null): Promise<boolean> => {
+  const send = useCallback<ChatStream['send']>(
+    async (id, content, options = {}) => {
       if (controller.current) return false
       const abort = new AbortController()
       controller.current = abort
@@ -217,6 +222,7 @@ export function useChatStream(): ChatStream {
               )
             } else if (event.type === 'content_delta') {
               setText((current) => current + event.data.text)
+              options.onText?.(event.data.text)
             } else if (event.type === 'action') {
               client.setQueryData<Action[]>(actionsKey(id), (current = []) =>
                 current.some((a) => a.id === event.data.id) ? current : [...current, event.data],
@@ -263,6 +269,7 @@ export function useChatStream(): ChatStream {
             }
           },
           abort.signal,
+          options.spoken,
         )
         if (!settled) setError(describe(new Error('ended early')))
       } catch (failure) {

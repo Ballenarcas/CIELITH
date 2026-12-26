@@ -169,14 +169,21 @@ export async function updateAiSettings(changes: AiSettingsChanges): Promise<AiSe
   )
 }
 
-/** The text of a recording, or '' if nobody spoke. `samples`: one channel at 16 kHz. */
-export async function transcribe(samples: Int16Array<ArrayBuffer>): Promise<string> {
+const transcriptionSchema = z.object({
+  /** Empty if nobody spoke. */
+  text: z.string(),
+  /** Its code, such as "es"; empty if unknown. */
+  language: z.string(),
+})
+
+/** What a recording says. `samples`: one channel at 16 kHz. */
+export async function transcribe(samples: Int16Array<ArrayBuffer>) {
   const answer = await apiFetch<unknown>('/ai/transcriptions', {
     method: 'POST',
     body: samples,
     headers: { 'Content-Type': 'application/octet-stream' },
   })
-  return z.object({ text: z.string() }).parse(answer).text
+  return transcriptionSchema.parse(answer)
 }
 
 export async function fetchUsage(): Promise<Budget> {

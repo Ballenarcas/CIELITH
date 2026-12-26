@@ -156,14 +156,20 @@ class ChatProvider(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class Transcript:
+    text: str
+    language: str = ""  # its code, such as "es"; empty if the provider does not know
+
+
 @runtime_checkable
 class Transcriber(Protocol):
     """An adapter that can also turn speech into text."""
 
     name: str
 
-    async def transcribe(self, wav: bytes, *, model: str, timeout_seconds: float) -> str:
-        """The text, or "" if nobody speaks in it. Raises `ProviderError`."""
+    async def transcribe(self, wav: bytes, *, model: str, timeout_seconds: float) -> Transcript:
+        """Its text is "" if nobody speaks. Raises `ProviderError`."""
         ...
 
 

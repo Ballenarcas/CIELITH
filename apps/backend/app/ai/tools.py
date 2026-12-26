@@ -809,7 +809,7 @@ class Round:
     approvals: list[Approval] = field(default_factory=list)
 
     def has_read(self, external: str) -> None:
-        """`calendar`, `email` or, if it read both, `calendar+email`."""
+        """`calendar`, `email`, `voice` or several of them, as `calendar+email`."""
         read = {*self.provenance.split("+"), external} - {"owner"}
         self.provenance = "+".join(sorted(read))
 

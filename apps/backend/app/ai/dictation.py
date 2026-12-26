@@ -1,6 +1,6 @@
 """What the owner says into the microphone, turned into text. See ADR 0018.
 
-The text goes back to the message box, where the owner reads it and decides whether to send it.
+The text goes back to the browser: to the message box, or to a message marked as spoken.
 The audio is neither stored nor logged.
 """
 
@@ -25,7 +25,7 @@ from app.ai.errors import (
 from app.ai.models import UsageRecord
 from app.ai.orchestrator import SessionOpener
 from app.ai.pricing import CURRENCY, Catalog, TranscriptionPrice
-from app.ai.providers.base import ProviderError, Transcriber
+from app.ai.providers.base import ProviderError, Transcriber, Transcript
 from app.ai.providers.registry import ProviderRegistry
 from app.ai.settings_service import get_ai_settings
 from app.core.config import Settings
@@ -56,8 +56,8 @@ async def transcribe(
     config: Settings,
     registry: ProviderRegistry,
     catalog: Catalog,
-) -> str:
-    """The text of a recording, or "" if nobody spoke. Raises an `AppError`."""
+) -> Transcript:
+    """What a recording says, "" if nobody spoke. Raises an `AppError`."""
     if not samples or len(samples) % 2:
         raise UnusableAudioError()
 
@@ -66,9 +66,9 @@ async def transcribe(
     )
     started = time.monotonic()
     failure: ProviderError | None = None
-    text = ""
+    heard = Transcript("")
     try:
-        text = await call.provider.transcribe(
+        heard = await call.provider.transcribe(
             _wav(samples),
             model=call.price.id,
             timeout_seconds=float(config.ai_request_timeout_seconds),
@@ -81,7 +81,7 @@ async def transcribe(
     if failure is not None:
         logger.warning("Dictation: %s", failure)
         raise DictationFailedError(failure.message) from failure
-    return text
+    return heard
 
 
 def _reserve(

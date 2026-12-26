@@ -732,7 +732,7 @@ export function fakeApi(
     if (call.path.startsWith('/ai/approvals')) return Promise.resolve(approvals(call))
     if (call.path.startsWith('/ai/actions')) return Promise.resolve(actions(call))
     if (call.path === '/ai/transcriptions') {
-      return Promise.resolve(json({ text: 'What tasks are due?' }))
+      return Promise.resolve(json({ text: 'What tasks are due?', language: 'en' }))
     }
     if (call.path === '/ai/usage') return Promise.resolve(json(db.budget))
     if (call.path === '/ai/settings') {

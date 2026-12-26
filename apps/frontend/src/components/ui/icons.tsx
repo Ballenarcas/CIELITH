@@ -354,6 +354,17 @@ export const ShieldCheck = icon(
   </>,
 )
 
+/** soundwave */
+export const Soundwave = icon(
+  <>
+    <path d="M12 4L12 20" strokeLinecap="round" />
+    <path d="M16 7L16 17" strokeLinecap="round" />
+    <path d="M8 7L8 17" strokeLinecap="round" />
+    <path d="M20 11L20 13" strokeLinecap="round" />
+    <path d="M4 11L4 13" strokeLinecap="round" />
+  </>,
+)
+
 /** stop */
 export const Square = icon(
   <>

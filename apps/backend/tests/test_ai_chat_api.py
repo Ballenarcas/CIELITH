@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from starlette.requests import ClientDisconnect
 
 from app.ai import budget
+from app.ai.context import SPOKEN_NOTE
 from app.ai.models import AiSettings, UsageRecord
 from app.ai.orchestrator import active_turns, prepare_turn, run_turn
 from app.ai.pricing import estimate_tokens, load_catalog
@@ -1641,3 +1642,31 @@ def test_malformed_cache_counts_never_record_as_provider_cost(
     record = db.scalars(select(UsageRecord)).one()
     assert record.usage_source == "estimated"
     assert (record.cache_read_tokens, record.cache_write_tokens) == (0, 0)
+
+
+# --- spoken messages (ADR 0018) --------------------------------------------------------
+
+
+def test_a_spoken_message_says_so_to_the_model_and_only_then(
+    client: TestClient, csrf: str, db: Session
+) -> None:
+    provider = FakeProvider()
+    use(client, provider)
+    conversation = new_conversation(client, csrf)
+    url = f"{URL}/{conversation}/messages/stream"
+    body = {"content": "What is due?", "spoken": True}
+    assert client.post(url, json=body, headers={"X-CSRF-Token": csrf}).status_code == 200
+    send(client, csrf, conversation, "Thanks")
+
+    first, second = provider.requests
+    assert first.messages[-1].aside == SPOKEN_NOTE
+    assert [m.aside for m in second.messages] == [""] * 3
+    assert second.system == first.system  # so it stays cached
+    stored = db.scalars(select(Message).where(Message.role == "user").order_by(Message.created_at))
+    assert [(m.content, m.spoken) for m in stored] == [("What is due?", True), ("Thanks", False)]
+
+
+def test_a_spoken_message_needs_its_text(client: TestClient, csrf: str) -> None:
+    url = f"{URL}/{new_conversation(client, csrf)}/messages/stream"
+    res = client.post(url, json={"spoken": True}, headers={"X-CSRF-Token": csrf})
+    assert res.status_code == 422
