@@ -151,7 +151,19 @@ Routes: `/login`, `/` (dashboard), `/tasks`, `/mail/:emailId?` (received email, 
 
 ## Benchmarks
 
-BENCH
+CI runs `infra/scripts/benchmark.py` with each change and fails over a limit ([ADR 0021](../adr/0021-production-hardening.md)). It fills the demo with invented data: 5,000 tasks, 5,000 emails, 2,000 memories and 300 conversations. This is the run of 2026-12-26, in Docker on a GitHub server. The times are those of the backend alone, without the network or a real model:
+
+| | Half take less than | 95 of 100 take less than | Limit |
+|---|---|---|---|
+| Memory after starting | | 107 MB | 250 MB |
+| Tasks, email, conversations, memories and the day | 8 ms | 9 ms | 300 ms |
+| Search in everything | 10 ms | 12 ms | 300 ms |
+| First words of an answer, without the model | 67 ms | 120 ms | 500 ms |
+| Memory after all this | | 120 MB | 250 MB |
+| Reading a sentence aloud | 2.2 s | 2.4 s | |
+| Memory once the voice has been used | | 385 MB | |
+
+The worker uses 94 MB and the mail process 99 MB. The voice stays in memory from the first time it speaks until the backend restarts.
 
 ## Known limitations
 
