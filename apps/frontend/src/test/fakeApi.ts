@@ -248,6 +248,7 @@ export function aiSettings(overrides: Partial<AiSettings> = {}): AiSettings {
     dictation_enabled: false,
     dictation_available: true,
     dictation_per_minute_usd: 0.0045,
+    personality: '',
     warning_thresholds: [50, 80, 100],
     request_timeout_seconds: 120,
     pricing_version: 'test-1',
@@ -269,6 +270,7 @@ export function aiSettings(overrides: Partial<AiSettings> = {}): AiSettings {
       min_background_daily_eur: 0.01,
       max_background_daily_eur: 5,
       max_dictation_seconds: 120,
+      max_personality_length: 4000,
     },
     // Mirrors the shipped catalog: Anthropic has a key but no verified model.
     providers: [
@@ -773,6 +775,7 @@ export function fakeApi(
           ...(writer_model !== undefined && { writer_model }),
           ...(background_daily_eur !== undefined && { background_daily_eur }),
           ...(dictation_enabled !== undefined && { dictation_enabled }),
+          ...(changes.personality !== undefined && { personality: changes.personality }),
         }
         if (changes.monthly_budget_eur !== undefined) {
           db.budget = { ...db.budget, budget_eur: changes.monthly_budget_eur }

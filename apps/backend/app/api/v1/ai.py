@@ -12,6 +12,7 @@ from app.ai.models import (
     MIN_BACKGROUND_DAILY_EUR,
     MIN_BUDGET_EUR,
     MIN_OUTPUT_TOKENS,
+    PERSONALITY_MAX_LENGTH,
     AiSettings,
 )
 from app.ai.orchestrator import SessionOpener, check_request_rate, count_request
@@ -97,6 +98,7 @@ def _out(
         dictation_enabled=settings.dictation_enabled,
         dictation_available=can_listen and registry.is_configured(name),
         dictation_per_minute_usd=float(speech.per_minute) if speech and can_listen else None,
+        personality=settings.personality,
         warning_thresholds=config.ai_warning_threshold_list,
         request_timeout_seconds=config.ai_request_timeout_seconds,
         providers=[
@@ -130,6 +132,7 @@ def _out(
             "min_background_daily_eur": float(MIN_BACKGROUND_DAILY_EUR),
             "max_background_daily_eur": float(MAX_BACKGROUND_DAILY_EUR),
             "max_dictation_seconds": dictation.MAX_SECONDS,
+            "max_personality_length": PERSONALITY_MAX_LENGTH,
         },
     )
 

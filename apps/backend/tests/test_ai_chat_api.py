@@ -1670,3 +1670,36 @@ def test_a_spoken_message_needs_its_text(client: TestClient, csrf: str) -> None:
     url = f"{URL}/{new_conversation(client, csrf)}/messages/stream"
     res = client.post(url, json={"spoken": True}, headers={"X-CSRF-Token": csrf})
     assert res.status_code == 422
+
+
+# --- personality -----------------------------------------------------------------------
+
+
+def test_the_personality_goes_after_the_rules_and_can_be_removed(
+    client: TestClient, csrf: str
+) -> None:
+    provider = FakeProvider()
+    use(client, provider)
+    url, headers = "/api/v1/ai/settings", {"X-CSRF-Token": csrf}
+    assert client.get(url).json()["personality"] == ""
+    text = "Start with «Respuesta.» and use {braces} as they are."
+    changed = client.patch(url, json={"personality": f"  {text}\n"}, headers=headers)
+    assert changed.json()["personality"] == text
+
+    send(client, csrf, new_conversation(client, csrf))
+    system = provider.requests[-1].system
+    assert system.endswith(text) and "not the rules above" in system
+
+    client.patch(url, json={"personality": ""}, headers=headers)
+    send(client, csrf, new_conversation(client, csrf))
+    assert "personality" not in provider.requests[-1].system
+
+
+@pytest.mark.parametrize("value", [None, "x" * 4001])
+def test_a_personality_that_is_not_text_or_too_long_is_refused(
+    client: TestClient, csrf: str, value: str | None
+) -> None:
+    res = client.patch(
+        "/api/v1/ai/settings", json={"personality": value}, headers={"X-CSRF-Token": csrf}
+    )
+    assert res.status_code == 422

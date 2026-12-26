@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/Input'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { SectionHeader } from '@/components/ui/SectionHeader'
 import { Select } from '@/components/ui/Select'
+import { Textarea } from '@/components/ui/Textarea'
 import {
   formatEur,
   modelOption,
@@ -90,6 +91,7 @@ export function SettingsPage() {
           ) : (
             <>
               <ProviderSection settings={settings.data} />
+              <PersonalitySection settings={settings.data} />
               <BudgetSection
                 // Remount when the saved values change so the form shows them.
                 key={`${settings.data.monthly_budget_eur}-${settings.data.max_output_tokens}-${settings.data.hard_limit_enabled}`}
@@ -201,6 +203,52 @@ function PushSection() {
           They could not be changed. Try again.
         </p>
       )}
+    </Section>
+  )
+}
+
+function PersonalitySection({ settings }: { settings: AiSettings }) {
+  const update = useUpdateAiSettings()
+  const [text, setText] = useState(settings.personality)
+  const personality = text.trim()
+  const dirty = personality !== settings.personality
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    update.mutate({ personality })
+  }
+
+  return (
+    <Section
+      id="personality-heading"
+      title="Personality"
+      description="How the assistant speaks in the chat: its name, what it calls you, its tone and its language. It does not change what it may do or what waits for your approval. It is sent with every message, so a long one costs a little more."
+    >
+      <form onSubmit={submit} className="flex flex-col gap-5">
+        <Textarea
+          aria-labelledby="personality-heading"
+          className="min-h-40"
+          placeholder="Call me by my name. Be brief, with a little irony."
+          maxLength={settings.limits.max_personality_length}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+        />
+        {update.isError && (
+          <p role="alert" className="text-sm text-danger">
+            {errorMessage(update.error)}
+          </p>
+        )}
+        <div className="flex items-center gap-3">
+          <Button type="submit" disabled={!dirty || update.isPending}>
+            {update.isPending ? 'Saving…' : 'Save personality'}
+          </Button>
+          {update.isSuccess && !dirty && (
+            <span role="status" className="text-xs text-success">
+              Saved
+            </span>
+          )}
+        </div>
+      </form>
     </Section>
   )
 }
