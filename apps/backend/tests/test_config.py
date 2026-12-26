@@ -154,3 +154,11 @@ def test_sending_needs_the_mailbox_and_its_address() -> None:
     for mailbox in ({}, MAIL | {"mail_username": "me"}):
         with pytest.raises(ValidationError, match="MAIL_SMTP_HOST needs"):
             Settings(_env_file=None, mail_smtp_host="smtp.example.com", **mailbox)
+
+
+def test_the_role_of_the_database() -> None:
+    # Compose passes an empty name while the application has no role of its own.
+    assert Settings(postgres_user="", _env_file=None).postgres_user == "cielith"
+    with pytest.raises(ValidationError, match="at least 16") as error:
+        Settings(postgres_app_password="too-short", _env_file=None)
+    assert "too-short" not in str(error.value)

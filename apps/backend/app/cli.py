@@ -17,6 +17,7 @@ from app.ai import verify_provider as vp
 from app.ai.providers.registry import ProviderRegistry
 from app.api.deps import get_catalog
 from app.core.config import get_settings
+from app.database.access import APP_ROLE, give_access
 from app.database.session import get_engine
 from app.demo import DEMO_EMAIL, DEMO_EVENT, seed_demo, simulate_event
 from app.modules.audit import service as audit
@@ -145,6 +146,23 @@ def _create_push_key(_: argparse.Namespace) -> int:
     return 0
 
 
+def _protect_database(_: argparse.Namespace) -> int:
+    settings = get_settings()
+    if not settings.postgres_app_password:
+        print(
+            "POSTGRES_APP_PASSWORD is empty: the application uses the role that owns the tables, "
+            "which can turn off the protection of the audit log."
+        )
+        return 0
+    if settings.postgres_app_password == settings.postgres_password:
+        print("Error: the two database passwords must be different.", file=sys.stderr)
+        return 1
+    with get_engine().begin() as connection:
+        give_access(connection, settings.postgres_app_password)
+    print(f"The application uses the role {APP_ROLE}.")
+    return 0
+
+
 def _verify_audit(args: argparse.Namespace) -> int:
     with Session(get_engine()) as db:
         count, broken, latest = audit.verify(db)
@@ -206,6 +224,11 @@ def main(argv: list[str] | None = None) -> int:
         "create-push-key", help="Print a new value for PUSH_PRIVATE_KEY. It is not stored."
     )
     push_key.set_defaults(func=_create_push_key)
+    protect = sub.add_parser(
+        "protect-database",
+        help="Give the application a role of its own (POSTGRES_APP_PASSWORD). After migrating.",
+    )
+    protect.set_defaults(func=_protect_database)
     verify_audit = sub.add_parser("verify-audit", help="Check that the audit log is intact.")
     verify_audit.set_defaults(func=_verify_audit)
     jobs = sub.add_parser("list-jobs", help="List the background jobs that failed for good.")

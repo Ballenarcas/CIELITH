@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app import cli
+from app.core.config import Settings
 from app.modules.events.service import enqueue
 from app.modules.users.models import User
 from app.modules.users.service import count_users
@@ -67,3 +68,26 @@ def test_failed_jobs_are_listed_and_retried(
     db.refresh(job)
     assert job.status == "pending"
     assert cli.main(["retry-job", str(job.id)]) == 1
+
+
+@pytest.mark.parametrize(
+    ("password", "code", "said"),
+    [("", 0, "is empty"), (PASSWORD, 1, "must be different")],
+)
+def test_the_application_role_needs_a_password_of_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    password: str,
+    code: int,
+    said: str,
+) -> None:
+    settings = Settings(
+        _env_file=None,
+        postgres_password=PASSWORD,
+        postgres_app_password=password,
+    )
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    assert cli.main(["protect-database"]) == code
+    said_now = capsys.readouterr()
+    assert said in said_now.out + said_now.err
+    assert PASSWORD not in said_now.out + said_now.err

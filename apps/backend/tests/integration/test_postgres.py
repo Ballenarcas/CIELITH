@@ -19,7 +19,8 @@ from typing import Any, cast
 
 import pytest
 from alembic.config import Config
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import create_engine, delete, make_url, select, text, update
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session
 
 from alembic import command
@@ -34,6 +35,7 @@ from app.ai.settings_service import get_ai_settings
 from app.api.deps import get_catalog
 from app.core.config import get_settings
 from app.core.time import utcnow
+from app.database.access import APP_ROLE
 from app.database.session import get_engine, get_session_opener
 from app.modules.audit import service as audit
 from app.modules.audit.models import AuditEntry
@@ -55,6 +57,7 @@ from app.modules.reminders.service import (
     snapshot_reminder,
 )
 from app.modules.tasks.models import Task
+from app.modules.tasks.service import create_task
 from app.modules.users.models import User
 from app.modules.users.service import (
     UserExistsError,
@@ -980,3 +983,47 @@ def test_the_chat_and_the_background_do_not_count_on_the_same_money(pg: None) ->
             budget.release_chat(db, owner_id)
             db.execute(delete(UsageRecord))
             db.commit()
+
+
+def test_the_role_of_the_application_can_only_add_to_the_audit_log(
+    pg: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from app import cli
+
+    monkeypatch.setenv("POSTGRES_APP_PASSWORD", PASSWORD)
+    get_settings.cache_clear()
+    try:
+        assert cli.main(["protect-database"]) == 0
+        assert cli.main(["protect-database"]) == 0  # again with each update
+        address = make_url(get_settings().database_url).set(username=APP_ROLE, password=PASSWORD)
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+    assert PASSWORD not in capsys.readouterr().out
+    engine = create_engine(address)
+    with Session(engine) as db:
+        user = create_initial_user(db, email="a@example.com", password=PASSWORD, display_name="A")
+        task = create_task(db, user, title="Water the plants")
+        audit.record(db, user.id, actor="owner", action="t", outcome="executed")
+        db.commit()
+        task.title = "Water them"
+        db.commit()
+        db.delete(task)
+        db.commit()
+        assert audit.verify(db)[:2] == (1, None)
+    for statement in (
+        "UPDATE audit_log SET outcome = 'denied'",
+        "DELETE FROM audit_log",
+        "TRUNCATE audit_log",
+        "ALTER TABLE audit_log DISABLE TRIGGER ALL",
+        "DROP TABLE tasks",
+        "CREATE TABLE mine (id int)",
+        "UPDATE alembic_version SET version_num = '0001'",
+        "CREATE ROLE another",
+    ):
+        with (
+            Session(engine) as db,
+            pytest.raises(ProgrammingError, match="permission denied|must be owner"),
+        ):
+            db.execute(text(statement))
+    engine.dispose()

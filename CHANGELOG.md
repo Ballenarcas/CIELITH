@@ -4,6 +4,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- A copy of the database every day, restored in a separate database to check that it works. There are seven, one for each day of the week, and the bell tells you if one fails. `CIELITH_BACKUPS` keeps them in a folder of your server, better on another disk.
+- Optional, with `POSTGRES_APP_PASSWORD`: the application uses a role of the database that can add to the audit log and never change it, and that cannot change tables.
+- CI measures the memory and the speed of the server with years of invented data, and fails if a limit is passed.
+
 ## [0.9.1] - 2026-12-26
 
 An app for Windows.

@@ -26,3 +26,4 @@ One file per decision: context, options, trade-offs, decision. An accepted ADR i
 | [0018](0018-voice-in-the-chat.md) | Voice in the chat, without a realtime relay or phone calls | v0.8.0 |
 | [0019](0019-voice-on-the-server.md) | Read the answers aloud with a voice that runs on the server | v0.8.0 |
 | [0020](0020-app-for-windows-and-android.md) | An app for Windows and Android that shows the web app; production hardening moves to v0.10.0 | v0.9.0 (Android), v0.9.1 (Windows) |
+| [0021](0021-production-hardening.md) | A database role for the application, daily copies that are restored as a test, and limits measured in CI | v0.10.0 |

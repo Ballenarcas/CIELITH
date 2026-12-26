@@ -2,6 +2,7 @@
 
 - **Status:** accepted, 2026-12-16
 - **Delivered in:** v0.1.0
+- **Amended by:** [0021](0021-production-hardening.md) (the limits, measured in CI)
 
 ## Context
 
