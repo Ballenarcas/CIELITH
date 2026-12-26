@@ -4,9 +4,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-26
+
+Talking to it no longer means waiting in silence.
+
+On a homelab with Portainer it installs itself, after saving a copy of the database. On your computer, pull, run `docker compose up --build -d` and then `docker compose exec backend alembic upgrade head`: there is one migration, `0032`, which only adds two columns.
+
 ### Added
 
-- Choose in Settings the model that answers when you talk, apart from the one of the chat. A small one answers sooner. There is a database migration, `0032`.
+- Choose in Settings the model that answers when you talk, apart from the one of the chat. A small one answers sooner.
 
 ### Changed
 

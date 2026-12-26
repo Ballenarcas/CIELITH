@@ -79,6 +79,7 @@ Open http://localhost:5173. To use the assistant, set `OPENAI_API_KEY` or `ANTHR
 | v0.6.0 (released) | Memory that finds what shares words with your message. Finding it by meaning waits until a measurement shows that it helps |
 | v0.7.0 (released) | An app you can install on your computer and phone, notifications with the app closed, a daily briefing, pages made for wide screens and fewer calls to the model in the chat |
 | v0.8.0 (released) | Choosing the model and its effort next to the message, the newest models, a personality for the assistant, and voice in the chat: dictating, and talking without hands with a voice that runs on the server |
+| v0.8.1 (released) | Talking with much less waiting: a faster voice, a model of its own and no silence while it looks things up |
 | v0.9.0 | Production hardening, scheduled backups and benchmarks |
 | v1.0.0 | The whole loop, stable |
 
