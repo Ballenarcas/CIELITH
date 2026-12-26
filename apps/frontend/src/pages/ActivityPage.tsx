@@ -7,7 +7,10 @@ import { PageHeader } from '@/components/ui/PageHeader'
 import type { Activity } from '@/features/activity/api'
 import { useActivity, useActivityCheck } from '@/features/activity/useActivity'
 import { useCurrentUser } from '@/features/auth/useAuth'
+import { provenanceText } from '@/features/chat/api'
 import { formatDateTime } from '@/lib/dates'
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 const DONE: Record<string, string> = {
   create: 'Created',
@@ -85,9 +88,9 @@ export function ActivityPage() {
                 <span className="min-w-0 flex-1 text-sm break-words text-foreground">
                   {describe(item)}
                 </span>
-                {item.provenance !== 'owner' && (
+                {provenanceText(item.provenance) && (
                   <Badge variant="warning" className="self-start">
-                    After reading your {item.provenance.replace('+', ' and ')}
+                    {sentence(provenanceText(item.provenance))}
                   </Badge>
                 )}
                 <time

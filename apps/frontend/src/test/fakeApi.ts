@@ -245,6 +245,11 @@ export function aiSettings(overrides: Partial<AiSettings> = {}): AiSettings {
     writer_provider: null,
     writer_model: null,
     background_daily_eur: 0.1,
+    dictation_enabled: false,
+    dictation_available: true,
+    dictation_per_minute_usd: 0.0045,
+    personality: '',
+    pronunciation: '',
     warning_thresholds: [50, 80, 100],
     request_timeout_seconds: 120,
     pricing_version: 'test-1',
@@ -265,6 +270,9 @@ export function aiSettings(overrides: Partial<AiSettings> = {}): AiSettings {
       max_output_tokens: 32000,
       min_background_daily_eur: 0.01,
       max_background_daily_eur: 5,
+      max_dictation_seconds: 120,
+      max_personality_length: 4000,
+      max_pronunciation_length: 2000,
     },
     // Mirrors the shipped catalog: Anthropic has a key but no verified model.
     providers: [
@@ -349,7 +357,7 @@ interface Seed {
   reply?: string[]
 }
 
-const json = (data: unknown, status = 200) => Response.json(data, { status })
+export const json = (data: unknown, status = 200) => Response.json(data, { status })
 const notFound = () => json({ error: { code: 'not_found', message: 'Not found.' } }, 404)
 export const serverError = () =>
   json({ error: { code: 'internal_error', message: 'Internal server error.' } }, 500)
@@ -727,6 +735,10 @@ export function fakeApi(
     }
     if (call.path.startsWith('/ai/approvals')) return Promise.resolve(approvals(call))
     if (call.path.startsWith('/ai/actions')) return Promise.resolve(actions(call))
+    if (call.path === '/ai/transcriptions') {
+      return Promise.resolve(json({ text: 'What tasks are due?', language: 'en' }))
+    }
+    if (call.path === '/ai/speech') return Promise.resolve(new Response('sound'))
     if (call.path === '/ai/usage') return Promise.resolve(json(db.budget))
     if (call.path === '/ai/settings') {
       if (call.method === 'PATCH') {
@@ -753,7 +765,7 @@ export function fakeApi(
         }
         const { monthly_budget_eur, hard_limit_enabled, max_output_tokens } = changes
         const { background_provider, background_model, background_daily_eur } = changes
-        const { writer_provider, writer_model, reasoning_effort } = changes
+        const { writer_provider, writer_model, reasoning_effort, dictation_enabled } = changes
         db.aiSettings = {
           ...db.aiSettings,
           ...(monthly_budget_eur !== undefined && { monthly_budget_eur }),
@@ -765,6 +777,9 @@ export function fakeApi(
           ...(writer_provider !== undefined && { writer_provider }),
           ...(writer_model !== undefined && { writer_model }),
           ...(background_daily_eur !== undefined && { background_daily_eur }),
+          ...(dictation_enabled !== undefined && { dictation_enabled }),
+          ...(changes.personality !== undefined && { personality: changes.personality }),
+          ...(changes.pronunciation !== undefined && { pronunciation: changes.pronunciation }),
         }
         if (changes.monthly_budget_eur !== undefined) {
           db.budget = { ...db.budget, budget_eur: changes.monthly_budget_eur }

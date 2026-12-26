@@ -64,6 +64,43 @@ class DraftFailedError(AppError):
     code = "draft_failed"
 
 
+class DictationOffError(AppError):
+    status_code = 409
+    code = "dictation_off"
+
+    def __init__(self) -> None:
+        super().__init__("Dictation is off. Turn it on in Settings.")
+
+
+class UnusableAudioError(AppError):
+    status_code = 422
+    code = "unusable_audio"
+
+    def __init__(self) -> None:
+        super().__init__("The recording is empty or damaged. Try again.")
+
+
+class RecordingTooLongError(AppError):
+    status_code = 413
+    code = "recording_too_long"
+
+    def __init__(self, seconds: int) -> None:
+        super().__init__(f"A recording can last {seconds} seconds at most.")
+
+
+class DictationFailedError(AppError):
+    status_code = 502
+    code = "dictation_failed"
+
+
+class VoiceUnavailableError(AppError):
+    status_code = 503
+    code = "voice_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("The server has no voice installed.")
+
+
 class AiRateLimitedError(AppError):
     status_code = 429
     code = "rate_limited"

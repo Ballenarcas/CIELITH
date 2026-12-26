@@ -18,6 +18,7 @@ from app.ai.providers.base import (
     TextDelta,
     ToolCall,
     ToolResult,
+    Transcript,
     Usage,
 )
 
@@ -59,6 +60,9 @@ class MockProvider:
             + "".join(m.content + m.aside for m in request.messages)
             + "".join(r.output for round_ in request.tool_rounds for r in round_.results)
         )
+
+    async def transcribe(self, wav: bytes, *, model: str, timeout_seconds: float) -> Transcript:
+        return Transcript("What tasks are due?", "en")  # the demo does not listen
 
     async def stream(self, request: GenerationRequest) -> AsyncIterator[StreamEvent]:
         input_tokens = await self.count_input_tokens(request)

@@ -1,6 +1,6 @@
 [project]
 name = "backend"
-version = "0.7.0"
+version = "0.8.0"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
@@ -10,6 +10,7 @@ dependencies = [
     "httpx>=0.28.1",
     "psycopg[binary]>=3.3.8",
     "pydantic-settings>=2.16.2",
+    "sherpa-onnx>=2.0.4",
     "sqlalchemy>=2",
     "uvicorn[standard]>=0.54.0",
 ]
@@ -44,6 +45,10 @@ python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
 files = ["app", "tests", "alembic"]
+
+[[tool.mypy.overrides]]
+module = "sherpa_onnx"
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

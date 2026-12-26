@@ -33,7 +33,9 @@ from app.ai import budget
 from app.ai.context import (
     MAX_RELATED,
     MEMORY_CONTEXT_DIVISOR,
+    SPOKEN_NOTE,
     build_context,
+    is_spoken,
     local_date,
     related_note,
     select_memories,
@@ -169,6 +171,7 @@ class PreparedTurn:
     estimated_input_tokens: int
     thresholds: list[int]
     started_payload: dict[str, Any]
+    provenance: str  # of the message itself: what is only heard is not the owner's for sure
     started: float  # when the message arrived, on the monotonic clock
 
 
@@ -178,6 +181,7 @@ def prepare_turn(
     conversation_id: uuid.UUID,
     content: str | None,
     *,
+    spoken: bool = False,
     config: Settings,
     registry: ProviderRegistry,
     catalog: Catalog,
@@ -212,7 +216,7 @@ def prepare_turn(
     history: list[Message] = list(reversed(recent))
     if content is not None:
         # Not added to the session yet: nothing is stored until every check has passed.
-        history.append(Message(role="user", content=content, status="completed"))
+        history.append(Message(role="user", content=content, status="completed", spoken=spoken))
 
     # Memories and history share AI_CONTEXT_MAX_CHARS; memories take at most their share.
     max_chars = config.ai_context_max_chars
@@ -226,7 +230,9 @@ def prepare_turn(
     context = build_context(history, max_chars - sum(len(m) for m in memories))
     if not context or context[-1].role != "user":
         raise NothingToAnswerError("There is no unanswered message to reply to.")
-    context[-1] = replace(context[-1], aside=related_note(memories[len(pinned) :]))
+    heard = is_spoken(history)
+    notes = [related_note(memories[len(pinned) :]), SPOKEN_NOTE if heard else ""]
+    context[-1] = replace(context[-1], aside="\n\n".join(filter(None, notes)))
 
     calendar = calendar_enabled(user)
     email = email_enabled(db, user)
@@ -238,6 +244,7 @@ def prepare_turn(
         today=f"{day.isoformat()} ({zone})",
         calendar=calendar,
         email=email,
+        personality=settings.personality,
     )
     tools_text = json.dumps([(t.name, t.description, t.parameters) for t in tools])
     estimated_input = estimate_tokens(
@@ -252,7 +259,7 @@ def prepare_turn(
 
     count_request(user.id)
     user_message = (
-        conversations.add_message(db, conversation, role="user", content=content)
+        conversations.add_message(db, conversation, role="user", content=content, spoken=spoken)
         if content is not None
         else None
     )
@@ -287,6 +294,7 @@ def prepare_turn(
             "provider": settings.provider,
             "model": settings.model,
         },
+        provenance="voice" if heard else "owner",
         started=started,
     )
 
@@ -326,6 +334,7 @@ class TurnState:
     records are stored, by `_finalize`.
     """
 
+    provenance: str  # "owner", or the external content the turn has read, until it ends
     parts: list[str] = field(default_factory=list)  # the reply text, across calls
     calls: list[_Call] = field(default_factory=list)
     rounds: list[ToolRound] = field(default_factory=list)
@@ -334,7 +343,6 @@ class TurnState:
     separate: bool = False  # the next text follows a tool round
     action_ids: list[uuid.UUID] = field(default_factory=list)  # writes this turn committed
     approval_ids: list[uuid.UUID] = field(default_factory=list)  # and those left waiting
-    provenance: str = "owner"  # or the external content the turn has read, until it ends
     first_text: float | None = None  # when the first word came, on the monotonic clock
     tools_ms: int = 0
 
@@ -543,7 +551,7 @@ async def run_turn(turn: PreparedTurn, open_session: SessionOpener) -> AsyncGene
     again, at most MAX_TOOL_ROUNDS times; the last call may only answer in text. The user
     sees one reply: its text across calls, stored as one message.
     """
-    state = TurnState()
+    state = TurnState(turn.provenance)
     error: ProviderError | None = None
     result: dict[str, Any] | None = None
     stored = False  # the final write has committed

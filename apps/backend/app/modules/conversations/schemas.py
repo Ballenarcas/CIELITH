@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
 from app.core.schemas import UtcDatetime
 from app.modules.conversations.models import MESSAGE_MAX_LENGTH, TITLE_MAX_LENGTH
@@ -46,8 +46,16 @@ class MessageSend(BaseModel):
     """Body of the streaming endpoint.
 
     Omit `content` to answer the last user message again, which is how a failed or
-    interrupted reply is retried without storing the question twice.
+    interrupted reply is retried without storing the question twice. `spoken` says that nobody
+    read the text before sending it; a retry keeps what the stored message says.
     """
 
     model_config = ConfigDict(extra="forbid")
     content: MessageContent | None = None
+    spoken: bool = False
+
+    @model_validator(mode="after")
+    def _spoken_needs_text(self) -> "MessageSend":
+        if self.spoken and self.content is None:
+            raise ValueError("spoken needs content")
+        return self

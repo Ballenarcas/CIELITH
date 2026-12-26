@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/Button'
 import { useCurrentUser } from '@/features/auth/useAuth'
 import { formatDateTime } from '@/lib/dates'
 
-import type { Approval } from './api'
+import { provenanceText, type Approval } from './api'
 import { useDecideApproval } from './useChat'
 
 const CLOSED: Partial<Record<Approval['status'], string>> = {
@@ -48,15 +48,15 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
   const late = useHasPassed(approval.expires_at)
   const status = approval.status === 'pending' && late ? 'expired' : approval.status
   const text = describe(approval)
+  const why = provenanceText(approval.provenance)
   const reason = decide.data?.error
   const failure = decide.error instanceof ApiError ? decide.error.message : undefined
   return (
     <li className="flex w-full flex-col gap-2 rounded-lg border border-border bg-surface px-3 py-2.5 text-xs text-muted">
       <p className="min-w-0 text-sm font-medium break-words text-foreground">{text}</p>
-      {approval.provenance !== 'owner' && (
+      {why && (
         <p className="text-warning">
-          Asked after reading your {approval.provenance.replace('+', ' and ')}, which can contain
-          text written by other people. Check that you want this.
+          Asked {why}, so it may come from somebody else. Check that you want this.
         </p>
       )}
       {details(approval).length > 0 && (

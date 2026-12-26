@@ -21,6 +21,7 @@ import { ActionCards } from '@/features/chat/ActionCards'
 import type { Conversation } from '@/features/chat/api'
 import { Composer } from '@/features/chat/Composer'
 import { MessageBubble } from '@/features/chat/MessageBubble'
+import { TalkPanel } from '@/features/chat/TalkPanel'
 import { SaveToMemoryButton } from '@/features/memory/SaveToMemoryButton'
 import {
   useActions,
@@ -32,6 +33,7 @@ import {
   useMessages,
   useRenameConversation,
 } from '@/features/chat/useChat'
+import { useTalk } from '@/features/chat/useTalk'
 import { cn } from '@/lib/utils'
 
 const iconButton =
@@ -122,7 +124,12 @@ export function AssistantPage() {
     }
   }
 
-  const send = async (content: string): Promise<boolean> => {
+  // A conversation created here is still the same one; any other ends the talk.
+  const talking = useRef(conversationId)
+  const send = async (
+    content: string,
+    options?: Parameters<typeof chat.send>[2],
+  ): Promise<boolean> => {
     chat.dismissError()
     let id = conversationId
     if (!id) {
@@ -131,10 +138,25 @@ export function AssistantPage() {
       } catch {
         return false
       }
+      talking.current = id
       void navigate(`/assistant/${id}`, { replace: true })
     }
-    return chat.send(id, content)
+    return chat.send(id, content, options)
   }
+
+  const dictationSeconds =
+    settings.data?.dictation_enabled && settings.data.dictation_available
+      ? settings.data.limits.max_dictation_seconds
+      : undefined
+  const talk = useTalk(dictationSeconds ?? 0, {
+    ask: (text, onText) => send(text, { spoken: true, onText }),
+    cancel: chat.stop,
+  })
+  const endTalk = talk.end
+  useEffect(() => {
+    if (talking.current !== conversationId) endTalk()
+    talking.current = conversationId
+  }, [conversationId, endTalk])
 
   const notFound =
     conversationId !== undefined &&
@@ -230,17 +252,6 @@ export function AssistantPage() {
             <h1 className="truncate text-sm font-semibold text-foreground">
               {current?.title ?? (conversationId ? 'Conversation' : 'New conversation')}
             </h1>
-            <ModelPicker
-              settings={settings.data}
-              disabled={switchModel.isPending || chat.isStreaming}
-              onChange={(changes) => switchModel.mutate(changes)}
-            />
-            {switchModel.isError && (
-              <p role="alert" className="mt-1 text-xs text-danger">
-                The {switchModel.variables.model ? 'model' : 'effort'} could not be changed. Try
-                again.
-              </p>
-            )}
           </div>
           {current && (
             <>
@@ -389,15 +400,37 @@ export function AssistantPage() {
           </p>
         )}
 
-        <Composer
-          key={conversationId ?? 'new'}
-          onSend={send}
-          onStop={chat.stop}
-          isStreaming={chat.isStreaming}
-          // A message must not leave with the previous choice while the change is being saved.
-          disabledReason={switchModel.isPending ? 'Saving your choice…' : disabledReason}
-          autoFocus
-        />
+        {switchModel.isError && (
+          <p role="alert" className="mb-1 text-sm text-danger">
+            The {switchModel.variables.model ? 'model' : 'effort'} could not be changed. Try again.
+          </p>
+        )}
+
+        {talk.error && (
+          <p role="alert" className="mb-1 text-sm text-danger">
+            {talk.error}
+          </p>
+        )}
+        {talk.phase && <TalkPanel phase={talk.phase} noVoice={talk.noVoice} onEnd={talk.end} />}
+        <div className={cn(talk.phase && 'hidden')}>
+          <Composer
+            key={conversationId ?? 'new'}
+            onSend={send}
+            onStop={chat.stop}
+            isStreaming={chat.isStreaming}
+            // A message must not leave with the previous choice while the change is being saved.
+            disabledReason={switchModel.isPending ? 'Saving your choice…' : disabledReason}
+            autoFocus
+            dictationSeconds={dictationSeconds}
+            onTalk={talk.start}
+          >
+            <ModelPicker
+              settings={settings.data}
+              disabled={switchModel.isPending || chat.isStreaming}
+              onChange={(changes) => switchModel.mutate(changes)}
+            />
+          </Composer>
+        </div>
       </div>
 
       <RenameDialog

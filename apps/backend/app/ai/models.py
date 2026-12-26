@@ -30,6 +30,9 @@ MAX_BUDGET_EUR = Decimal("500")
 DEFAULT_BACKGROUND_DAILY_EUR = Decimal("0.10")
 MIN_BACKGROUND_DAILY_EUR = Decimal("0.01")
 MAX_BACKGROUND_DAILY_EUR = Decimal("5")
+# It is sent, and paid for, with every message.
+PERSONALITY_MAX_LENGTH = 4_000
+PRONUNCIATION_MAX_LENGTH = 2_000
 
 USAGE_STATUSES = ("completed", "truncated", "interrupted", "error")
 USAGE_SOURCES = ("provider", "estimated")
@@ -79,6 +82,12 @@ class AiSettings(Base):
         default=DEFAULT_BACKGROUND_DAILY_EUR,
         server_default=str(DEFAULT_BACKGROUND_DAILY_EUR),
     )
+    # Sends what the owner dictates to OpenAI, so it is off until they turn it on (ADR 0018).
+    dictation_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # How the assistant speaks in the chat, in the owner's words. Empty: as the prompt says.
+    personality: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # How the voice says some words, one a line: "word = sound". See `speech.py`.
+    pronunciation: Mapped[str] = mapped_column(Text, default="", server_default="")
     # The worst case of the reply being generated in the chat, until its cost is recorded.
     chat_reserved_eur: Mapped[Decimal | None] = mapped_column(Numeric(12, 6), default=None)
     chat_reserved_until: Mapped[datetime | None] = mapped_column(
@@ -208,8 +217,8 @@ class Approval(Base):
     )
     tool: Mapped[str] = mapped_column(String(64))
     tier: Mapped[str] = mapped_column(String(2))
-    # "owner", or the external content the turn had read: "calendar", "email" or both.
-    provenance: Mapped[str] = mapped_column(String(16))
+    # "owner", or what else the turn had read or heard: "calendar", "email", "voice" or several.
+    provenance: Mapped[str] = mapped_column(String(32))
     # The name of the item it changes or deletes, as it was when asked; null when it is new.
     label: Mapped[str | None] = mapped_column(Text, default=None)
     args: Mapped[dict[str, Any]] = mapped_column(JSON)

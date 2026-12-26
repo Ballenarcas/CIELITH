@@ -4,6 +4,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-26
+
+Talk to it, and choose how it talks back.
+
+On a homelab with Portainer it installs itself; the image is about 165 MB bigger because it brings the voice. On your computer, pull, run `docker compose up --build -d` and then `docker compose exec backend alembic upgrade head`: there are four migrations, from `0028` to `0031`, which only add columns and widen two. Voice needs `OPENAI_API_KEY`, to turn what you say into text, and the address with HTTPS; the rest works without them.
+
+### Added
+
+- Claude Opus 5.6 and Claude Sonnet 5.6, at the same price as the 5.5 ones, which stay. A new installation with Anthropic starts with Opus 5.6; the model you already chose does not change. Opus 5.6 needs an Anthropic account with the standard 30-day data retention.
+- Dictation: a microphone in the chat writes what you say in the message box, and you read it before sending it. It is off until you turn on Voice in Settings, because the recording goes to OpenAI; it is not kept. It costs $0.0045 a minute, counts in your monthly budget, and a recording lasts 2 minutes at most.
+- Talking without hands: you speak, a silence sends it, and the answer is read aloud by a voice that runs on your own server, so it is not sent anywhere. Speaking or touching the screen stops the voice. Because the microphone also hears other people, whatever it creates or changes waits for your approval on the screen, and nothing can be approved by voice. It ends by itself after a minute without speech and after 15 minutes. It is turned on together with dictation.
+- Pronunciation: write in Settings how the voice says a word, such as a name. What you write in Japanese is said in Japanese.
+- Personality: write in Settings how the assistant speaks in the chat, what it is called and what it calls you. It changes neither what it may do nor what waits for your approval, and email drafts are still written as you.
+- Choosing how much GPT-6.2 Sol thinks: OpenAI now says which levels it has.
+
+### Changed
+
+- The model and its effort are chosen in one list next to the send button, with the price of each model, instead of two small menus under the title.
+
 ## [0.7.0] - 2026-12-25
 
 An app that tells you things when it is closed, and what your day looks like.

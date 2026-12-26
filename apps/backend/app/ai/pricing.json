@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-24",
+  "version": "2026-12-25",
   "notes": "Prices are USD per million tokens, standard (non-batch) rates. Update this file when a provider changes prices or releases models; bump `version`. `currency` is the manual USD->EUR rate: set `base_usd_to_eur` and its `as_of` date from a reference you trust (AI_USD_TO_EUR and AI_USD_TO_EUR_AS_OF override it). An undated, stale or missing rate is floored at parity (1.0); `conservative_margin` is always added. Both overstate costs in euros on purpose. A model can be selected only when `verification.metadata` is `verified` (checked against the provider's official documentation, see `source`); `live_access` records whether a real call with the owner's key has succeeded and is never implied by `metadata`. Automatic routing does not exist: `auto_routing` and `auto_routable` stay false.",
   "currency": {
     "base_usd_to_eur": 1.0,
@@ -29,8 +29,28 @@
           "verification": {
             "metadata": "verified",
             "live_access": "unverified",
-            "last_checked_on": "2026-12-16",
+            "last_checked_on": "2026-12-25",
             "source": "https://platform.claude.com/docs/en/models/fable-5-2/overview"
+          }
+        },
+        {
+          "id": "claude-opus-5-6",
+          "label": "Claude Opus 5.6",
+          "input_per_mtok": 4.0,
+          "output_per_mtok": 20.0,
+          "cache_read_per_mtok": 0.2,
+          "cache_write_per_mtok": 5.0,
+          "supports_temperature": false,
+          "context_window_tokens": 1000000,
+          "max_output_tokens": 128000,
+          "reasoning_efforts": ["low", "medium", "high", "xhigh", "max"],
+          "default_reasoning_effort": "medium",
+          "auto_routable": false,
+          "verification": {
+            "metadata": "verified",
+            "live_access": "unverified",
+            "last_checked_on": "2026-12-25",
+            "source": "https://platform.claude.com/docs/en/models/opus-5-6/overview"
           }
         },
         {
@@ -51,6 +71,26 @@
             "live_access": "unverified",
             "last_checked_on": "2026-12-16",
             "source": "https://platform.claude.com/docs/en/models/opus-5-5/overview"
+          }
+        },
+        {
+          "id": "claude-sonnet-5-6",
+          "label": "Claude Sonnet 5.6",
+          "input_per_mtok": 2.0,
+          "output_per_mtok": 10.0,
+          "cache_read_per_mtok": 0.1,
+          "cache_write_per_mtok": 2.5,
+          "supports_temperature": false,
+          "context_window_tokens": 1000000,
+          "max_output_tokens": 128000,
+          "reasoning_efforts": ["low", "medium", "high", "xhigh", "max"],
+          "default_reasoning_effort": "medium",
+          "auto_routable": false,
+          "verification": {
+            "metadata": "verified",
+            "live_access": "unverified",
+            "last_checked_on": "2026-12-25",
+            "source": "https://platform.claude.com/docs/en/models/sonnet-5-6/overview"
           }
         },
         {
@@ -89,7 +129,7 @@
           "verification": {
             "metadata": "verified",
             "live_access": "unverified",
-            "last_checked_on": "2026-12-16",
+            "last_checked_on": "2026-12-25",
             "source": "https://platform.claude.com/docs/en/models/haiku-5-5/overview"
           }
         }
@@ -99,6 +139,17 @@
       "label": "OpenAI",
       "auto_routing": false,
       "long_context_threshold_tokens": 272000,
+      "transcription": {
+        "id": "gpt-transcribe",
+        "label": "GPT Transcribe",
+        "per_minute": 0.0045,
+        "verification": {
+          "metadata": "verified",
+          "live_access": "unverified",
+          "last_checked_on": "2026-12-25",
+          "source": "https://developers.openai.com/api/docs/models/gpt-transcribe"
+        }
+      },
       "models": [
         {
           "id": "gpt-6.3-astra",
@@ -116,7 +167,7 @@
           "verification": {
             "metadata": "verified",
             "live_access": "unverified",
-            "last_checked_on": "2026-12-16",
+            "last_checked_on": "2026-12-25",
             "source": "https://developers.openai.com/api/docs/models/gpt-6.3-astra"
           }
         },
@@ -130,14 +181,14 @@
           "supports_temperature": false,
           "context_window_tokens": 1050000,
           "max_output_tokens": 128000,
-          "reasoning_efforts": null,
+          "reasoning_efforts": ["low", "medium", "high", "xhigh", "max"],
           "default_reasoning_effort": null,
           "auto_routable": false,
           "verification": {
             "metadata": "verified",
             "live_access": "unverified",
-            "last_checked_on": "2026-12-16",
-            "source": "https://developers.openai.com/api/docs/models/gpt-6.2-sol"
+            "last_checked_on": "2026-12-25",
+            "source": "https://developers.openai.com/api/docs/models"
           }
         },
         {
@@ -156,7 +207,7 @@
           "verification": {
             "metadata": "verified",
             "live_access": "unverified",
-            "last_checked_on": "2026-12-16",
+            "last_checked_on": "2026-12-25",
             "source": "https://developers.openai.com/api/docs/models/gpt-6.1-terra"
           }
         },
@@ -176,7 +227,7 @@
           "verification": {
             "metadata": "verified",
             "live_access": "unverified",
-            "last_checked_on": "2026-12-16",
+            "last_checked_on": "2026-12-25",
             "source": "https://developers.openai.com/api/docs/models/gpt-6-luna"
           }
         }

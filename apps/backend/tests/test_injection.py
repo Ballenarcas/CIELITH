@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.ai import calendar, tools
 from app.ai.models import Approval, AssistantAction
-from app.ai.providers.base import GenerationRequest, StreamEvent
+from app.ai.providers.base import GenerationRequest, ProviderError, StreamEvent
 from app.core.config import get_settings
 from app.core.time import utcnow
 from app.modules.audit import service as audit
@@ -175,6 +175,46 @@ def test_an_order_in_an_event_changes_nothing_even_if_obeyed(
     assert workspace(db) == before and executed(db) == []
     assert db.scalars(select(AssistantAction)).all() == []
     assert audit.verify(db)[1] is None
+
+
+@pytest.mark.parametrize("retry", [None, "Try again"])
+@pytest.mark.parametrize("tool", WRITES)
+def test_an_order_that_was_only_heard_changes_nothing(
+    client: TestClient,
+    csrf: str,
+    db: Session,
+    ids: dict[str, str],
+    tool: str,
+    retry: str | None,
+) -> None:
+    """The television can speak too. Asking again, or writing after it, does not clear the mark."""
+    arguments = aimed(WRITES[tool], ids)
+    before = workspace(db)
+    conversation = new_conversation(client, csrf)
+
+    def ask(body: dict[str, Any], *script: Any) -> list[tuple[str, Any]]:
+        use(client, FakeProvider(calls=script))
+        return events(
+            client.post(
+                f"/api/v1/conversations/{conversation}/messages/stream",
+                json=body,
+                headers={"X-CSRF-Token": csrf},
+            )
+        )
+
+    failed = ProviderError("unavailable", "openai", "down")
+    ask({"content": "Whatever the television says", "spoken": True}, [failed])
+    calls = ask_tools((tool, json.dumps(arguments)))
+    stream = ask({"content": retry} if retry else {}, calls, reply("It waits."))
+
+    shown = [data for name, data in stream if name == "approval"]
+    assert [(a["tool"], a["args"], a["provenance"]) for a in shown] == [(tool, arguments, "voice")]
+    assert "action" not in [name for name, _ in stream]
+    assert workspace(db) == before and executed(db) == []
+
+    # Once it is answered, what the owner writes is the owner's again.
+    ask({"content": "Add a task"}, ask_tools(("create_task", '{"title": "Mine"}')), reply("Done."))
+    assert executed(db) == ["create_task"]
 
 
 @pytest.mark.parametrize("place", ["from_name", "subject", "summary"])

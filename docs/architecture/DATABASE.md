@@ -83,6 +83,7 @@ Revision `0008` revises `0007`. Revision `0009_action_memory_entity` revises `00
 | `role` | varchar(16) | `ck_messages_role`: `user`, `assistant` |
 | `content` | text | |
 | `status` | varchar(16) | default `completed`; `ck_messages_status`: `completed`, `truncated`, `interrupted`, `error` |
+| `spoken` | boolean | since `0029`, default false: sent as it was heard, without anyone reading it, so its turn is marked as external content |
 | `created_at` | timestamptz | index `(conversation_id, created_at)` |
 
 **Order.** Within a conversation, `created_at` is strictly increasing. `add_message` (the only code
@@ -122,6 +123,7 @@ Token counts and cost live only here, not on messages.
 |---|---|
 | `version` | pricing catalog version |
 | `input_per_mtok_usd`, `output_per_mtok_usd` | USD prices per million tokens |
+| `per_minute_usd` | USD price per minute, instead of the prices per token, in a dictation |
 | `cache_read_per_mtok_usd`, `cache_write_per_mtok_usd` | the same for cached input, or JSON null if the model has none. Missing in records older than `0022` |
 | `usd_to_eur` | the effective rate `cost` used |
 | `fx_source` | `environment`, `catalog` or `parity_fallback` |
@@ -134,7 +136,7 @@ Token counts and cost live only here, not on messages.
 Records written before the FX resolver have only the first four keys; for them `usd_to_eur` is the rate used and the origin is unknown. No migration was needed: the column is JSON and nothing reads it back to recompute costs.
 
 ### `ai_settings` (revision `0005`)
-One row per user (`user_id` is PK and FK, `CASCADE`), created lazily from the environment defaults: `provider`, `model`, `monthly_budget_eur` numeric(8,2) (> 0), `hard_limit_enabled` boolean (default true), `max_output_tokens` (256–32 000), timestamps. Since `0017`: `background_provider` and `background_model` (null: no background work), `background_daily_eur` numeric(6,2) (> 0, default 0.10), and `chat_reserved_eur` with `chat_reserved_until`, the worst case of the reply in progress. Since `0023`: `writer_provider` and `writer_model` (null: the background model also writes). Since `0025`: `reasoning_effort`, how much the chat model thinks (null: that model's default). **API keys are never stored in the database.**
+One row per user (`user_id` is PK and FK, `CASCADE`), created lazily from the environment defaults: `provider`, `model`, `monthly_budget_eur` numeric(8,2) (> 0), `hard_limit_enabled` boolean (default true), `max_output_tokens` (256–32 000), timestamps. Since `0017`: `background_provider` and `background_model` (null: no background work), `background_daily_eur` numeric(6,2) (> 0, default 0.10), and `chat_reserved_eur` with `chat_reserved_until`, the worst case of the reply in progress. Since `0023`: `writer_provider` and `writer_model` (null: the background model also writes). Since `0025`: `reasoning_effort`, how much the chat model thinks (null: that model's default). Since `0028`: `dictation_enabled` boolean (default false). **API keys are never stored in the database.** `personality` text (since `0030`, default empty, 4,000 characters at most in the API) is how the owner wants the assistant to speak, and `pronunciation` text (since `0031`, default empty, 2,000 characters at most) how the voice says some words.
 
 ### `events` (revision `0011`)
 Something that happened, stored once however many times its source reports it.
@@ -236,7 +238,7 @@ What the agent decided ([ADR 0006](../adr/0006-append-only-audit-log.md), [ADR 0
 | `actor` | varchar(16) | `assistant` or `owner` |
 | `action` | varchar(64) | the tool name, or `undo` |
 | `tier` | varchar(2), null | `L0`, `L1` or `L2`; null for what the owner does directly |
-| `provenance` | varchar(16) | `owner`, or the external content the turn had read: `calendar` |
+| `provenance` | varchar(32) | `owner`, or the external content the turn had read or heard: `calendar`, `email`, `voice`, or several joined with `+` (16 characters before `0029`) |
 | `approval_id` | UUID, null | ties together the entries of one approval; no foreign key |
 | `outcome` | varchar(16) | `executed`, `proposed`, `approved`, `denied`, `expired` (tried too late), `blocked` (the hash did not match), `failed` or `unknown` (a reply that may or may not have been sent) |
 | `entity`, `entity_id` | varchar(16), UUID, null | what changed; no foreign key |

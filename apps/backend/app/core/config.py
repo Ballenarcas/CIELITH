@@ -93,7 +93,7 @@ class Settings(BaseSettings):
     # Model ids must exist in the pricing catalog (app/ai/pricing.json or AI_PRICING_FILE).
     # The default provider's model must also be verified there; the other provider's model
     # is tolerated while unverified (that provider then has no selectable default).
-    ai_anthropic_model: str = "claude-opus-5-5"
+    ai_anthropic_model: str = "claude-opus-5-6"
     ai_openai_model: str = "gpt-6-luna"
     ai_max_output_tokens: int = Field(default=4096, ge=256, le=32_000)
     ai_request_timeout_seconds: int = Field(default=120, ge=5, le=600)
@@ -105,6 +105,8 @@ class Settings(BaseSettings):
     ai_monthly_budget_eur: float = Field(default=10.0, ge=1, le=500)
     # Percentages of the monthly budget at which the interface warns.
     ai_warning_thresholds: str = "50,80,100"
+    # The voice that reads answers aloud (ADR 0019). The Docker image brings it.
+    speech_model_dir: str = "/opt/speech"
     # Optional path to a replacement pricing catalog.
     ai_pricing_file: str | None = None
     # Manual USD->EUR rate and the date of its reference; override the catalog's `currency`.

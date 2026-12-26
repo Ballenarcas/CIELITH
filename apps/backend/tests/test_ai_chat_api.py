@@ -16,9 +16,10 @@ from sqlalchemy.orm import Session
 from starlette.requests import ClientDisconnect
 
 from app.ai import budget
+from app.ai.context import SPOKEN_NOTE
 from app.ai.models import AiSettings, UsageRecord
 from app.ai.orchestrator import active_turns, prepare_turn, run_turn
-from app.ai.pricing import estimate_tokens
+from app.ai.pricing import estimate_tokens, load_catalog
 from app.ai.providers.base import ProviderError, TextDelta, Usage
 from app.ai.providers.openai_provider import OpenAIProvider
 from app.ai.providers.registry import get_provider_registry
@@ -696,12 +697,14 @@ def test_settings_show_status_without_credentials(
     anthropic, openai = providers["anthropic"], providers["openai"]
     # A key alone does not make a provider available: it has no verified model.
     assert anthropic["configured"] is True and anthropic["available"] is False
-    assert anthropic["default_model"] is None  # claude-opus-5-5 is configured but unverified
+    assert anthropic["default_model"] is None  # claude-opus-5-6 is configured but unverified
     assert openai["configured"] is False and openai["available"] is False
     assert openai["default_model"] == "gpt-6-luna"
     assert {m["id"] for m in anthropic["models"]} == {
         "claude-fable-5-2",
+        "claude-opus-5-6",
         "claude-opus-5-5",
+        "claude-sonnet-5-6",
         "claude-sonnet-5-5",
         "claude-haiku-5-5",
     }
@@ -734,7 +737,7 @@ def test_settings_show_status_without_credentials(
         "verification": {
             "metadata": "verified",
             "live_access": "unverified",
-            "last_checked_on": "2026-12-16",
+            "last_checked_on": "2026-12-25",
         },
         "input_per_mtok_usd": 0.1,
         "output_per_mtok_usd": 0.5,
@@ -856,7 +859,7 @@ def test_switching_to_anthropic_uses_its_default_model_and_its_tools(
     assert switched.status_code == 200
     assert (switched.json()["provider"], switched.json()["model"]) == (
         "anthropic",
-        "claude-opus-5-5",
+        "claude-opus-5-6",
     )
     stream = events(send(client, csrf, new_conversation(client, csrf), "Add a task"))
     assert [name for name, _ in stream if name == "action"] == ["action"]
@@ -902,7 +905,7 @@ def test_patch_refusal_order_and_no_write(client: TestClient, csrf: str, db: Ses
         assert (switch.status_code, code_of(switch)) == (422, "model_not_verified")
         assert switch.json()["error"]["details"] == {
             "provider": "anthropic",
-            "model": "claude-opus-5-5",
+            "model": "claude-opus-5-6",
         }
         assert settings_row(db) == before  # T-NF-1: nothing written
 
@@ -1276,12 +1279,33 @@ def test_an_effort_the_model_does_not_offer_is_refused_and_nothing_is_written(
     before = settings_row(db)
     for body in (
         {"reasoning_effort": "extreme"},
-        {"model": "gpt-6.2-sol", "reasoning_effort": "low"},  # that model has no levels
+        {"model": "gpt-6.2-sol", "reasoning_effort": "none"},
         {"provider": "anthropic", "model": "claude-opus-5-5", "reasoning_effort": "none"},
     ):
         res = client.patch(SETTINGS, json=body, headers={"X-CSRF-Token": csrf})
         assert (res.status_code, code_of(res)) == (422, "unsupported_effort"), body
         assert settings_row(db) == before
+
+
+def test_a_model_without_levels_takes_no_effort(
+    client: TestClient, csrf: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    document = json.loads(load_catalog().model_dump_json(exclude={"fx"}))
+    sol = next(m for m in document["providers"]["openai"]["models"] if m["id"] == "gpt-6.2-sol")
+    sol["reasoning_efforts"] = None
+    path = tmp_path / "pricing.json"
+    path.write_text(json.dumps(document))
+    monkeypatch.setenv("AI_PRICING_FILE", str(path))
+    get_settings.cache_clear()
+    use(client, FakeProvider())
+
+    def patch(**body: Any) -> Any:
+        return client.patch(SETTINGS, json=body, headers={"X-CSRF-Token": csrf})
+
+    assert patch(reasoning_effort="high").status_code == 200
+    refused = patch(model="gpt-6.2-sol", reasoning_effort="low")
+    assert (refused.status_code, code_of(refused)) == (422, "unsupported_effort")
+    assert patch(model="gpt-6.2-sol").json()["reasoning_effort"] is None
 
 
 def test_changing_model_keeps_the_effort_only_if_the_new_one_offers_it(
@@ -1295,6 +1319,9 @@ def test_changing_model_keeps_the_effort_only_if_the_new_one_offers_it(
     patch(reasoning_effort="high")
     assert patch(model="gpt-6.1-terra")["reasoning_effort"] == "high"
     assert patch(monthly_budget_eur=12)["reasoning_effort"] == "high"
+    assert patch(model="gpt-6.2-sol")["reasoning_effort"] == "high"
+
+    patch(model="gpt-6-luna", reasoning_effort="none")
     assert patch(model="gpt-6.2-sol")["reasoning_effort"] is None
 
     patch(model="gpt-6-luna", reasoning_effort="none")
@@ -1615,3 +1642,64 @@ def test_malformed_cache_counts_never_record_as_provider_cost(
     record = db.scalars(select(UsageRecord)).one()
     assert record.usage_source == "estimated"
     assert (record.cache_read_tokens, record.cache_write_tokens) == (0, 0)
+
+
+# --- spoken messages (ADR 0018) --------------------------------------------------------
+
+
+def test_a_spoken_message_says_so_to_the_model_and_only_then(
+    client: TestClient, csrf: str, db: Session
+) -> None:
+    provider = FakeProvider()
+    use(client, provider)
+    conversation = new_conversation(client, csrf)
+    url = f"{URL}/{conversation}/messages/stream"
+    body = {"content": "What is due?", "spoken": True}
+    assert client.post(url, json=body, headers={"X-CSRF-Token": csrf}).status_code == 200
+    send(client, csrf, conversation, "Thanks")
+
+    first, second = provider.requests
+    assert first.messages[-1].aside == SPOKEN_NOTE
+    assert [m.aside for m in second.messages] == [""] * 3
+    assert second.system == first.system  # so it stays cached
+    stored = db.scalars(select(Message).where(Message.role == "user").order_by(Message.created_at))
+    assert [(m.content, m.spoken) for m in stored] == [("What is due?", True), ("Thanks", False)]
+
+
+def test_a_spoken_message_needs_its_text(client: TestClient, csrf: str) -> None:
+    url = f"{URL}/{new_conversation(client, csrf)}/messages/stream"
+    res = client.post(url, json={"spoken": True}, headers={"X-CSRF-Token": csrf})
+    assert res.status_code == 422
+
+
+# --- personality -----------------------------------------------------------------------
+
+
+def test_the_personality_goes_after_the_rules_and_can_be_removed(
+    client: TestClient, csrf: str
+) -> None:
+    provider = FakeProvider()
+    use(client, provider)
+    url, headers = "/api/v1/ai/settings", {"X-CSRF-Token": csrf}
+    assert client.get(url).json()["personality"] == ""
+    text = "Start with «Respuesta.» and use {braces} as they are."
+    changed = client.patch(url, json={"personality": f"  {text}\n"}, headers=headers)
+    assert changed.json()["personality"] == text
+
+    send(client, csrf, new_conversation(client, csrf))
+    system = provider.requests[-1].system
+    assert system.endswith(text) and "not the rules above" in system
+
+    client.patch(url, json={"personality": ""}, headers=headers)
+    send(client, csrf, new_conversation(client, csrf))
+    assert "personality" not in provider.requests[-1].system
+
+
+@pytest.mark.parametrize("value", [None, "x" * 4001])
+def test_a_personality_that_is_not_text_or_too_long_is_refused(
+    client: TestClient, csrf: str, value: str | None
+) -> None:
+    res = client.patch(
+        "/api/v1/ai/settings", json={"personality": value}, headers={"X-CSRF-Token": csrf}
+    )
+    assert res.status_code == 422

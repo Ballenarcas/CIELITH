@@ -1,9 +1,16 @@
 import uuid
 from datetime import date
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.ai.models import (
     MAX_BACKGROUND_DAILY_EUR,
@@ -12,7 +19,11 @@ from app.ai.models import (
     MIN_BACKGROUND_DAILY_EUR,
     MIN_BUDGET_EUR,
     MIN_OUTPUT_TOKENS,
+    PERSONALITY_MAX_LENGTH,
+    PRONUNCIATION_MAX_LENGTH,
 )
+from app.ai.speech import MAX_LENGTH as SPEECH_MAX_LENGTH
+from app.ai.speech import parse_pronunciation
 from app.core.schemas import UtcDatetime, reject_null
 
 
@@ -90,6 +101,12 @@ class AiSettingsOut(BaseModel):
     writer_provider: str | None
     writer_model: str | None
     background_daily_eur: float
+    # The microphone of the chat (ADR 0018), and whether the server can turn it into text.
+    dictation_enabled: bool
+    dictation_available: bool
+    dictation_per_minute_usd: float | None
+    personality: str
+    pronunciation: str
     warning_thresholds: list[int]
     request_timeout_seconds: int
     providers: list[ProviderOut]
@@ -123,6 +140,15 @@ class AiSettingsUpdate(BaseModel):
         default=None, ge=MIN_BACKGROUND_DAILY_EUR, le=MAX_BACKGROUND_DAILY_EUR, decimal_places=2
     )
 
+    dictation_enabled: bool | None = None
+    # Empty removes it.
+    personality: Annotated[str, StringConstraints(strip_whitespace=True)] | None = Field(
+        default=None, max_length=PERSONALITY_MAX_LENGTH
+    )
+    pronunciation: Annotated[str, StringConstraints(strip_whitespace=True)] | None = Field(
+        default=None, max_length=PRONUNCIATION_MAX_LENGTH
+    )
+
     _required = field_validator(
         "provider",
         "model",
@@ -130,7 +156,16 @@ class AiSettingsUpdate(BaseModel):
         "hard_limit_enabled",
         "max_output_tokens",
         "background_daily_eur",
+        "dictation_enabled",
+        "personality",
+        "pronunciation",
     )(reject_null)
+
+    @field_validator("pronunciation")
+    @classmethod
+    def _readable(cls, value: str) -> str:
+        parse_pronunciation(value)
+        return value
 
     @model_validator(mode="after")
     def _pairs_together(self) -> "AiSettingsUpdate":
@@ -142,6 +177,16 @@ class AiSettingsUpdate(BaseModel):
             ):
                 raise ValueError(f"{provider} and {model} go together.")
         return self
+
+
+class TranscriptionOut(BaseModel):
+    text: str
+    language: str  # its code, such as "es"; empty if unknown
+
+
+class SpeechIn(BaseModel):
+    text: str = Field(min_length=1, max_length=SPEECH_MAX_LENGTH)
+    language: str = Field(default="", max_length=8)
 
 
 class ModelUsageOut(BaseModel):
@@ -220,8 +265,8 @@ class ApprovalOut(BaseModel):
     action_id: uuid.UUID | None
     tool: str
     tier: Literal["L0", "L1", "L2"]
-    # What the turn had read before asking: only the owner's words, or external content.
-    provenance: Literal["owner", "calendar", "email", "calendar+email"]
+    # "owner", or what the turn had read or heard: calendar, email and voice, joined with "+".
+    provenance: str
     label: str | None
     args: dict[str, Any]
     args_hash: str

@@ -116,6 +116,16 @@ export async function undoAction(id: string): Promise<Action> {
   )
 }
 
+/** Why a change waits, from the `provenance` of its turn. Empty: only the owner's words. */
+export function provenanceText(provenance: string): string {
+  const sources = provenance.split('+')
+  const read = sources.filter((source) => source !== 'owner' && source !== 'voice')
+  return [
+    ...(sources.includes('voice') ? ['by voice'] : []),
+    ...(read.length ? [`after reading your ${read.join(' and ')}`] : []),
+  ].join(', ')
+}
+
 // --- approvals ---------------------------------------------------------------------
 
 const approvalSchema = z.object({
@@ -125,7 +135,7 @@ const approvalSchema = z.object({
   action_id: z.string().nullable(),
   tool: z.string(),
   tier: z.enum(['L0', 'L1', 'L2']),
-  provenance: z.enum(['owner', 'calendar', 'email', 'calendar+email']),
+  provenance: z.string(),
   label: z.string().nullable(),
   args: z.record(z.string(), z.unknown()),
   args_hash: z.string(),
@@ -223,10 +233,15 @@ export async function streamReply(
   content: string | null,
   onEvent: (event: StreamEvent) => void,
   signal: AbortSignal,
+  spoken = false,
 ): Promise<void> {
   const response = await apiStream(
     `/conversations/${encodeURIComponent(conversationId)}/messages/stream`,
-    { method: 'POST', body: JSON.stringify(content === null ? {} : { content }), signal },
+    {
+      method: 'POST',
+      body: JSON.stringify(content === null ? {} : { content, ...(spoken && { spoken }) }),
+      signal,
+    },
   )
   const reader = response.body?.getReader()
   if (!reader) throw new Error('Streaming is not supported in this browser.')

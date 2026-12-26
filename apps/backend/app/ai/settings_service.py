@@ -19,7 +19,7 @@ from app.ai.errors import (
     UnsupportedEffortError,
 )
 from app.ai.models import MAX_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS, AiSettings
-from app.ai.pricing import Catalog, ModelPrice
+from app.ai.pricing import Catalog, ModelPrice, TranscriptionPrice
 from app.ai.providers.registry import ProviderRegistry
 from app.core.config import Settings
 from app.modules.users.models import User
@@ -30,6 +30,9 @@ _PLAIN_FIELDS = (
     "hard_limit_enabled",
     "max_output_tokens",
     "background_daily_eur",
+    "dictation_enabled",
+    "personality",
+    "pronunciation",
 )
 # Each has a provider and a model that change together.
 _ROLES = ("background", "writer")
@@ -105,7 +108,10 @@ def check_catalog_at_startup(catalog: Catalog, adapters: Iterable[str], today: d
             f"Pricing catalog provider(s) {', '.join(missing)} have no registered adapter (V2)."
         )
     for provider_id, entry in catalog.providers.items():
-        for model in entry.models:
+        listed: list[ModelPrice | TranscriptionPrice] = [*entry.models]
+        if entry.transcription is not None:
+            listed.append(entry.transcription)
+        for model in listed:
             checked = model.verification.last_checked_on
             if checked is not None and checked > today:
                 raise CatalogConfigError(
