@@ -2,6 +2,7 @@
 
 - **Status:** accepted, 2026-12-24
 - **Delivered in:** v0.5.1
+- **Amended by:** [0021](0021-production-hardening.md) (scheduled copies, restore tests, the insert-only role and benchmarks arrive in v0.10.0)
 - **Amends:** [0013](0013-installable-app.md) (private HTTPS access moves from v0.7.0 to v0.5.1, and deployment from v0.9.0)
 
 ## Context

@@ -149,9 +149,25 @@ Routes: `/login`, `/` (dashboard), `/tasks`, `/mail/:emailId?` (received email, 
 - **No request-level auto-commit**: routes commit explicitly, so a transaction boundary is always visible in the code that owns it.
 - **Multi-user readiness**: future tables must carry an owner `user_id` and every query must be scoped by it (`scope_to_owner`).
 
+## Benchmarks
+
+CI runs `infra/scripts/benchmark.py` with each change and fails over a limit ([ADR 0021](../adr/0021-production-hardening.md)). It fills the demo with invented data: 5,000 tasks, 5,000 emails, 2,000 memories and 300 conversations. This is the run of 2026-12-26, in Docker on a GitHub server. The times are those of the backend alone, without the network or a real model:
+
+| | Half take less than | 95 of 100 take less than | Limit |
+|---|---|---|---|
+| Memory after starting | | 107 MB | 250 MB |
+| Tasks, email, conversations, memories and the day | 8 ms | 9 ms | 300 ms |
+| Search in everything | 10 ms | 12 ms | 300 ms |
+| First words of an answer, without the model | 67 ms | 120 ms | 500 ms |
+| Memory after all this | | 120 MB | 250 MB |
+| Reading a sentence aloud | 2.2 s | 2.4 s | |
+| Memory once the voice has been used | | 385 MB | |
+
+The worker uses 94 MB and the mail process 99 MB. The voice stays in memory from the first time it speaks until the backend restarts.
+
 ## Known limitations
 
-- The production stack ([HOMELAB.md](../deployment/HOMELAB.md)) saves the database only before each update, on the same disk. Scheduled backups arrive in v0.10.0.
+- The production stack ([HOMELAB.md](../deployment/HOMELAB.md)) saves the database every day and before each update, on the same disk unless `CIELITH_BACKUPS` says otherwise. The copies are not encrypted.
 - The assistant can look up and change your tasks and reminders (every change is shown in the chat and can be undone; deleting, or changing anything after reading the calendar, needs your approval in the chat) and reads the memories you pin and the ones that share words with your message; it saves and edits memories when you state something lasting (shown in the chat and undoable) but cannot delete them, and cannot change settings, and its only network access is the optional calendar. At most 6 changes per message. Its spending figures are estimates, not a guaranteed cap. Details and further limits are in [AI_FOUNDATION.md](AI_FOUNDATION.md).
 - The worker runs one job at a time. Only reminders, email that needs a reply, approvals that wait, the daily briefing, notifications for each device and the simulated events of the demo create jobs. A handler that hangs is not interrupted; the only one that waits for the network, which sends notifications, has its own time limit.
 - Email can be read and answered here, but not archived or marked as read, and its text is not searched. Only replies to one address, without a quote of the original or copies, and with 15 MB of files at most. Whether the Sent folder keeps them depends on the provider. What could not be sorted in 2 days, for example because of the daily limit, stays unsorted. One mailbox, with a password (no OAuth, so no Outlook.com), and only its inbox. While the mail server cannot be reached there is no notice, only a line in the log.
