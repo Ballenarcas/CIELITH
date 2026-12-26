@@ -4,6 +4,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- An app for Windows, to download from the release and install: its own window, an icon next to the clock, and starting with Windows if you want. Closing the window leaves it by the clock, where it keeps looking for notices every minute and shows them as Windows ones. Its pages come from your server, like the Android app.
+
 ## [0.9.0] - 2026-12-26
 
 An app for Android.

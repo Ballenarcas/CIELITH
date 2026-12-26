@@ -156,6 +156,8 @@ function More({ label, children }: { label: string; children: ReactNode }) {
 }
 
 const PUSH_HELP: Record<Exclude<PushState, 'on' | 'off'>, string> = {
+  windows_app:
+    'The app shows them while it runs, also after you close its window. Right-click its icon next to the clock to turn them on or off. If none appear, allow them in the settings of Windows.',
   unsupported:
     'This browser cannot receive them. On an iPhone or iPad, add CIELITH to the Home Screen and open it from there.',
   no_key: 'The server cannot send them yet: it needs PUSH_PRIVATE_KEY in its environment.',

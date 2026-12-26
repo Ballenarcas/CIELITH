@@ -28,6 +28,7 @@ from app.ai.schemas import (
     ApprovalConfirm,
     ApprovalDecisionOut,
     ApprovalOut,
+    ApprovalsWaiting,
     BudgetOut,
     FxOut,
     ModelOut,
@@ -42,11 +43,12 @@ from app.ai.settings_service import (
     get_ai_settings,
     update_ai_settings,
 )
-from app.api.deps import CurrentUser, DbDep, Limit, Offset, SettingsDep, get_catalog
+from app.api.deps import CurrentUser, DbDep, Limit, Offset, SettingsDep, get_catalog, polling_user
 from app.core.config import Settings
 from app.core.schemas import Page
 from app.database.session import get_session_opener
 from app.modules.audit import service as audit
+from app.modules.users.models import User
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -264,6 +266,12 @@ def list_approvals(
     """What the assistant asked to do in one conversation, decided or not, oldest first."""
     items, total = approvals.list_approvals(db, user, conversation_id, limit=limit, offset=offset)
     return Page(items=[approvals.to_out(a) for a in items], total=total, limit=limit, offset=offset)
+
+
+@router.get("/approvals/waiting", response_model=ApprovalsWaiting)
+def list_waiting(user: Annotated[User, Depends(polling_user)], db: DbDep) -> ApprovalsWaiting:
+    """Only which ones wait for the owner, to tell them once. It is not activity."""
+    return ApprovalsWaiting(ids=approvals.waiting(db, user))
 
 
 @router.get("/activity", response_model=Page[ActivityOut])
