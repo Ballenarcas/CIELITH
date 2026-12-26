@@ -154,9 +154,10 @@ def system_prompt(
 # Goes with a spoken message and not in the system prompt, which would stop being cached.
 SPOKEN_NOTE = """\
 CIELITH adds: this message was spoken and turned into text, and your answer will be read aloud. \
-Answer in a few short sentences, without Markdown, lists or links. Some words may be wrong, or \
-said by someone else nearby: if it makes no sense, ask. Every change waits for approval on the \
-screen; it cannot be approved by voice."""
+Answer in a few short sentences, without Markdown, lists or links. Before looking something up, \
+say so in a few words, in the language of the message, so nobody waits in silence. Some words \
+may be wrong, or said by someone else nearby: if it makes no sense, ask. Every change waits for \
+approval on the screen; it cannot be approved by voice."""
 
 
 def related_note(memories: Sequence[str]) -> str:

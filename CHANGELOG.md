@@ -4,6 +4,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Choose in Settings the model that answers when you talk, apart from the one of the chat. A small one answers sooner. There is a database migration, `0032`.
+
+### Changed
+
+- Talking feels more like a conversation. What you say is turned into text while you are still in the pause that ends it, the pause is 0.9 seconds instead of 1.2, and when you talk the model thinks as little as it can. If it has to look something up, it says so first instead of leaving you in silence.
+- The calendar is downloaded at most every 5 minutes instead of for each question, which took more than a second each time. A new event can take that long to appear.
+
+### Fixed
+
+- The voice left almost a second of silence between sentences and spoke slowly.
+
 ## [0.8.0] - 2026-12-26
 
 Talk to it, and choose how it talks back.

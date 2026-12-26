@@ -35,7 +35,7 @@ _PLAIN_FIELDS = (
     "pronunciation",
 )
 # Each has a provider and a model that change together.
-_ROLES = ("background", "writer")
+_ROLES = ("background", "writer", "talk")
 UPDATABLE_FIELDS = frozenset(
     {"provider", "model", *_PLAIN_FIELDS}
     | {f"{role}_{part}" for role in _ROLES for part in ("provider", "model")}

@@ -19,7 +19,8 @@ class FakeVoice(Voice):
 
     def say(self, text: str, language: str) -> tuple[list[float], int]:
         self.said.append((text, language))
-        return [0.0, 2.0, -2.0], 8  # louder than what fits in a file
+        # Silence around it, and louder than what fits in a file.
+        return [0.0] * 9 + [2.0, 0.0, -2.0] + [0.001] * 9, 8
 
 
 @pytest.fixture
@@ -62,7 +63,9 @@ def test_reads_a_sentence_with_the_pronunciation_of_the_owner(
     assert voice.said == [("かい", "ja"), ("Hecho.", "es")]
     with wave.open(io.BytesIO(res.content)) as audio:
         assert (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) == (1, 2, 8)
-        assert audio.getnframes() == 3 + 2 + 3  # a pause between both
+        # Without the silence that the voice leaves around, and with a short pause after each one.
+        frames = memoryview(audio.readframes(99)).cast("h").tolist()
+        assert frames == [32_767, 0, -32_767, 0, 0] * 2
 
 
 @pytest.mark.parametrize("value", [None, "Kai", "= かい", "Kai =", "a = b\nc", "x" * 2001])

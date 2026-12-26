@@ -96,6 +96,8 @@ def _out(
         background_model=settings.background_model,
         writer_provider=settings.writer_provider,
         writer_model=settings.writer_model,
+        talk_provider=settings.talk_provider,
+        talk_model=settings.talk_model,
         background_daily_eur=float(settings.background_daily_eur),
         dictation_enabled=settings.dictation_enabled,
         dictation_available=can_listen and registry.is_configured(name),

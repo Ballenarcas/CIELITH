@@ -100,6 +100,8 @@ class AiSettingsOut(BaseModel):
     # The one that writes the drafts and looks again at unsure email; both null: the same one.
     writer_provider: str | None
     writer_model: str | None
+    talk_provider: str | None
+    talk_model: str | None
     background_daily_eur: float
     # The microphone of the chat (ADR 0018), and whether the server can turn it into text.
     dictation_enabled: bool
@@ -136,6 +138,8 @@ class AiSettingsUpdate(BaseModel):
     # Sent together: both null mean the background model.
     writer_provider: str | None = Field(default=None, min_length=1, max_length=32)
     writer_model: str | None = Field(default=None, min_length=1, max_length=100)
+    talk_provider: str | None = Field(default=None, min_length=1, max_length=32)
+    talk_model: str | None = Field(default=None, min_length=1, max_length=100)
     background_daily_eur: Decimal | None = Field(
         default=None, ge=MIN_BACKGROUND_DAILY_EUR, le=MAX_BACKGROUND_DAILY_EUR, decimal_places=2
     )
@@ -169,7 +173,7 @@ class AiSettingsUpdate(BaseModel):
 
     @model_validator(mode="after")
     def _pairs_together(self) -> "AiSettingsUpdate":
-        for role in ("background", "writer"):
+        for role in ("background", "writer", "talk"):
             provider, model = f"{role}_provider", f"{role}_model"
             sent = self.model_fields_set & {provider, model}
             if len(sent) == 1 or (getattr(self, provider) is None) != (

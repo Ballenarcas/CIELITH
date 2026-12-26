@@ -313,6 +313,8 @@ def test_the_stream_emits_one_action_per_write_before_the_next_text_and_links_th
     assert names[0] == "message_started" and names[-1] == "message_completed"  # terminal unchanged
     action_positions = [i for i, n in enumerate(names) if n == "action"]
     assert len(action_positions) == 2
+    # The sentence before the tools ends before they run, so a voice does not wait for them.
+    assert stream[action_positions[0] - 1] == ("content_delta", {"text": "\n\n"})
     deltas_after = [
         i for i, n in enumerate(names) if n == "content_delta" and i > action_positions[-1]
     ]
@@ -645,9 +647,11 @@ def test_deleting_the_conversation_deletes_its_actions_and_snapshots(
 VERSIONS = Path(__file__).resolve().parent.parent / "alembic" / "versions"
 
 
-def test_there_is_a_single_head_and_it_is_0031() -> None:
+def test_there_is_a_single_head_and_it_is_0032() -> None:
     script = ScriptDirectory.from_config(Config("alembic.ini"))
-    assert script.get_heads() == ["0031"]
+    assert script.get_heads() == ["0032"]
+    rev_0031 = script.get_revision("0031")
+    assert rev_0031 is not None and rev_0031.down_revision == "0030"
     rev_0030 = script.get_revision("0030")
     assert rev_0030 is not None and rev_0030.down_revision == "0029"
     rev_0029 = script.get_revision("0029")
