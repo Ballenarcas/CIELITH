@@ -22,6 +22,8 @@ _THREADS = 4
 # Faster than 1.2 it skips words, and the short ones already at less.
 _SPEED = 1.1
 _PAUSE_SECONDS = 0.25
+# The voice is quiet: its loudest moments reach 0.42 of the most that a file can hold.
+_LOUDER = 2.2
 # The voice leaves half a second of silence on each side of what it says.
 _SILENCE = 0.01
 _MARGIN_SECONDS = 0.05  # a word can start very softly
@@ -166,7 +168,9 @@ def read_aloud(voice: Voice, text: str, language: str, sounds: dict[str, str]) -
     rate = 0
     for part, code in split(text, language, sounds):
         sound, rate = voice.say(part, code)
-        samples.extend(int(max(-1.0, min(1.0, value)) * 32_767) for value in _trim(sound, rate))
+        samples.extend(
+            int(max(-1.0, min(1.0, value * _LOUDER)) * 32_767) for value in _trim(sound, rate)
+        )
         samples.extend([0] * int(_PAUSE_SECONDS * rate))
     file = io.BytesIO()
     with wave.open(file, "wb") as audio:

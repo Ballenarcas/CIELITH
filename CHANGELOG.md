@@ -4,6 +4,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- An app for Android, to download from the release and install: its own icon, notifications with the app closed that do not depend on the browser, and the microphone. The first time it asks for the address of your server. Its pages come from your server, so they update with it; only a change in the app itself needs installing it again.
+
+### Fixed
+
+- The voice was too quiet. It is now more than twice as loud, without distortion.
+
 ## [0.8.1] - 2026-12-26
 
 Talking to it no longer means waiting in silence.
