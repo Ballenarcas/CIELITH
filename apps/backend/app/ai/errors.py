@@ -93,6 +93,14 @@ class DictationFailedError(AppError):
     code = "dictation_failed"
 
 
+class VoiceUnavailableError(AppError):
+    status_code = 503
+    code = "voice_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("The server has no voice installed.")
+
+
 class AiRateLimitedError(AppError):
     status_code = 429
     code = "rate_limited"

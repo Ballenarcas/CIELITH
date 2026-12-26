@@ -5,7 +5,6 @@ import { cn } from '@/lib/utils'
 
 import { MESSAGE_MAX_LENGTH } from './api'
 import { canRecord } from './microphone'
-import { canSpeak } from './speech'
 import { useDictation } from './useDictation'
 
 interface ComposerProps {
@@ -120,7 +119,7 @@ export function Composer({
                   <Microphone className="size-5" aria-hidden />
                 )}
               </button>
-              {canSpeak() && !recording && (
+              {!recording && (
                 <button
                   type="button"
                   onClick={onTalk}

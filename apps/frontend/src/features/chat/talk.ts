@@ -2,7 +2,7 @@ import { ApiError } from '@/api/client'
 import { transcribe } from '@/features/ai/api'
 
 import { microphoneError, toSamples } from './microphone'
-import { createReader, isSpeaking, type Reader } from './speech'
+import { createReader, type Reader } from './speech'
 
 export type TalkPhase = 'starting' | 'listening' | 'hearing' | 'thinking' | 'speaking'
 
@@ -14,7 +14,7 @@ export interface TalkOptions {
   /** Stop writing the answer in progress. */
   cancel: () => void
   onPhase: (phase: TalkPhase) => void
-  /** The device has no voice for the language, so the answer is only written. */
+  /** The server could not read the answer aloud, so it is only written. */
   onNoVoice: () => void
   onHeard: () => void
   /** Once. `problem` says why, unless the owner ended it or the page already shows it. */
@@ -68,9 +68,6 @@ export function startTalk(options: TalkOptions): { end: () => void } {
   const audio = new AudioContext()
   const analyser = audio.createAnalyser()
   const wave = new Float32Array(analyser.fftSize)
-  speechSynthesis.getVoices() // the first call only starts loading them
-  speechSynthesis.cancel()
-  speechSynthesis.speak(new SpeechSynthesisUtterance(''))
 
   const setPhase = (next: TalkPhase) => {
     phase = next
@@ -116,6 +113,7 @@ export function startTalk(options: TalkOptions): { end: () => void } {
     })
 
   const listen = () => {
+    current = null
     record()
     quietSince = Date.now()
     setPhase('listening')
@@ -134,22 +132,12 @@ export function startTalk(options: TalkOptions): { end: () => void } {
       cancel()
       await turn
     }
-    const mine = { reader: createReader(heard.language), done: false }
+    const mine = { reader: createReader(audio, heard.language, options.onNoVoice), done: false }
     current = mine
-    if (!mine.reader.hasVoice) options.onNoVoice()
     let answered = false
-    const speakUp = () => {
-      if (current !== mine || phase !== 'thinking' || !isSpeaking()) return
-      record()
-      echo = 0
-      voiceSince = 0
-      setPhase('speaking')
-    }
     turn = ask(heard.text, (piece) => {
       answered = true
-      if (current !== mine) return
-      mine.reader.add(piece)
-      speakUp()
+      if (current === mine) mine.reader.add(piece)
     })
     const sent = await turn
     turn = null
@@ -159,8 +147,6 @@ export function startTalk(options: TalkOptions): { end: () => void } {
     else {
       mine.done = true
       mine.reader.finish()
-      speakUp()
-      if (phase === 'thinking') listen()
     }
   }
 
@@ -200,14 +186,20 @@ export function startTalk(options: TalkOptions): { end: () => void } {
     } else if (phase === 'hearing') {
       if (loud) lastLoud = now
       if (now - lastLoud > PAUSE_MS || now - loudSince > maxSeconds * 1000) finishSentence()
+    } else if (phase === 'thinking') {
+      if (current?.reader.isSounding()) {
+        record()
+        echo = 0
+        voiceSince = now
+        setPhase('speaking')
+      } else if (current?.done && !current.reader.isBusy()) listen()
     } else if (phase === 'speaking') {
-      if (current?.done && !isSpeaking()) {
+      if (current?.done && !current.reader.isBusy()) {
         listen()
         return
       }
-      if (!voiceSince && speechSynthesis.speaking) voiceSince = now
       const over = level > Math.max(0.02, floor * 3, echo * 1.8)
-      if (!voiceSince || now - voiceSince < ECHO_MS || !over) {
+      if (now - voiceSince < ECHO_MS || !over) {
         echo = Math.max(echo, level)
         loudSince = 0
         return

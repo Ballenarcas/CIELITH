@@ -22,12 +22,13 @@ app/ai/
   tools.py                         lookups, the calendar, email and the write tools; validation; one commit per round
   actions.py                       assistant action log (`assistant_actions`), listing and undo
   dictation.py                     a recording turned into text for the message box
+  speech.py                        a sentence read aloud with a voice that runs here
   approvals.py                     changes that wait for the owner: request, checks, refusal, listing
   activity.py                      the user's audit entries with the names of the items, for the Activity page
   verify_provider.py               operator-run check of catalog models (`verify-provider` CLI)
 app/modules/conversations/         Conversation, Message, their schemas and CRUD service
 app/api/v1/conversations.py        conversation CRUD and the streaming endpoint
-app/api/v1/ai.py                   /ai/settings, /ai/transcriptions, /ai/usage, /ai/actions and undo, /ai/approvals
+app/api/v1/ai.py                   /ai/settings, /ai/transcriptions, /ai/speech, /ai/usage, /ai/actions and undo, /ai/approvals
 ```
 
 Both providers are called over HTTP, without their SDKs ([ADR 0010](../adr/0010-raw-http-providers.md)), and only the two adapters know their APIs. Everything else uses the plain types in `base.py`, so the conversation code, persistence and frontend are identical for every provider. No LangChain or other orchestration framework is used. A turn is written as a small graph in plain Python: `TurnState` holds what the turn accumulates in memory, `_call_model` and `_run_tools` are its nodes, and `_next_tool_request` decides whether to run tools or finish (at most `MAX_TOOL_ROUNDS` rounds).
@@ -189,7 +190,8 @@ Dictating and talking in the chat ([ADR 0018](../adr/0018-voice-in-the-chat.md))
 - **Cost**: checked against the monthly budget and recorded before the call, as `estimated`, because OpenAI does not report the duration it charged. A call that fails is removed again, except after a timeout, which may have been charged.
 - **Dictating**: the text returns to the message box and nothing else happens. The owner reads it and sends it, so it is a message like any other and does not mark the turn.
 - **Talking** (`features/chat/talk.ts`): the browser decides by loudness when a sentence starts and ends (1.2 seconds of silence), turns it into text and sends it with `spoken: true`. The turn starts with the provenance `voice`, so every change waits for the owner on the screen. The mark is stored in `messages.spoken`: asking again, or writing after a spoken message that got no answer, keeps it. A note that goes with the message, and not in the system prompt, asks for a short answer without Markdown.
-- **Reading aloud** (`features/chat/speech.ts`): sentence by sentence with a voice installed on the device (`localService`), never one that sends the text to its maker. Without one for the language, the answer is only written. Speaking over it needs to be louder than its own echo; touching the screen always stops it.
+- **Reading aloud** (`app/ai/speech.py`, `features/chat/speech.ts`): `POST /ai/speech` turns a sentence of up to 600 characters into a WAV file with a voice that runs on this server ([ADR 0019](../adr/0019-voice-on-the-server.md)). The browser asks for the next sentence while the one before is heard. One is made at a time. A language that the voice does not know is read without its rules. Without the model (`SPEECH_MODEL_DIR`, which the Docker image brings) it gives 503 `voice_unavailable` and the answer is only written. Speaking over it needs to be louder than its own echo; touching the screen always stops it.
+- **Pronunciation** (`ai_settings.pronunciation`): one word a line, `word = sound`. It replaces whole words in what the voice receives, and a sound written in Japanese is said apart and in Japanese.
 - **Talking ends** by itself after a minute without speech, after 15 minutes in all, or when the page is not on the screen. These limits are in the browser; the monthly budget and the request limit are on the server.
 - Neither the audio nor the text is stored or logged.
 

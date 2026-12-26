@@ -39,7 +39,7 @@ export function TalkPanel({
           </p>
           <p className="text-xs text-subtle">
             {noVoice
-              ? 'This device has no voice for that language, so answers are only written.'
+              ? 'The voice of the server does not work now, so answers are only written.'
               : 'What it changes waits here for your approval.'}
           </p>
         </div>

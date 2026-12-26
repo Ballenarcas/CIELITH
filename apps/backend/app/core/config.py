@@ -105,6 +105,8 @@ class Settings(BaseSettings):
     ai_monthly_budget_eur: float = Field(default=10.0, ge=1, le=500)
     # Percentages of the monthly budget at which the interface warns.
     ai_warning_thresholds: str = "50,80,100"
+    # The voice that reads answers aloud (ADR 0019). The Docker image brings it.
+    speech_model_dir: str = "/opt/speech"
     # Optional path to a replacement pricing catalog.
     ai_pricing_file: str | None = None
     # Manual USD->EUR rate and the date of its reference; override the catalog's `currency`.

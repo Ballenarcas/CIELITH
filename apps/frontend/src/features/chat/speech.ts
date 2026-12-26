@@ -1,4 +1,9 @@
-/** Reads an answer aloud, with a voice of the device, while it is still being written. */
+/** Reads an answer aloud, with the voice of the server, while it is still being written. */
+
+import { speech } from '@/features/ai/api'
+
+/** The longest text that the server reads at once. */
+const MAX_LENGTH = 600
 
 /** What a voice would spell out, or read as noise. */
 function speakable(text: string): string {
@@ -10,72 +15,87 @@ function speakable(text: string): string {
     .trim()
 }
 
-/** The language of a code, such as "es" for "spa" or "es_ES". */
-function baseLanguage(code: string): string {
-  try {
-    return new Intl.Locale(code.replace('_', '-')).language
-  } catch {
-    return ''
-  }
-}
-
-/** Only voices installed on the device: the others send the text to their maker. */
-function localVoice(language: string): SpeechSynthesisVoice | undefined {
-  const wanted = baseLanguage(language || navigator.language)
-  const voices = speechSynthesis
-    .getVoices()
-    .filter((voice) => voice.localService && baseLanguage(voice.lang) === wanted)
-  const accent = navigator.languages.find((code) => baseLanguage(code) === wanted)
-  return (
-    voices.find((voice) => voice.lang.replace('_', '-') === accent) ??
-    voices.find((voice) => voice.default) ??
-    voices[0]
-  )
-}
-
 export interface Reader {
-  hasVoice: boolean
   add: (text: string) => void
   /** Nothing more comes: read what is left. */
   finish: () => void
   stop: () => void
+  /** Something is still to be heard. */
+  isBusy: () => boolean
+  /** It can be heard now. */
+  isSounding: () => boolean
 }
 
-export function createReader(language: string): Reader {
-  const voice = localVoice(language)
+/** `onFail`: the server could not read it, so the rest of the answer is only written. */
+export function createReader(audio: AudioContext, language: string, onFail: () => void): Reader {
+  const stopped = new AbortController()
   let rest = ''
-  let stopped = false
+  let waiting = 0
+  let source: AudioBufferSourceNode | undefined
+  let made: Promise<unknown> = Promise.resolve()
+  let heard: Promise<unknown> = Promise.resolve()
 
-  const say = (text: string) => {
-    const words = speakable(text)
-    if (!voice || stopped || !/[\p{L}\p{N}]/u.test(words)) return
-    const utterance = new SpeechSynthesisUtterance(words)
-    utterance.voice = voice
-    utterance.lang = voice.lang
-    speechSynthesis.speak(utterance)
+  const stop = () => {
+    stopped.abort()
+    source?.stop()
+  }
+
+  const fail = () => {
+    if (stopped.signal.aborted) return
+    stop()
+    onFail()
+  }
+
+  const make = async (words: string) => {
+    stopped.signal.throwIfAborted()
+    return audio.decodeAudioData(await speech(words, language, stopped.signal))
+  }
+
+  const play = (sound: AudioBuffer) =>
+    new Promise<void>((resolve) => {
+      if (stopped.signal.aborted) return resolve()
+      source = audio.createBufferSource()
+      source.buffer = sound
+      source.connect(audio.destination)
+      source.onended = () => {
+        source = undefined
+        resolve()
+      }
+      source.start()
+    })
+
+  // One is made while the one before is heard, always in order.
+  const say = (words: string) => {
+    waiting++
+    const sound = made.then(() => make(words))
+    sound.catch(fail)
+    made = sound.catch(() => undefined)
+    heard = Promise.all([sound, heard])
+      .then(([ready]) => play(ready))
+      .catch(() => undefined)
+      .finally(() => waiting--)
+  }
+
+  const read = (text: string) => {
+    for (const [piece] of speakable(text).matchAll(new RegExp(`.{1,${MAX_LENGTH}}(?:\\s|$)`, 'g')))
+      if (/[\p{L}\p{N}]/u.test(piece)) say(piece.trim())
   }
 
   return {
-    hasVoice: voice !== undefined,
     add(text) {
       rest += text
       // Whole sentences, so the voice does not pause in the middle of one.
       const whole = /^[\s\S]*(?:[.!?…:;]["'»”)\]*_]*\s|\n)/.exec(rest)?.[0]
       if (!whole) return
       rest = rest.slice(whole.length)
-      say(whole)
+      read(whole)
     },
     finish() {
-      say(rest)
+      read(rest)
       rest = ''
     },
-    stop() {
-      stopped = true
-      speechSynthesis.cancel()
-    },
+    stop,
+    isBusy: () => waiting > 0 && !stopped.signal.aborted,
+    isSounding: () => source !== undefined && !stopped.signal.aborted,
   }
 }
-
-export const canSpeak = () => 'speechSynthesis' in window
-
-export const isSpeaking = () => speechSynthesis.speaking || speechSynthesis.pending

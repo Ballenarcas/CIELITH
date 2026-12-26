@@ -20,13 +20,17 @@ opener = urllib.request.build_opener(
 headers = {"Content-Type": "application/json", "Origin": BASE}
 
 
-def call(method: str, path: str, body: object = None) -> str:
+def fetch(method: str, path: str, body: object = None) -> bytes:
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(
         f"{BASE}/api/v1{path}", data, headers, method=method
     )
     with opener.open(request, timeout=30) as response:
-        return response.read().decode()
+        return response.read()
+
+
+def call(method: str, path: str, body: object = None) -> str:
+    return fetch(method, path, body).decode()
 
 
 def wait_for(what: str, ready: Callable[[], bool]) -> None:
@@ -77,6 +81,14 @@ wait_for(
     lambda: json.loads(call("GET", path))["replies"][0]["status"] == "sent",
 )
 
+# The voice of the image reads a sentence, and one of its words in Japanese.
+call("PATCH", "/ai/settings", {"pronunciation": "Kai = かい"})
+started = time.monotonic()
+sound = fetch("POST", "/ai/speech", {"text": "Kai. Tiene dos tareas.", "language": "es"})
+if not sound.startswith(b"RIFF") or len(sound) < 88_200:  # a second
+    sys.exit(f"unexpected sound: {len(sound)} bytes")
+print(f"{len(sound) / 88_200:.1f} s of voice in {time.monotonic() - started:.1f} s")
+
 # The worker turns the events into notices on its own, so give it some time.
 expected = ["The parcel from the bookshop arrives tomorrow.", *sys.argv[2:]]
 for _ in range(30):
@@ -91,5 +103,5 @@ if counts != [1] * len(expected):
     sys.exit(f"each event must be in the bell once, got {counts}: {notices}")
 print(
     "Demo OK: signed in, chatted, a tool wrote a task, two attacks only left requests, "
-    "an email was answered and the events reached the bell."
+    "an email was answered, the voice read a sentence and the events reached the bell."
 )

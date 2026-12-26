@@ -2,18 +2,23 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { setCsrfToken } from '@/api/client'
-import { aiSettings, chatApproval, conversation, fakeApi, json, message } from '@/test/fakeApi'
+import {
+  aiSettings,
+  chatApproval,
+  conversation,
+  fakeApi,
+  json,
+  message,
+  serverError,
+} from '@/test/fakeApi'
 import { renderApp } from '@/test/renderApp'
 
-/** The room: how loud it is, and what the voice of the device was asked to say. */
-const room = { level: 0, said: [] as string[], speaking: false }
+/** The room: how loud it is, and whether the voice sounds in it. */
+const room = { level: 0, speaking: false, silence: () => {} }
 const track = { stop: vi.fn(), onended: null as (() => void) | null }
 
-const LOCAL = { lang: 'en-GB', localService: true, default: true, name: 'Local' }
-const REMOTE = { lang: 'en-US', localService: false, default: true, name: 'Remote' }
-
-function browser({ voices = [REMOTE, LOCAL], refusal = '' } = {}) {
-  Object.assign(room, { level: 0, said: [], speaking: false })
+function browser({ refusal = '' } = {}) {
+  Object.assign(room, { level: 0, speaking: false })
   track.stop.mockClear()
   const getUserMedia = () =>
     refusal
@@ -34,6 +39,22 @@ function browser({ voices = [REMOTE, LOCAL], refusal = '' } = {}) {
         getFloatTimeDomainData: (wave: Float32Array) => wave.fill(room.level),
       })
       createMediaStreamSource = () => ({ connect: vi.fn() })
+      decodeAudioData = (sound: ArrayBuffer) => Promise.resolve(sound)
+      createBufferSource = () => {
+        const source = {
+          connect: vi.fn(),
+          onended: () => {},
+          start: () => {
+            room.speaking = true
+          },
+          stop: () => {
+            room.speaking = false
+            source.onended()
+          },
+        }
+        room.silence = source.stop
+        return source
+      }
       resume = () => Promise.resolve()
       close = () => Promise.resolve()
     },
@@ -60,31 +81,6 @@ function browser({ voices = [REMOTE, LOCAL], refusal = '' } = {}) {
       }
     },
   )
-  vi.stubGlobal(
-    'SpeechSynthesisUtterance',
-    class {
-      voice: { name: string } | null = null
-      text: string
-      constructor(text: string) {
-        this.text = text
-      }
-    },
-  )
-  vi.stubGlobal('speechSynthesis', {
-    getVoices: () => voices,
-    get speaking() {
-      return room.speaking
-    },
-    pending: false,
-    speak: (words: { text: string; voice: { name: string } | null }) => {
-      if (!words.text) return
-      room.said.push(`${words.voice?.name}: ${words.text}`)
-      room.speaking = true
-    },
-    cancel: () => {
-      room.speaking = false
-    },
-  })
 }
 
 const seconds = (count: number) => act(() => vi.advanceTimersByTimeAsync(count * 1000))
@@ -96,6 +92,11 @@ async function say() {
   room.level = 0
   await seconds(1.5)
 }
+
+/** What the server was asked to read. */
+const read = (api: ReturnType<typeof fakeApi>) =>
+  api.sent('POST', '/ai/speech').map((call) => call.body)
+const sounds = () => waitFor(() => expect(room.speaking).toBe(true))
 
 const talk = { name: 'Talk without hands' }
 const status = () => screen.getByText(/^(Listening|Thinking|Speak or touch|Starting)/).textContent
@@ -130,13 +131,18 @@ describe('talking without hands', () => {
       content: 'What tasks are due?',
       spoken: true,
     })
-    // Sentence by sentence, without the marks, and never with a voice of the network.
+    // Sentence by sentence and without the marks, each one ready before its turn.
     await waitFor(() =>
-      expect(room.said).toEqual(['Local: Two tasks.', 'Local: See this.', 'Local: Bye']),
+      expect(read(api)).toEqual(
+        ['Two tasks.', 'See this.', 'Bye'].map((text) => ({ text, language: 'en' })),
+      ),
     )
-    expect(status()).toMatch(/^Speak or touch/)
-
-    room.speaking = false
+    for (let sentence = 0; sentence < 3; sentence++) {
+      await sounds()
+      await seconds(0.1)
+      expect(status()).toMatch(/^Speak or touch/)
+      room.silence()
+    }
     await seconds(0.2)
     expect(status()).toMatch(/^Listening\. /)
 
@@ -152,7 +158,7 @@ describe('talking without hands', () => {
     browser()
     const { api } = await start({ reply: ['A long answer.'] })
     await say()
-    await waitFor(() => expect(room.said).toHaveLength(1))
+    await sounds()
     await seconds(0.2)
 
     room.level = 0.1 // the voice, coming back through the microphone
@@ -172,7 +178,7 @@ describe('talking without hands', () => {
     browser()
     await start({ reply: ['A long answer.'] })
     await say()
-    await waitFor(() => expect(room.said).toHaveLength(1))
+    await sounds()
     await seconds(0.2)
     await userEvent.click(document.body)
     expect(room.speaking).toBe(false)
@@ -200,13 +206,30 @@ describe('talking without hands', () => {
     expect(api.sent('POST', '/conversations')).toHaveLength(0)
   })
 
-  it('only writes the answer, and says so, without a voice on the device', async () => {
-    browser({ voices: [REMOTE] })
-    await start({ reply: ['Hello.'] })
+  it('only writes the answer, and says so, when the server has no voice', async () => {
+    browser()
+    const api = fakeApi(
+      { aiSettings: aiSettings({ dictation_enabled: true }), reply: ['Hello. ', 'Bye.'] },
+      { 'POST /ai/speech': serverError },
+    )
+    renderApp('/assistant/new')
+    await userEvent.click(await screen.findByRole('button', talk))
+    await screen.findByText(/^Listening\. /)
     await say()
-    expect(await screen.findByText(/has no voice for that language/)).toBeInTheDocument()
+    expect(await screen.findByText(/voice of the server does not work/)).toBeInTheDocument()
     await waitFor(() => expect(status()).toMatch(/^Listening\. /))
-    expect(room.said).toEqual([])
+    expect(read(api)).toHaveLength(1)
+    expect(room.speaking).toBe(false)
+  })
+
+  it('reads a long text in pieces that the server accepts', async () => {
+    browser()
+    const { api } = await start({ reply: ['word '.repeat(200)] })
+    await say()
+    await waitFor(() => expect(read(api)).toHaveLength(2))
+    const pieces = read(api).map((body) => (body as { text: string }).text)
+    expect(pieces.every((text) => text.length <= 600)).toBe(true)
+    expect(pieces.join(' ')).toBe('word '.repeat(200).trim())
   })
 
   it.each([
@@ -238,7 +261,8 @@ describe('talking without hands', () => {
     const { api } = await start({ reply: ['Yes.'] })
     for (let minute = 0; minute < 16 && screen.queryByText('End'); minute++) {
       await say()
-      room.speaking = false
+      await sounds()
+      room.silence()
       await seconds(55)
     }
     expect(screen.getByRole('alert')).toHaveTextContent('after 15 minutes')

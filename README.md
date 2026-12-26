@@ -91,4 +91,4 @@ Open http://localhost:5173. To use the assistant, set `OPENAI_API_KEY` or `ANTHR
 
 ## License
 
-[Apache-2.0](LICENSE). The interface icons are adapted from [Solar Linear Icons](https://www.svgrepo.com/collection/solar-linear-icons/) by Solar Icons, from SVG Repo, under its [CC Attribution license](https://www.svgrepo.com/page/licensing/#CC%20Attribution). To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, read [SECURITY.md](SECURITY.md).
+[Apache-2.0](LICENSE). The interface icons are adapted from [Solar Linear Icons](https://www.svgrepo.com/collection/solar-linear-icons/) by Solar Icons, from SVG Repo, under its [CC Attribution license](https://www.svgrepo.com/page/licensing/#CC%20Attribution). The backend image includes the voice model [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) by Supertone, under its [OpenRAIL-M license](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE), which limits some uses. To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, read [SECURITY.md](SECURITY.md).
