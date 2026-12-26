@@ -25,7 +25,7 @@ A self-hosted personal AI agent being built around four promises:
 | Activity | A read-only page with what the assistant did, what you approved or rejected, and whether the audit log is intact |
 | Reminders | Ask for one in the chat; it appears in the bell of the app at its time, while the worker is running, and on your devices if you turn notifications on. No repeating reminders |
 | Daily briefing | Optional, at the time you choose: how many tasks, reminders and emails wait, and which tasks are in progress. Written by code, not by a model |
-| App and notifications | On Android, an app you download from the release. On a computer or an iPhone, it installs from the browser. Each device can get notices with the app closed. They never say who wrote or what it says, and nothing can be approved from them |
+| App and notifications | On Windows and Android, an app you download from the release. Elsewhere, it installs from the browser. Each device can get notices with the app closed. They never say who wrote or what it says, and nothing can be approved from them |
 | Background jobs | Survive a crash, are retried and wait for the end of your quiet hours, except reminders |
 | Calendar | Optional, read-only, from one or more iCal links. Repeating events appear on each of their dates, except those with rules that calendar apps do not usually offer |
 | Email | Optional: stores the text of new email from one inbox over IMAP, without changing it. A model you choose sorts it, and the bell says when one needs a reply. You read it as plain text on the Email page, and the assistant can list it but never sees the text. You can import the last 7 or 30 days, which no model reads on its own. That model, or another you choose, drafts a reply when you ask, for you to edit. It is sent over SMTP only after you approve the exact recipient, subject, text and files, and never twice by itself |
@@ -81,7 +81,7 @@ Open http://localhost:5173. To use the assistant, set `OPENAI_API_KEY` or `ANTHR
 | v0.8.0 (released) | Choosing the model and its effort next to the message, the newest models, a personality for the assistant, and voice in the chat: dictating, and talking without hands with a voice that runs on the server |
 | v0.8.1 (released) | Talking with much less waiting: a faster voice, a model of its own and no silence while it looks things up |
 | v0.9.0 (released) | An app for Android, with its own notifications |
-| v0.9.1 | An app for Windows |
+| v0.9.1 (released) | An app for Windows, with its own notifications |
 | v0.10.0 | Production hardening, scheduled backups and benchmarks |
 | v1.0.0 | The whole loop, stable |
 

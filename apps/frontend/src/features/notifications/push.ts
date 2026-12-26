@@ -6,7 +6,7 @@ import { serviceWorker } from '@/lib/serviceWorker'
 const pushStatusSchema = z.object({ public_key: z.string().nullable() })
 
 /** Whether this browser gets notifications with the app closed, or why it cannot. */
-export type PushState = 'on' | 'off' | 'unsupported' | 'no_key' | 'blocked'
+export type PushState = 'on' | 'off' | 'windows_app' | 'unsupported' | 'no_key' | 'blocked'
 
 async function fetchPublicKey(): Promise<string | null> {
   return pushStatusSchema.parse(await apiFetch<unknown>('/push')).public_key
@@ -34,6 +34,8 @@ async function saveAddress(subscription: PushSubscription): Promise<void> {
 }
 
 export async function fetchPushState(): Promise<PushState> {
+  // It has no Web Push: it asks the server itself (apps/windows).
+  if ('cielithWindows' in window) return 'windows_app'
   const manager = await pushManager()
   if (!manager) return 'unsupported'
   const publicKey = await fetchPublicKey()
