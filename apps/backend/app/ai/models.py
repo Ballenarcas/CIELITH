@@ -77,6 +77,9 @@ class AiSettings(Base):
     # Null: that same model.
     writer_provider: Mapped[str | None] = mapped_column(String(32), default=None)
     writer_model: Mapped[str | None] = mapped_column(String(100), default=None)
+    # Answers when the owner talks. Both null: the model of the chat.
+    talk_provider: Mapped[str | None] = mapped_column(String(32), default=None)
+    talk_model: Mapped[str | None] = mapped_column(String(100), default=None)
     background_daily_eur: Mapped[Decimal] = mapped_column(
         Numeric(6, 2),
         default=DEFAULT_BACKGROUND_DAILY_EUR,

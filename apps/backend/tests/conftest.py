@@ -7,6 +7,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.ai import calendar
 from app.ai import models as _ai_models  # noqa: F401
 from app.ai.orchestrator import active_turns, get_request_limiter
 from app.ai.providers.registry import get_provider_registry
@@ -38,6 +39,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     for key in ("SESSION_COOKIE_SECURE", "SESSION_COOKIE_SAMESITE"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("ENVIRONMENT", "test")
+    calendar._kept.clear()
     # Closed unless a test opens it, whatever the developer's .env holds.
     monkeypatch.setenv("REGISTRATION_CODE", "")
     # Tests never use real provider credentials, whatever the developer's .env holds.

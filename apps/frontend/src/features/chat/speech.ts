@@ -84,11 +84,14 @@ export function createReader(audio: AudioContext, language: string, onFail: () =
   return {
     add(text) {
       rest += text
-      // Whole sentences, so the voice does not pause in the middle of one.
-      const whole = /^[\s\S]*(?:[.!?…:;]["'»”)\]*_]*\s|\n)/.exec(rest)?.[0]
-      if (!whole) return
-      rest = rest.slice(whole.length)
-      read(whole)
+      // Whole sentences, so the voice does not pause in the middle of one, and one by one, so
+      // the first is heard as soon as it can be.
+      for (;;) {
+        const whole = /^[\s\S]*?(?:[.!?…:;]["'»”)\]*_]*\s|\n)/.exec(rest)?.[0]
+        if (!whole) return
+        rest = rest.slice(whole.length)
+        read(whole)
+      }
     },
     finish() {
       read(rest)
