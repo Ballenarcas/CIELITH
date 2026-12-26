@@ -6,7 +6,7 @@ x-logging: &logging
   options: { max-size: 10m, max-file: "3" }
 
 x-app: &app
-  image: ghcr.io/ballenarcas/cielith-backend@sha256:d9a172bc47aed34b779bf2adc941f82287b930a18f93b742f58da5fa4481275c
+  image: ghcr.io/ballenarcas/cielith-backend@sha256:5cd8d778215269b407dcb874aaabfbe7616c41fd35856b68db0e919e6b51acdb
   restart: unless-stopped
   read_only: true
   tmpfs: [/tmp]
@@ -108,7 +108,7 @@ services:
       CALENDAR_ICS_URL: ${CALENDAR_ICS_URL:-}
       CALENDAR_ICS_USER_EMAIL: ${CALENDAR_ICS_USER_EMAIL:-}
       AI_DEFAULT_PROVIDER: ${AI_DEFAULT_PROVIDER:-openai}
-      AI_ANTHROPIC_MODEL: ${AI_ANTHROPIC_MODEL:-claude-opus-5-5}
+      AI_ANTHROPIC_MODEL: ${AI_ANTHROPIC_MODEL:-claude-opus-5-6}
       AI_OPENAI_MODEL: ${AI_OPENAI_MODEL:-gpt-6-luna}
       AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-4096}
       AI_MONTHLY_BUDGET_EUR: ${AI_MONTHLY_BUDGET_EUR:-10}
@@ -149,7 +149,7 @@ services:
       MAIL_USER_EMAIL: ${MAIL_USER_EMAIL:-}
 
   frontend:
-    image: ghcr.io/ballenarcas/cielith-frontend@sha256:ebf3de44f10c736f04f1ede2a712517e0b13527038d1b254cc72c3b1473b637a
+    image: ghcr.io/ballenarcas/cielith-frontend@sha256:9278f2298003a1f652833e1bc7478542b0b863008093ed075f3a3276194fffea
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp]
