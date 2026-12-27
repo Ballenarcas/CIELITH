@@ -422,3 +422,39 @@ def test_nothing_is_offered_if_the_round_cannot_be_saved(
     monkeypatch.setattr(db, "commit", boom)
     out = run_round(db, user, convo, call("delete_task", {"id": str(task.id)}))
     assert out.approvals == () and "could not be saved" in out.results[0].output
+
+
+# --- before and after ------------------------------------------------------------------------
+
+
+def test_a_change_shows_what_it_takes_the_place_of_while_it_waits(
+    client: TestClient,
+    csrf: str,
+    db: Session,
+    user: User,
+    convo: Conversation,
+    task: Task,
+) -> None:
+    args = {"id": str(task.id), "title": "Pay the rent today", "due_date": "2026-12-31"}
+    run_round(db, user, convo, call("update_task", args), provenance="calendar")
+    url = f"{APPROVALS}?conversation_id={convo.id}"
+    (shown,) = client.get(url).json()["items"]
+    assert shown["before"] == {"title": "Pay the rent", "due_date": None}
+    assert shown["args"]["title"] == "Pay the rent today"
+
+    task.title = "Pay the rent and the gas"  # the owner, in the page
+    db.commit()
+    assert client.get(url).json()["items"][0]["before"]["title"] == "Pay the rent and the gas"
+
+    assert decide(client, csrf, shown["id"], "approve", shown["args_hash"]).status_code == 200
+    assert client.get(url).json()["items"][0]["before"] is None  # what it has now is the change
+
+
+def test_a_deletion_and_a_change_of_something_gone_have_no_before(
+    client: TestClient, csrf: str, db: Session, user: User, convo: Conversation, task: Task
+) -> None:
+    waits = ask_to_delete(db, user, convo, task)
+    assert tools.approval_out(db, user, waits).before is None
+    waits.tool = "update_task"
+    waits.args = {"id": str(uuid.uuid4()), "title": "x"}
+    assert tools.approval_out(db, user, waits).before is None

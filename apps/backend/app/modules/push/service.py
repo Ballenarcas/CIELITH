@@ -16,6 +16,7 @@ from app.core.config import get_settings
 from app.core.time import utcnow
 from app.modules.events.models import Job
 from app.modules.events.service import enqueue
+from app.modules.notifications.service import notify
 from app.modules.push import webpush
 from app.modules.push.errors import PushOffError, PushRefusedError
 from app.modules.push.models import PushDevice
@@ -26,9 +27,16 @@ logger = logging.getLogger(__name__)
 
 JOB_KIND = "push"
 # The words are in the service worker of the app (apps/frontend/public/sw.js).
-Kind = Literal["reminder", "mail", "approval", "briefing"]
+Kind = Literal["reminder", "mail", "approval", "briefing", "event", "problem"]
 # Seconds that the push service keeps it for a device that is off. An approval expires sooner.
-KEPT: dict[Kind, int] = {"reminder": 86_400, "mail": 86_400, "approval": 900, "briefing": 43_200}
+KEPT: dict[Kind, int] = {
+    "reminder": 86_400,
+    "mail": 86_400,
+    "approval": 900,
+    "briefing": 43_200,
+    "event": 900,
+    "problem": 86_400,
+}
 
 
 def public_key() -> str | None:
@@ -64,12 +72,21 @@ def forget(db: Session, session_id: uuid.UUID) -> None:
 def announce(db: Session, user_id: uuid.UUID, kind: Kind) -> None:
     """One job for each device, so one that fails is tried again alone.
 
-    `urgent`, because the job that calls this has already waited for the quiet hours.
+    `urgent`, because the job that calls this has already waited for the quiet hours. A problem
+    is found at any time and by any process, so it waits for their end here.
     """
     user = db.get_one(User, user_id)
     for device_id in db.scalars(select(PushDevice.id).where(PushDevice.user_id == user_id)):
         payload = {"device_id": str(device_id), "kind": kind}
-        enqueue(db, user, kind=JOB_KIND, payload=payload, urgent=True)
+        enqueue(db, user, kind=JOB_KIND, payload=payload, urgent=kind != "problem")
+
+
+def report_problem(
+    db: Session, user_id: uuid.UUID, *, kind: str, text: str, link: str | None = None
+) -> None:
+    """Something stopped working and only the owner can see to it: the bell and their devices."""
+    notify(db, user_id, kind=kind, text=text, link=link)
+    announce(db, user_id, "problem")
 
 
 def deliver(db: Session, job: Job) -> None:

@@ -9,6 +9,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal
 
 from starlette.concurrency import run_in_threadpool
 
@@ -37,6 +38,8 @@ from app.core.config import Settings
 from app.modules.users.models import User
 
 logger = logging.getLogger(__name__)
+
+_ALL = Decimal(1)
 
 
 @dataclass
@@ -85,8 +88,9 @@ class BackgroundModel:
         text: str,
         max_output_tokens: int,
         writer: bool = False,
+        share: Decimal = _ALL,
     ) -> str | None:
-        """Work that nobody is waiting for, within its daily limit.
+        """Work that nobody is waiting for, within its daily limit or that `share` of it.
 
         Returns the model's answer, or None if it refused or did not fit in `max_output_tokens`.
 
@@ -94,7 +98,7 @@ class BackgroundModel:
         a `ProviderError` if it failed.
         """
         call = self._reserve(
-            user_id, system, text, max_output_tokens, background=True, writer=writer
+            user_id, system, text, max_output_tokens, background=True, writer=writer, share=share
         )
         return self._finish(call, *self._runner.run(self._attempt(call)))
 
@@ -138,6 +142,7 @@ class BackgroundModel:
         *,
         background: bool,
         writer: bool,
+        share: Decimal = _ALL,
     ) -> _Call:
         """Record the worst case as spent before spending it, so no other process counts on it."""
         catalog = self._load_catalog()
@@ -161,8 +166,11 @@ class BackgroundModel:
                 raise not_configured(error) from error
             estimated_input = estimate_tokens(system + text)
             worst_case = Usage(estimated_input, max_output)
-            check = budget.check_background if background else budget.check_beside_chat
-            check(db, user, settings, catalog.cost(price, worst_case))
+            cost = catalog.cost(price, worst_case)
+            if background:
+                budget.check_background(db, user, settings, cost, share)
+            else:
+                budget.check_beside_chat(db, user, settings, cost)
             record = budget.record_usage(
                 db,
                 user_id=user_id,
@@ -218,11 +226,13 @@ class BackgroundModel:
             record.duration_ms = duration_ms
             if failure is not None:
                 record.status = "error"
-                if call.text:
+                if failure.kind == "timeout":
+                    pass  # it may have been billed, with what it thought and we never saw
+                elif call.text:
                     self._price(
                         record, call, Usage(call.estimated_input, estimate_tokens(call.text))
                     )
-                elif failure.kind != "timeout":  # after a timeout it may have been billed
+                else:
                     db.delete(record)
             elif call.completed is not None:
                 stop = call.completed.stop_reason

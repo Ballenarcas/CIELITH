@@ -3,6 +3,7 @@
 import uuid
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -229,3 +230,71 @@ def test_asking_for_notices_does_not_keep_an_idle_session_alive(
     assert session.last_seen_at > before
     client.cookies.clear()
     assert client.get(NOTIFICATIONS).status_code == 401
+
+
+# --- from the page ---------------------------------------------------------------------------
+
+REMINDERS = "/api/v1/reminders"
+
+
+def test_reminders_are_created_listed_and_deleted_from_the_page(
+    client: TestClient, csrf: str, db: Session, other_user: User, clock: Any
+) -> None:
+    headers = {"X-CSRF-Token": csrf}
+    theirs = reminders.create_reminder(db, other_user, text="Theirs", remind_at=NOW)
+    db.commit()
+
+    def create(text: str, at: str) -> Any:
+        return client.post(REMINDERS, json={"text": text, "at": at}, headers=headers)
+
+    res = create("  Call Ana ", "2026-12-21T09:00")
+    assert res.status_code == 201, res.text
+    assert (res.json()["text"], res.json()["remind_at"]) == ("Call Ana", "2026-12-21T08:00:00Z")
+    assert create("Sooner", "2026-12-20T23:00").status_code == 201
+    listed = client.get(REMINDERS).json()
+    assert ([r["text"] for r in listed["items"]], listed["total"]) == (["Sooner", "Call Ana"], 2)
+
+    past = create("Late", "2026-12-20T22:29")
+    assert (past.status_code, past.json()["error"]["code"]) == (422, "reminder_in_past")
+    for text, at in (("", "2027-01-01T09:00"), ("x", "2027-01-01T09:00Z"), ("x", "tomorrow")):
+        assert create(text, at).status_code == 422
+    assert create("Never", "0001-01-01T00:00").status_code == 422
+
+    url = f"{REMINDERS}/{res.json()['id']}"
+    assert client.delete(url).status_code == 403
+    assert client.delete(url, headers=headers).status_code == 204
+    assert client.delete(url, headers=headers).status_code == 404
+    assert client.delete(f"{REMINDERS}/{theirs.id}", headers=headers).status_code == 404
+    assert client.get(REMINDERS).json()["total"] == 1
+    client.cookies.clear()
+    assert client.get(REMINDERS).status_code == 401
+
+
+def test_an_hour_that_is_repeated_is_the_next_one_to_come() -> None:
+    """In Madrid, 2:30 of 25 October 2026 happens at 0:30 and at 1:30 UTC."""
+    zone, local = ZoneInfo("Europe/Madrid"), datetime(2026, 10, 25, 2, 30)
+    first, second = (datetime(2026, 10, 25, hour, 30, tzinfo=UTC) for hour in (0, 1))
+    assert reminders.due_at(local, zone, first - timedelta(hours=1)) == first
+    assert reminders.due_at(local, zone, first + timedelta(minutes=5)) == second
+    assert reminders.due_at(local, zone, second) is None
+
+
+def test_every_notice_up_to_the_last_one_seen_is_marked_read(
+    client: TestClient, csrf: str, db: Session, user: User, other_user: User
+) -> None:
+    old = [notify(db, user.id, kind="reminder", text=str(n), link="/") for n in range(3)]
+    new = notify(db, user.id, kind="reminder", text="Just arrived")
+    theirs = notify(db, other_user.id, kind="reminder", text="Theirs")
+    for notice in (*old, theirs):
+        notice.created_at = NOW
+    new.created_at = NOW + timedelta(seconds=1)
+    db.commit()
+    seen = client.get(NOTIFICATIONS).json()["items"]
+    assert (seen[0]["link"], seen[1]["link"]) == (None, "/")
+    body = {"until": seen[1]["created_at"]}
+    assert client.post(f"{NOTIFICATIONS}/read-all", json=body).status_code == 403
+    res = client.post(f"{NOTIFICATIONS}/read-all", json=body, headers={"X-CSRF-Token": csrf})
+    assert res.status_code == 204
+    assert client.get(NOTIFICATIONS).json()["unread"] == 1
+    db.expire_all()
+    assert (new.read_at, theirs.read_at) == (None, None)

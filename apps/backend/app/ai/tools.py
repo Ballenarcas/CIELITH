@@ -20,15 +20,14 @@ import uuid
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
-from datetime import UTC, date, timedelta, tzinfo
-from typing import Annotated, Any, NamedTuple, Self, get_args
+from datetime import date, datetime, timedelta, tzinfo
+from typing import Any, NamedTuple, Self, get_args
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
     NaiveDatetime,
-    StringConstraints,
     ValidationError,
     field_validator,
     model_validator,
@@ -53,6 +52,7 @@ from app.modules.memories.schemas import Content
 from app.modules.reminders import service as reminders
 from app.modules.reminders.errors import ReminderNotFoundError
 from app.modules.reminders.models import TEXT_MAX_LENGTH, Reminder
+from app.modules.reminders.schemas import ReminderText
 from app.modules.tasks import service as tasks
 from app.modules.tasks.errors import TaskNotFoundError
 from app.modules.tasks.models import Task, TaskPriority, TaskStatus
@@ -246,9 +246,7 @@ class ListRemindersArgs(BaseModel):
 
 class CreateReminderArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    text: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=TEXT_MAX_LENGTH)
-    ]
+    text: ReminderText
     at: NaiveDatetime | None = None
     in_minutes: int | None = Field(default=None, ge=1, le=366 * 24 * 60)
 
@@ -373,11 +371,10 @@ def _list_reminders(db: Session, user: User, args: ListRemindersArgs) -> str:
 def _create_reminder(db: Session, user: User, args: CreateReminderArgs) -> _Change:
     zone, _ = user_zone(get_settings_for(db, user.id).timezone)
     now = utcnow()
+    remind_at: datetime | None = now + timedelta(minutes=args.in_minutes or 0)
     if args.at is not None:
-        remind_at = args.at.replace(tzinfo=zone).astimezone(UTC)
-    else:
-        remind_at = now + timedelta(minutes=args.in_minutes or 0)
-    if remind_at <= now:
+        remind_at = reminders.due_at(args.at, zone, now)
+    if remind_at is None:
         # The prompt has the day but not the time, so this is where the model learns it.
         raise _ToolError(f"That time has passed: it is {now.astimezone(zone):%Y-%m-%dT%H:%M} now.")
     reminder = reminders.create_reminder(db, user, text=args.text, remind_at=remind_at)
@@ -881,6 +878,23 @@ def _target_label(db: Session, user: User, args: BaseModel, entity: str) -> str 
     return actions.label(entity, shown)
 
 
+def approval_out(db: Session, user: User, approval: Approval) -> ApprovalOut:
+    """With what the item has now, so the owner sees what an update takes the place of."""
+    out = approvals.to_out(approval)
+    if out.status != "pending" or approval.tool not in ("update_task", "update_memory"):
+        return out
+    item_id = uuid.UUID(approval.args["id"])
+    try:
+        if approval.tool == "update_task":
+            now = tasks.snapshot_task(tasks.get_task(db, user, item_id))
+        else:
+            now = memories.snapshot_memory(memories.get_memory(db, user, item_id))
+    except (TaskNotFoundError, MemoryNotFoundError):
+        return out
+    before = {key: now.get(key) for key in approval.args if key != "id"}
+    return out.model_copy(update={"before": before})
+
+
 def _run_write(
     db: Session,
     user: User,
@@ -1031,7 +1045,7 @@ def run_tools(
             db.rollback()  # lookups only: nothing a read may have flushed is kept
             return RoundOutcome(tuple(results), (), (), done.provenance)
         made = tuple(actions.to_out(a) for a in done.actions)
-        waiting = tuple(approvals.to_out(a) for a in done.approvals)
+        waiting = tuple(approval_out(db, user, a) for a in done.approvals if user)
         try:
             db.commit()
         except Exception as exc:

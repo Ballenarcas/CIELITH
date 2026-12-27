@@ -25,5 +25,7 @@
     <string name="notice_mail">An email needs a reply</string>
     <string name="notice_approval">A change waits for your approval</string>
     <string name="notice_briefing">Your day is ready</string>
+    <string name="notice_event">An event is about to start</string>
+    <string name="notice_problem">Something in CIELITH needs you</string>
     <string name="notice_other">Something waits for you</string>
 </resources>

@@ -1,5 +1,5 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 from typing import Any
 
 from sqlalchemy import func, select
@@ -10,7 +10,7 @@ from app.modules.events.models import Job
 from app.modules.events.service import enqueue
 from app.modules.notifications.service import notify
 from app.modules.push import service as push
-from app.modules.reminders.errors import ReminderNotFoundError
+from app.modules.reminders.errors import ReminderInPastError, ReminderNotFoundError
 from app.modules.reminders.models import Reminder
 from app.modules.users.models import User
 from app.modules.users.service import get_settings_for, scope_to_owner
@@ -39,6 +39,21 @@ def get_reminder(db: Session, user: User, reminder_id: uuid.UUID) -> Reminder:
     return reminder
 
 
+def due_at(local: datetime, zone: tzinfo, now: datetime) -> datetime | None:
+    """The instant of a local time, or None if it has passed.
+
+    An hour that is repeated when the clocks go back is its second time once the first passed.
+    """
+    for fold in (0, 1):
+        try:
+            due = local.replace(tzinfo=zone, fold=fold).astimezone(UTC)
+        except OverflowError:  # the first or the last hours that a date can hold
+            return None
+        if due > now:
+            return due
+    return None
+
+
 def _schedule(db: Session, user: User, reminder: Reminder) -> Reminder:
     db.add(reminder)
     db.flush()
@@ -55,6 +70,15 @@ def _schedule(db: Session, user: User, reminder: Reminder) -> Reminder:
 
 def create_reminder(db: Session, user: User, *, text: str, remind_at: datetime) -> Reminder:
     return _schedule(db, user, Reminder(user_id=user.id, text=text, remind_at=remind_at))
+
+
+def create_at(db: Session, user: User, *, text: str, local: datetime) -> Reminder:
+    """At a local time in the user's time zone."""
+    zone, _ = user_zone(get_settings_for(db, user.id).timezone)
+    due = due_at(local, zone, utcnow())
+    if due is None:
+        raise ReminderInPastError()
+    return create_reminder(db, user, text=text, remind_at=due)
 
 
 def delete_reminder(db: Session, user: User, reminder_id: uuid.UUID) -> None:
@@ -76,7 +100,7 @@ def deliver(db: Session, job: Job) -> None:
     if reminder is None or reminder.notified_at is not None:
         return
     reminder.notified_at = utcnow()
-    notify(db, reminder.user_id, kind=JOB_KIND, text=reminder.text)
+    notify(db, reminder.user_id, kind=JOB_KIND, text=reminder.text, link="/")
     push.announce(db, reminder.user_id, "reminder")
 
 

@@ -50,6 +50,12 @@ class Mailbox(Base):
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # `auth` or `connection`; null after a check that worked.
     last_error: Mapped[str | None] = mapped_column(String(32), default=None)
+    # Why new email is not being sorted, since when, and whether the owner was told. Null: it is.
+    sorting_error: Mapped[str | None] = mapped_column(String(32), default=None)
+    sorting_error_since: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    sorting_error_told: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # The address replies leave from; null if sending is not set up.
     send_from: Mapped[str | None] = mapped_column(Text, default=None)
     # The older email the owner asked for, in days; null once it is done. See ADR 0015.
@@ -103,11 +109,16 @@ class Email(Base):
     # Written by a model that read a stranger's text, so as untrusted as that text.
     summary: Mapped[str | None] = mapped_column(String(SUMMARY_MAX_LENGTH), default=None)
     triage_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # CIELITH already proposed a draft, or could not: it does not insist.
+    draft_tried: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Draft(Base):
-    """The reply the owner is preparing. One for each email; sending it needs their approval."""
+    """The reply the owner is preparing. One for each email; sending it needs their approval.
+
+    It is erased with the text of the email: it can quote it. See `service.TEXT_KEPT`.
+    """
 
     __tablename__ = "email_drafts"
     __table_args__ = (UniqueConstraint("email_id"),)
@@ -116,6 +127,8 @@ class Draft(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"))
     email_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("emails.id", ondelete="CASCADE"))
     text: Mapped[str] = mapped_column(Text)
+    # CIELITH wrote it without being asked, and the owner has not changed it.
+    proposed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )

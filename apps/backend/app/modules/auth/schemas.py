@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.modules.users.passwords import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
 from app.modules.users.schemas import UserOut, UserSettingsOut
@@ -28,6 +28,12 @@ class RegisterRequest(BaseModel):
         if not value:
             raise ValueError("Display name is required.")
         return value
+
+
+class PasswordChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    current: str = Field(min_length=1, max_length=1024)
+    new: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
 
 
 class RegistrationStatus(BaseModel):

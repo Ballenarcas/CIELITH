@@ -48,7 +48,7 @@ x-ai-env: &ai-env
 
 services:
   database:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     restart: unless-stopped
     environment:
       POSTGRES_DB: cielith
@@ -70,7 +70,7 @@ services:
   # Before each update: a copy of the database, then its migrations. If either fails, the new
   # version does not start.
   backup:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     environment: *owner-env
     command:
       - sh
@@ -92,7 +92,7 @@ services:
   # Every day: a copy, restored in a database of its own to prove that it works. One for each
   # day of the week, which takes the place of the one from the week before.
   daily-backup:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     restart: unless-stopped
     init: true
     read_only: true
@@ -128,7 +128,10 @@ services:
               pause=3600
               [ "$$told" ] || psql -qc "INSERT INTO notifications (id, user_id, kind, text, created_at)
                 SELECT gen_random_uuid(), id, 'backup', 'The daily copy of the database failed. Look at the log of the daily-backup container.', now()
-                FROM users" && told=1
+                FROM users;
+                INSERT INTO jobs (id, user_id, kind, payload, run_at, created_at, updated_at)
+                SELECT gen_random_uuid(), user_id, 'push', json_build_object('device_id', id, 'kind', 'problem'), now(), now(), now()
+                FROM push_devices" && told=1
             fi
           fi
           sleep "$$pause"
@@ -197,6 +200,9 @@ services:
     environment:
       <<: *app-env
       PUSH_PRIVATE_KEY: ${PUSH_PRIVATE_KEY:-}
+      # It tells the owner about an event that is about to start.
+      CALENDAR_ICS_URL: ${CALENDAR_ICS_URL:-}
+      CALENDAR_ICS_USER_EMAIL: ${CALENDAR_ICS_USER_EMAIL:-}
 
   # The owner's inbox: the only service that gets its password. Off until MAIL_REPLICAS=1.
   mail:

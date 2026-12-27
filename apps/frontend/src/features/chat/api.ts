@@ -138,6 +138,8 @@ const approvalSchema = z.object({
   provenance: z.string(),
   label: z.string().nullable(),
   args: z.record(z.string(), z.unknown()),
+  // What the item has now in each of those values, while a change of it waits.
+  before: z.record(z.string(), z.unknown()).nullable(),
   args_hash: z.string(),
   status: z.enum(['pending', 'approved', 'denied', 'expired', 'failed']),
   created_at: isoDateTime,

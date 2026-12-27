@@ -20,6 +20,8 @@ object Notices {
         "mail" -> R.string.notice_mail
         "approval" -> R.string.notice_approval
         "briefing" -> R.string.notice_briefing
+        "event" -> R.string.notice_event
+        "problem" -> R.string.notice_problem
         else -> R.string.notice_other
     }
 

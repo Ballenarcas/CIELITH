@@ -6,6 +6,7 @@ import type { Action, Approval, Conversation, Message } from '@/features/chat/ap
 import type { EmailDetail, MailStatus, Reply } from '@/features/mail/api'
 import type { Memory } from '@/features/memory/api'
 import type { Notification } from '@/features/notifications/api'
+import type { Reminder } from '@/features/reminders/api'
 import type { Task } from '@/features/tasks/api'
 
 export const AUTH = {
@@ -16,6 +17,7 @@ export const AUTH = {
     quiet_start: null as string | null,
     quiet_end: null as string | null,
     briefing_at: null as string | null,
+    event_notice_minutes: 15 as number | null,
   },
   csrf_token: 'csrf-1',
 }
@@ -51,6 +53,7 @@ export function notification(overrides: Partial<Notification> = {}): Notificatio
     id: crypto.randomUUID(),
     kind: 'reminder',
     text: 'Stretch',
+    link: null,
     created_at: STAMP.created_at,
     read_at: null,
     ...overrides,
@@ -106,6 +109,7 @@ export function chatApproval(overrides: Partial<Approval> & { conversation_id: s
     provenance: 'owner',
     label: 'Buy milk',
     args: { id: crypto.randomUUID() },
+    before: null,
     args_hash: 'a'.repeat(64),
     status: 'pending',
     created_at: new Date().toISOString(),
@@ -244,6 +248,7 @@ export function aiSettings(overrides: Partial<AiSettings> = {}): AiSettings {
     background_model: null,
     writer_provider: null,
     writer_model: null,
+    auto_draft: false,
     talk_provider: null,
     talk_model: null,
     background_daily_eur: 0.1,
@@ -339,6 +344,7 @@ interface Seed {
   tasks?: Task[]
   memories?: Memory[]
   notifications?: Notification[]
+  reminders?: Reminder[]
   conversations?: Conversation[]
   messages?: Message[]
   actions?: Action[]
@@ -399,6 +405,7 @@ export function fakeApi(
     tasks: [...(seed.tasks ?? [])],
     memories: [...(seed.memories ?? [])],
     notifications: [...(seed.notifications ?? [])],
+    reminders: [...(seed.reminders ?? [])],
     conversations: [...(seed.conversations ?? [])],
     messages: [...(seed.messages ?? [])],
     actions: [...(seed.actions ?? [])],
@@ -410,6 +417,7 @@ export function fakeApi(
       set_up: false,
       checked_at: null,
       last_error: null,
+      sorting_error: null,
       stopped: false,
       importing: false,
       import_count: null,
@@ -481,6 +489,7 @@ export function fakeApi(
       const { text, instructions } = body as { text?: string; instructions?: string }
       found.draft = {
         text: text?.trim() ?? `Written: ${instructions}`,
+        proposed: false,
         updated_at: STAMP.updated_at,
       }
       return json(found.draft)
@@ -714,6 +723,30 @@ export function fakeApi(
       )
       return Promise.resolve(new Response(null, { status: 204 }))
     }
+    if (call.path === '/notifications/read-all') {
+      const { until } = call.body as { until: string }
+      db.notifications = db.notifications.map((n) =>
+        n.created_at <= until ? { ...n, read_at: n.read_at ?? STAMP.updated_at } : n,
+      )
+      return Promise.resolve(new Response(null, { status: 204 }))
+    }
+    if (call.path.startsWith('/reminders')) {
+      const id = call.path.split('/')[2]
+      if (call.method === 'POST') {
+        const { text, at } = call.body as { text: string; at: string }
+        const created = { id: crypto.randomUUID(), text, remind_at: `${at}:00Z` }
+        db.reminders.push(created)
+        return Promise.resolve(json(created, 201))
+      }
+      if (call.method === 'DELETE') {
+        db.reminders = db.reminders.filter((r) => r.id !== id)
+        return Promise.resolve(new Response(null, { status: 204 }))
+      }
+      return Promise.resolve(page(db.reminders, url))
+    }
+    if (call.path === '/auth/password' || call.path === '/auth/sign-out-others') {
+      return Promise.resolve(new Response(null, { status: 204 }))
+    }
     if (call.path === '/notifications') {
       const items = db.notifications
       const unread = items.filter((n) => n.read_at === null).length
@@ -778,6 +811,7 @@ export function fakeApi(
           ...(background_model !== undefined && { background_model }),
           ...(writer_provider !== undefined && { writer_provider }),
           ...(writer_model !== undefined && { writer_model }),
+          ...(changes.auto_draft !== undefined && { auto_draft: changes.auto_draft }),
           ...(changes.talk_provider !== undefined && { talk_provider: changes.talk_provider }),
           ...(changes.talk_model !== undefined && { talk_model: changes.talk_model }),
           ...(background_daily_eur !== undefined && { background_daily_eur }),

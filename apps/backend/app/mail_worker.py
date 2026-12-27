@@ -19,6 +19,7 @@ from typing import Literal
 
 from app.ai.background import BackgroundModel
 from app.ai.mail_triage import sort_new
+from app.ai.mail_writer import propose_drafts
 from app.ai.providers.registry import ProviderRegistry
 from app.api.deps import get_catalog
 from app.core.config import Settings, get_settings
@@ -86,9 +87,10 @@ def sort_once(
     model: BackgroundModel,
     stopping: Callable[[], bool],
 ) -> None:
-    """Never raises, like `check_once`: what is left is sorted after the next check."""
+    """Then the drafts. Never raises, like `check_once`: what is left waits for the next check."""
     try:
         sort_new(open_session, model, settings.mail_user_email, stopping)
+        propose_drafts(open_session, model, settings.mail_user_email, stopping)
     except Exception as failure:
         _log("sorting", failure)
 

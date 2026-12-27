@@ -61,6 +61,7 @@ from app.ai.providers.base import (
     Usage,
 )
 from app.ai.providers.registry import ProviderRegistry
+from app.ai.providers.transport import longest_call_seconds
 from app.ai.schemas import UsageOut
 from app.ai.settings_service import get_ai_settings
 from app.ai.tools import (
@@ -154,7 +155,8 @@ active_turns = _ActiveTurns()
 
 def longest_turn_seconds(config: Settings) -> float:
     """After this, a turn that is still open was lost, not slow."""
-    return config.ai_request_timeout_seconds * 2 + 60
+    calls = MAX_TOOL_ROUNDS + 1
+    return calls * longest_call_seconds(config.ai_request_timeout_seconds) + 60
 
 
 # --- prepare ------------------------------------------------------------------------
@@ -317,13 +319,17 @@ class _Call:
     reached: bool = False  # the provider was contacted
     text: str = ""
     completed: Completed | None = None
+    timed_out: bool = False
     duration_ms: int = 0
 
 
-def _usage_of(call: _Call, status: str) -> tuple[Usage | None, str]:
+def _usage_of(call: _Call, status: str, max_output_tokens: int) -> tuple[Usage | None, str]:
     """What to record for one call, and whether the numbers are `provider` or `estimated`."""
     if call.completed is not None and call.completed.usage is not None:
         return call.completed.usage, "provider"
+    if call.timed_out:
+        # It may have been billed, with all that it thought and we never saw.
+        return Usage(call.estimated_input_tokens, max_output_tokens), "estimated"
     if not call.reached or (status == "error" and not call.text):
         # The provider was never reached, or failed before producing anything:
         # there is nothing to account for.
@@ -378,6 +384,9 @@ async def _call_model(turn: PreparedTurn, state: TurnState) -> AsyncGenerator[Ev
                 yield "content_delta", {"text": event.text}
             else:
                 call.completed = event
+    except ProviderError as error:
+        call.timed_out = error.kind == "timeout"
+        raise
     finally:
         call.duration_ms = int((time.monotonic() - started) * 1000)
 
@@ -481,7 +490,7 @@ def _finalize(
         for index, call in enumerate(calls):
             # Calls before the last one ended by asking for tools: they completed.
             call_status = status if index == len(calls) - 1 else "completed"
-            usage, source = _usage_of(call, call_status)
+            usage, source = _usage_of(call, call_status, turn.request.max_output_tokens)
             if usage is None:
                 continue
             records.append(

@@ -35,6 +35,7 @@ def test_login_success_sets_cookie_and_hides_secrets(client: TestClient, user: U
         "quiet_start": None,
         "quiet_end": None,
         "briefing_at": None,
+        "event_notice_minutes": 15,
     }
     assert body["csrf_token"]
     assert "password" not in res.text
@@ -149,3 +150,67 @@ def test_production_cookie_is_secure_and_host_prefixed(
 def test_production_rejects_insecure_cookie_setting() -> None:
     with pytest.raises(ValueError, match="SESSION_COOKIE_SECURE"):
         Settings(environment="production", session_cookie_secure=False, _env_file=None)
+
+
+# --- a lost device ---------------------------------------------------------------------------
+
+NEW = PASSWORD + " and more"
+
+
+@pytest.fixture
+def phone(client: TestClient, user: User) -> TestClient:
+    """Another device of the owner."""
+    other = TestClient(client.app, headers={"Origin": ORIGIN})
+    login(other)
+    return other
+
+
+def test_signing_out_the_other_devices_keeps_only_this_one(
+    client: TestClient, csrf: str, phone: TestClient, other_user: User, db: Session
+) -> None:
+    theirs = UserSession(
+        user_id=other_user.id,
+        token_hash="theirs",
+        csrf_token="x",
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+    db.add(theirs)
+    db.commit()
+    url = "/api/v1/auth/sign-out-others"
+    assert client.post(url).status_code == 403  # without the CSRF token
+    assert client.post(url, headers={"X-CSRF-Token": csrf}).status_code == 204
+    assert (client.get(ME).status_code, phone.get(ME).status_code) == (200, 401)
+    db.expire_all()
+    assert theirs.revoked_at is None
+
+
+def test_the_password_changes_and_the_other_devices_sign_out(
+    client: TestClient, csrf: str, phone: TestClient
+) -> None:
+    res = client.post(
+        "/api/v1/auth/password",
+        json={"current": PASSWORD, "new": NEW},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert res.status_code == 204, res.text
+    assert (client.get(ME).status_code, phone.get(ME).status_code) == (200, 401)
+    old = {"email": EMAIL, "password": PASSWORD}
+    assert phone.post(LOGIN, json=old).status_code == 401
+    login(phone, NEW)
+
+
+def test_a_wrong_current_password_changes_nothing_and_is_limited(
+    client: TestClient, csrf: str, phone: TestClient
+) -> None:
+    def change(current: str, new: str = NEW) -> tuple[int, str]:
+        body = {"current": current, "new": new}
+        headers = {"X-CSRF-Token": csrf}
+        res = client.post("/api/v1/auth/password", json=body, headers=headers)
+        return res.status_code, res.json()["error"]["code"]
+
+    assert change(PASSWORD, "short") == (422, "validation_error")
+    # Not a 401: the page would take it for the end of the session.
+    assert [change("wrong") for _ in range(5)] == [(422, "wrong_password")] * 5
+    assert change(PASSWORD) == (429, "rate_limited")
+    assert phone.get(ME).status_code == 200
+    login(client)  # the old one still works

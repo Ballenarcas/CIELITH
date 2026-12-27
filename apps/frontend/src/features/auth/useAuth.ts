@@ -3,13 +3,16 @@ import { useEffect } from 'react'
 
 import { setUnauthorizedHandler } from '@/api/client'
 import { forgetPushAddress } from '@/features/notifications/push'
+import { clearDrafts } from '@/lib/drafts'
 
 import {
+  changePassword,
   fetchMe,
   fetchRegistrationOpen,
   login,
   logout,
   registerAccount,
+  signOutOthers,
   updateUserSettings,
   type AuthState,
 } from './api'
@@ -17,8 +20,18 @@ import {
 export const ME_KEY = ['auth', 'me'] as const
 export const EXPIRED_KEY = ['auth', 'expired'] as const
 
+/** Whose session ended by itself. Not in the query cache, which forgets it after 5 minutes. */
+let lastUser: string | null = null
+
 export function useCurrentUser() {
-  return useQuery({ queryKey: ME_KEY, queryFn: fetchMe, staleTime: 60_000, retry: false })
+  return useQuery({
+    queryKey: ME_KEY,
+    queryFn: fetchMe,
+    staleTime: 60_000,
+    retry: false,
+    // The settings may have been changed on another device.
+    refetchOnWindowFocus: true,
+  })
 }
 
 export function useSessionExpired(): boolean {
@@ -41,7 +54,9 @@ export function useSessionExpiryHandler(): void {
 }
 
 function markExpired(client: QueryClient): void {
-  if (client.getQueryData<AuthState | null>(ME_KEY)) {
+  const state = client.getQueryData<AuthState | null>(ME_KEY)
+  if (state) {
+    lastUser = state.user.id
     client.setQueryData(EXPIRED_KEY, true)
     client.setQueryData(ME_KEY, null)
   }
@@ -57,11 +72,19 @@ export function useRegistrationOpen(): boolean {
   return data ?? false
 }
 
+/** Drop everything of the previous user, except the state of the session itself. */
+function forgetUser(client: QueryClient): void {
+  client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'auth' })
+  clearDrafts()
+}
+
 function useStartSession<T>(mutationFn: (input: T) => Promise<AuthState>) {
   const client = useQueryClient()
   return useMutation({
     mutationFn,
     onSuccess: (state) => {
+      if (lastUser !== null && lastUser !== state.user.id) forgetUser(client)
+      lastUser = null
       client.setQueryData(EXPIRED_KEY, false)
       client.setQueryData(ME_KEY, state)
     },
@@ -85,14 +108,17 @@ export function useUpdateUserSettings() {
   })
 }
 
+export const useChangePassword = () => useMutation({ mutationFn: changePassword })
+
+export const useSignOutOthers = () => useMutation({ mutationFn: signOutOthers })
+
 export function useLogout() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: logout,
     onSuccess: forgetPushAddress,
     onSettled: () => {
-      // Drop everything cached for the previous user, except auth state itself.
-      client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'auth' })
+      forgetUser(client)
       client.setQueryData(EXPIRED_KEY, false)
       client.setQueryData(ME_KEY, null)
     },

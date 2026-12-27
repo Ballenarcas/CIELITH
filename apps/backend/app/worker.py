@@ -14,8 +14,8 @@ from contextlib import AbstractContextManager, contextmanager
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.ai import approvals
-from app.core.config import get_settings
+from app.ai import approvals, calendar_notices
+from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.database.session import get_session_opener
 from app.demo import EVENT_KIND, show_event
@@ -41,6 +41,7 @@ HANDLERS: dict[str, Handler] = {
     approvals.JOB_KIND: approvals.announce_waiting,
     push.JOB_KIND: push.deliver,
     briefing.JOB_KIND: briefing.deliver,
+    calendar_notices.JOB_KIND: calendar_notices.deliver,
     EVENT_KIND: show_event,  # only the demo creates these
 }
 
@@ -135,18 +136,25 @@ def run(
             time.sleep(POLL_SECONDS)
 
 
+def _keep_looking(open_session: SessionOpener, config: Settings, stop: threading.Event) -> None:
+    """In its own thread, so a slow calendar never delays a reminder."""
+    while not stop.is_set():
+        stop.wait(calendar_notices.look(open_session, config))
+
+
 def main() -> None:
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_json)
-    stopping = False
-
-    def stop(*_: object) -> None:
-        nonlocal stopping
-        stopping = True
-
-    signal.signal(signal.SIGTERM, stop)
+    stopping = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stopping.set())
+    open_session = get_session_opener()
+    if settings.calendar_ics_url:
+        # A daemon: a download that is under way must not hold the end of the process.
+        threading.Thread(
+            target=_keep_looking, args=(open_session, settings, stopping), daemon=True
+        ).start()
     logger.info("Worker started")
-    run(get_session_opener(), HANDLERS, lambda: stopping)
+    run(open_session, HANDLERS, stopping.is_set)
     logger.info("Worker stopped")
 
 

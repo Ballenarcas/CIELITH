@@ -195,10 +195,13 @@ def _now() -> float:
     return asyncio.get_running_loop().time()
 
 
+def longest_call_seconds(read_timeout: float) -> float:
+    """`read_timeout` is for each read. The whole call, retries included, can take twice that."""
+    return 2 * read_timeout
+
+
 def _deadline(read_timeout: float) -> float:
-    """`read_timeout` is for each read. The whole call, retries included, can take twice that,
-    which is also how long the chat keeps its cost reserved (`longest_turn_seconds`)."""
-    return _now() + 2 * read_timeout
+    return _now() + longest_call_seconds(read_timeout)
 
 
 def _kind_of(status: int) -> ErrorKind:

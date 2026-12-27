@@ -27,6 +27,7 @@ from app.modules.auth.models import UserSession
 from app.modules.auth.service import revoke_all_sessions
 from app.modules.conversations import service as conversations
 from app.modules.events.models import Job
+from app.modules.events.service import enqueue
 from app.modules.notifications.models import Notification
 from app.modules.push import service as push
 from app.modules.push import webpush
@@ -490,3 +491,42 @@ def test_the_windows_app_asks_which_ones_wait(
     assert waiting() == []
     client.cookies.clear()
     assert client.get("/api/v1/ai/approvals/waiting").status_code == 401
+
+
+# --- problems --------------------------------------------------------------------------------
+
+
+def test_a_job_that_is_given_up_reaches_the_devices(
+    db: Session, user: User, device: PushDevice, service: Service
+) -> None:
+    broken = enqueue(db, user, kind=reminders.JOB_KIND)  # without a reminder it fails
+    broken.max_attempts = 1
+    work(db)
+    assert [kind for _, kind, _ in service.sent] == ["problem"]
+    assert db.scalars(select(Notification.kind)).all() == ["job_failed"]
+
+
+def test_a_problem_waits_for_the_end_of_the_quiet_hours_and_the_bell_does_not(
+    db: Session, user: User, device: PushDevice, service: Service
+) -> None:
+    settings, now = get_settings_for(db, user.id), utcnow()
+    settings.timezone = "UTC"
+    settings.quiet_start = (now - timedelta(hours=1)).time()
+    settings.quiet_end = (now + timedelta(hours=1)).time()
+    push.report_problem(db, user.id, kind="mail", text="Broken", link="/mail")
+    work(db)
+    assert service.sent == []
+    assert db.scalars(select(Notification.link)).all() == ["/mail"]
+
+
+def test_a_device_without_a_session_still_gets_notices_until_the_others_are_signed_out(
+    db: Session, user: User, client: TestClient, csrf: str, device: PushDevice, service: Service
+) -> None:
+    """What the purge of an expired session leaves (its foreign key is SET NULL)."""
+    device.session_id = None
+    remind(db, user)
+    work(db)
+    assert [kind for _, kind, _ in service.sent] == ["reminder"]
+    res = client.post("/api/v1/auth/sign-out-others", headers={"X-CSRF-Token": csrf})
+    assert res.status_code == 204
+    assert devices(db) == []

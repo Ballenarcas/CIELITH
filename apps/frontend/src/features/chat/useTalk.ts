@@ -23,7 +23,8 @@ export function useTalk(maxSeconds: number, { ask, cancel }: Asked) {
   const end = useCallback(() => talk.current?.end(), [])
   useEffect(() => end, [end])
 
-  const start = () => {
+  const start = useCallback(() => {
+    if (talk.current) return
     setError(null)
     setNoVoice(false)
     talk.current = startTalk({
@@ -39,7 +40,7 @@ export function useTalk(maxSeconds: number, { ask, cancel }: Asked) {
         setError(problem)
       },
     })
-  }
+  }, [client, maxSeconds])
 
   return { phase, error, noVoice, start, end }
 }

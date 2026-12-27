@@ -39,6 +39,8 @@ from app.database.access import APP_ROLE
 from app.database.session import get_engine, get_session_opener
 from app.modules.audit import service as audit
 from app.modules.audit.models import AuditEntry
+from app.modules.auth.models import UserSession
+from app.modules.auth.service import login
 from app.modules.conversations import service as conversations
 from app.modules.conversations.models import Conversation
 from app.modules.events import queue
@@ -50,6 +52,7 @@ from app.modules.mail.errors import FilesTooLargeError, ReplyInProgressError
 from app.modules.mail.imap import Fetched
 from app.modules.mail.models import Draft, DraftFile, Email, Mailbox, Reply
 from app.modules.notifications.service import list_notifications, mark_read
+from app.modules.push.models import PushDevice
 from app.modules.reminders.service import (
     create_reminder,
     delete_reminder,
@@ -1027,3 +1030,26 @@ def test_the_role_of_the_application_can_only_add_to_the_audit_log(
         ):
             db.execute(text(statement))
     engine.dispose()
+
+
+def test_a_device_keeps_its_notices_when_its_expired_session_is_purged(pg: None) -> None:
+    with Session(get_engine()) as db:
+        user = create_initial_user(db, email="a@example.com", password=PASSWORD, display_name="A")
+        old = utcnow() - timedelta(days=30)
+        session = UserSession(user_id=user.id, token_hash="old", csrf_token="x", expires_at=old)
+        db.add(session)
+        db.flush()
+        device = {"endpoint": "https://push.example.com/1", "p256dh": "k", "auth": "a"}
+        db.add(PushDevice(user_id=user.id, session_id=session.id, **device))
+        db.commit()
+        session_id = session.id
+        login(
+            db,
+            email="a@example.com",
+            password=PASSWORD,
+            client_ip="127.0.0.1",
+            settings=get_settings(),
+        )
+        db.commit()
+        assert db.get(UserSession, session_id, populate_existing=True) is None
+        assert db.scalars(select(PushDevice.session_id)).all() == [None]

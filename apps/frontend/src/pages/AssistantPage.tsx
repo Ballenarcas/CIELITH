@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FocusEvent, type FormEvent } from 'react'
-import { Link, NavLink, useNavigate, useParams } from 'react-router-dom'
+import { Link, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
 import { Button, buttonVariants } from '@/components/ui/Button'
@@ -20,13 +20,14 @@ import { useCurrentUser } from '@/features/auth/useAuth'
 import { ActionCards } from '@/features/chat/ActionCards'
 import type { Conversation } from '@/features/chat/api'
 import { Composer } from '@/features/chat/Composer'
+import { canRecord } from '@/features/chat/microphone'
 import { MessageBubble } from '@/features/chat/MessageBubble'
 import { TalkPanel } from '@/features/chat/TalkPanel'
 import { SaveToMemoryButton } from '@/features/memory/SaveToMemoryButton'
 import {
   useActions,
   useApprovals,
-  useChatStream,
+  useChat,
   useConversations,
   useCreateConversation,
   useDeleteConversation,
@@ -34,10 +35,13 @@ import {
   useRenameConversation,
 } from '@/features/chat/useChat'
 import { useTalk } from '@/features/chat/useTalk'
+import { restoreDraft } from '@/lib/drafts'
 import { cn } from '@/lib/utils'
 
 const iconButton =
   'grid size-8 shrink-0 place-items-center rounded-md text-subtle transition-colors hover:bg-white/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none'
+
+const draftKey = (conversationId: string | undefined) => `chat:${conversationId ?? 'new'}`
 
 export function AssistantPage() {
   // `/assistant` lists conversations (on small screens), `/assistant/new` starts one.
@@ -53,11 +57,14 @@ export function AssistantPage() {
   const create = useCreateConversation()
   const rename = useRenameConversation()
   const remove = useDeleteConversation()
-  const chat = useChatStream()
+  const chat = useChat()
+  const wantsToTalk = (useLocation().state as { talk?: true } | null)?.talk
   const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null)
 
   const current = conversations.data?.find((c) => c.id === conversationId)
   const streamingHere = chat.conversationId === conversationId && conversationId !== undefined
+  const busyElsewhere = chat.isStreaming && !streamingHere
+  const error = streamingHere ? chat.error : null
   const provider = settings.data?.providers.find((p) => p.id === settings.data.provider)
   const model = provider?.models.find((m) => m.id === settings.data?.model)
   const budget = usage.data
@@ -130,18 +137,21 @@ export function AssistantPage() {
     content: string,
     options?: Parameters<typeof chat.send>[2],
   ): Promise<boolean> => {
-    chat.dismissError()
     let id = conversationId
     if (!id) {
       try {
         id = (await create.mutateAsync()).id
       } catch {
+        if (!options) restoreDraft(draftKey(undefined), content)
         return false
       }
       talking.current = id
       void navigate(`/assistant/${id}`, { replace: true })
     }
-    return chat.send(id, content, options)
+    const sent = await chat.send(id, content, options)
+    // In the conversation it was for: the owner may be in another page by now.
+    if (!sent && !options) restoreDraft(draftKey(id), content)
+    return sent
   }
 
   const dictationSeconds =
@@ -152,6 +162,14 @@ export function AssistantPage() {
     ask: (text, onText) => send(text, { spoken: true, onText }),
     cancel: chat.stop,
   })
+  const startTalk = talk.start
+  const canTalk = dictationSeconds !== undefined && canRecord() && !disabledReason
+  useEffect(() => {
+    // From the button of the home page. Only once: going back here must not listen again.
+    if (!wantsToTalk || !canTalk) return
+    void navigate('.', { replace: true, state: null })
+    startTalk()
+  }, [wantsToTalk, canTalk, navigate, startTalk])
   const endTalk = talk.end
   useEffect(() => {
     if (talking.current !== conversationId) endTalk()
@@ -359,33 +377,47 @@ export function AssistantPage() {
           )}
         </div>
 
-        {streamingHere && chat.error && (
+        {create.isError && !conversationId && (
+          <p role="alert" className="mb-1 text-sm text-danger">
+            The conversation could not be started. Try again.
+          </p>
+        )}
+        {error && (
           <div
             role="alert"
             className="mb-1 flex flex-wrap items-center gap-3 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger"
           >
             <AlertTriangle className="size-4 shrink-0" aria-hidden />
-            <span className="min-w-0 flex-1">{chat.error.message}</span>
-            {chat.error.canRetry && conversationId && (
+            <span className="min-w-0 flex-1">{error.message}</span>
+            {error.canRetry && conversationId && (
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={switchModel.isPending}
+                disabled={switchModel.isPending || chat.isStreaming}
                 onClick={() => void chat.send(conversationId, null)}
               >
                 Retry
               </Button>
             )}
-            {(chat.error.code === 'budget_exceeded' ||
-              chat.error.code === 'model_not_verified' ||
-              chat.error.code === 'output_limit') && (
+            {(error.code === 'budget_exceeded' ||
+              error.code === 'model_not_verified' ||
+              error.code === 'output_limit') && (
               <Link to="/settings" className={buttonVariants({ variant: 'secondary', size: 'sm' })}>
                 Open settings
               </Link>
             )}
           </div>
         )}
-        {!chat.error && disabledReason && (
+        {busyElsewhere && (
+          <p role="status" className="mb-1 text-sm text-muted">
+            It is still answering in{' '}
+            <Link to={`/assistant/${chat.conversationId}`} className="underline underline-offset-2">
+              another conversation
+            </Link>
+            . You can send this when it ends.
+          </p>
+        )}
+        {!error && disabledReason && (
           <p role="status" className="mb-1 text-sm text-warning">
             {disabledReason}.{' '}
             <Link to="/settings" className="underline underline-offset-2">
@@ -393,7 +425,7 @@ export function AssistantPage() {
             </Link>
           </p>
         )}
-        {!chat.error && !disabledReason && lastWarning !== undefined && budget && (
+        {!error && !disabledReason && lastWarning !== undefined && budget && (
           <p role="status" className="mb-1 text-xs text-warning">
             {Math.round(budget.percent)}% of this month's AI budget is used (
             {formatEur(budget.remaining_eur, locale)} left).
@@ -415,9 +447,11 @@ export function AssistantPage() {
         <div className={cn(talk.phase && 'hidden')}>
           <Composer
             key={conversationId ?? 'new'}
-            onSend={send}
+            draftKey={draftKey(conversationId)}
+            onSend={(content) => void send(content)}
             onStop={chat.stop}
-            isStreaming={chat.isStreaming}
+            isStreaming={streamingHere && chat.isStreaming}
+            busyElsewhere={busyElsewhere}
             // A message must not leave with the previous choice while the change is being saved.
             disabledReason={switchModel.isPending ? 'Saving your choice…' : disabledReason}
             autoFocus

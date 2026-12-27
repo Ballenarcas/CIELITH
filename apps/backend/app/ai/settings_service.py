@@ -30,6 +30,7 @@ _PLAIN_FIELDS = (
     "hard_limit_enabled",
     "max_output_tokens",
     "background_daily_eur",
+    "auto_draft",
     "dictation_enabled",
     "personality",
     "pronunciation",

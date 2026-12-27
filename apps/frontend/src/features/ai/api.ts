@@ -62,6 +62,8 @@ const settingsSchema = z.object({
   // Writes the drafts and looks again at unsure email; both null: the same model.
   writer_provider: z.string().nullable(),
   writer_model: z.string().nullable(),
+  // It also writes a draft before the owner asks, within the daily limit.
+  auto_draft: z.boolean(),
   // Answers when the owner talks; both null: the model of the chat.
   talk_provider: z.string().nullable(),
   talk_model: z.string().nullable(),
@@ -136,6 +138,7 @@ export interface AiSettingsChanges {
   /** Sent together; both null mean the background model. */
   writer_provider?: string | null
   writer_model?: string | null
+  auto_draft?: boolean
   /** Sent together; both null mean the model of the chat. */
   talk_provider?: string | null
   talk_model?: string | null

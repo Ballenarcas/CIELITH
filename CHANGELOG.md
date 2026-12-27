@@ -4,6 +4,42 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+It tells you when something stops working, and does more of the work before you ask.
+
+On a homelab with Portainer it installs itself, after saving a copy of the database. On your computer, pull, run `docker compose up --build -d` and then `docker compose exec backend alembic upgrade head`: there is one migration, `0033`, which adds columns and changes how a device is tied to its session. There are no new variables. The Android app has two new kinds of notification: install `cielith.apk` again to see what they are, or they only say that something waits for you.
+
+If you have a calendar, notices 15 minutes before each event are on. You can change it in Settings.
+
+### Added
+
+- A notice before each event of your calendar, 5 to 60 minutes before, in the bell and on your devices. Not for events of the whole day or during quiet hours.
+- Drafts before you ask for them: turn it on under Email in Settings, and each email that needs a reply will already have one. They say that CIELITH wrote them, never replace yours, use at most half of the daily limit and are only sent if you approve them. Off by default.
+- Reminders on the home page: write one or delete it without going through the chat.
+- Talk, a button on the home page that starts listening right away.
+- Notices in the bell open what they are about, such as the email that needs a reply, and one button marks them all as read.
+- Before you approve a change to a task or a memory, the card shows what it has now next to what it would have.
+- Account, in Settings: change your password, and sign out your other devices if you lose one. A lost device also stops getting notices.
+
+### Changed
+
+- When something stops working, your devices are told too, not only the bell: the daily copy, a background task, the password of your email, a reply that did not leave or email that cannot be sorted. It waits for the end of the quiet hours.
+- Email that could not be sorted, because of the daily limit or because the provider was down, is sorted when it can be, even days later. Before, it was forgotten after 2 days. The Email page says why it waits.
+- Drafts of replies are erased 30 days after their last change, like the text of the email.
+- The answer goes on being written when you leave the chat, and you can read or write in another conversation meanwhile.
+
+### Fixed
+
+- A device stopped getting notifications some days after its session ended, without saying so.
+- The first message of a new chat was lost if it could not be sent, and the draft of an email if the session ended while you were writing.
+- A form in Settings that had been open for a while could bring back values that you had changed on another device.
+- Spending was counted too low when a model took too long to answer: the provider may charge for it, so now the most it could cost is counted.
+- An answer that took more than 5 minutes stopped being protected against starting another at the same time, and one that was left at once blocked the chat for a while.
+- A reminder for the hour that is repeated when the clocks go back could be refused.
+
+### Security
+
+- The images that CIELITH is built on are fixed by their digest, and a robot proposes the new ones each month.
+
 ## [0.10.0] - 2026-12-26
 
 Ready to be trusted with your data: it is copied every day, and each copy is restored to check that it works.

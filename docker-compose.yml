@@ -3,7 +3,7 @@ name: cielith
 
 services:
   database:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-cielith}
@@ -86,7 +86,7 @@ services:
       start_period: 15s
     networks: [internal]
 
-  # Runs background jobs. No provider keys or calendar link: it does not use them.
+  # Runs background jobs. No provider keys: it does not use them.
   worker:
     build:
       context: ./apps/backend
@@ -95,6 +95,9 @@ services:
     restart: unless-stopped
     environment:
       PUSH_PRIVATE_KEY: ${PUSH_PRIVATE_KEY:-}
+      # It tells the owner about an event that is about to start.
+      CALENDAR_ICS_URL: ${CALENDAR_ICS_URL:-}
+      CALENDAR_ICS_USER_EMAIL: ${CALENDAR_ICS_USER_EMAIL:-}
       ENVIRONMENT: development
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       LOG_JSON: ${LOG_JSON:-false}

@@ -6,7 +6,12 @@ export const AI_SETTINGS_KEY = ['ai', 'settings'] as const
 export const AI_USAGE_KEY = ['ai', 'usage'] as const
 
 export function useAiSettings() {
-  return useQuery({ queryKey: AI_SETTINGS_KEY, queryFn: fetchAiSettings })
+  return useQuery({
+    queryKey: AI_SETTINGS_KEY,
+    queryFn: fetchAiSettings,
+    // They may have been changed on another device.
+    refetchOnWindowFocus: true,
+  })
 }
 
 export function useAiUsage() {

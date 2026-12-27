@@ -21,11 +21,17 @@ import {
   type Budget,
 } from '@/features/ai/api'
 import { useAiSettings, useAiUsage, useUpdateAiSettings } from '@/features/ai/useAi'
-import type { UserSettings } from '@/features/auth/api'
-import { useCurrentUser, useUpdateUserSettings } from '@/features/auth/useAuth'
+import { NEW_PASSWORD, type UserSettings } from '@/features/auth/api'
+import {
+  useChangePassword,
+  useCurrentUser,
+  useSignOutOthers,
+  useUpdateUserSettings,
+} from '@/features/auth/useAuth'
 import type { PushState } from '@/features/notifications/push'
 import { canRecord } from '@/features/chat/microphone'
 import { usePush, useSwitchPush } from '@/features/notifications/useNotifications'
+import { useEdited } from '@/lib/useEdited'
 import { cn } from '@/lib/utils'
 
 const ENV_VAR: Record<string, string> = {
@@ -101,18 +107,20 @@ export function SettingsPage() {
               />
             </>
           )}
+          <AccountSection />
         </div>
 
         <div className="flex min-w-0 flex-col gap-10">
           {settings.data && (
             <EmailSection
-              key={`${settings.data.background_model}-${settings.data.writer_model}-${settings.data.background_daily_eur}`}
+              key={`${settings.data.background_model}-${settings.data.writer_model}-${settings.data.background_daily_eur}-${settings.data.auto_draft}`}
               settings={settings.data}
             />
           )}
           {settings.data && <VoiceSection settings={settings.data} />}
           <PushSection />
           {auth && <BriefingSection settings={auth.settings} />}
+          {auth && <CalendarSection settings={auth.settings} />}
           {auth && <QuietHoursSection settings={auth.settings} />}
         </div>
       </div>
@@ -172,7 +180,7 @@ function PushSection() {
     <Section
       id="push-heading"
       title="Notifications on this device"
-      description="With CIELITH closed, you are told when a reminder is due, your briefing is ready, an email needs a reply or a change waits for your approval. They never say who wrote or what it says."
+      description="With CIELITH closed, you are told when a reminder is due, an event is about to start, your briefing is ready, an email needs a reply, a change waits for your approval or something stops working. They never say who wrote or what it says."
     >
       {isError ? (
         <p role="alert" className="text-sm text-danger">
@@ -211,7 +219,7 @@ function PushSection() {
 
 function PersonalitySection({ settings }: { settings: AiSettings }) {
   const update = useUpdateAiSettings()
-  const [text, setText] = useState(settings.personality)
+  const [text, setText] = useEdited(settings.personality)
   const personality = text.trim()
   const dirty = personality !== settings.personality
 
@@ -343,7 +351,7 @@ function VoiceSection({ settings }: { settings: AiSettings }) {
 
 function PronunciationForm({ settings }: { settings: AiSettings }) {
   const update = useUpdateAiSettings()
-  const [text, setText] = useState(settings.pronunciation)
+  const [text, setText] = useEdited(settings.pronunciation)
   const pronunciation = text.trim()
   const dirty = pronunciation !== settings.pronunciation
 
@@ -392,9 +400,8 @@ function PronunciationForm({ settings }: { settings: AiSettings }) {
 
 function BriefingSection({ settings }: { settings: UserSettings }) {
   const update = useUpdateUserSettings()
-  const [on, setOn] = useState(settings.briefing_at !== null)
-  const [at, setAt] = useState(settings.briefing_at ?? '08:00')
-  const briefing_at = on ? at : null
+  const [briefing_at, setAt] = useEdited(settings.briefing_at)
+  const on = briefing_at !== null
   const dirty = briefing_at !== settings.briefing_at
 
   const submit = (event: FormEvent) => {
@@ -413,7 +420,9 @@ function BriefingSection({ settings }: { settings: UserSettings }) {
           <input
             type="checkbox"
             checked={on}
-            onChange={(event) => setOn(event.target.checked)}
+            onChange={(event) =>
+              setAt(event.target.checked ? (settings.briefing_at ?? '08:00') : null)
+            }
             className="size-4 accent-[var(--color-accent)]"
           />
           Send me a briefing every day
@@ -427,7 +436,7 @@ function BriefingSection({ settings }: { settings: UserSettings }) {
               id="briefing-at"
               type="time"
               required
-              value={at}
+              value={briefing_at}
               onChange={(event) => setAt(event.target.value)}
             />
           </div>
@@ -452,15 +461,165 @@ function BriefingSection({ settings }: { settings: UserSettings }) {
   )
 }
 
+const NOTICE_MINUTES = [5, 10, 15, 30, 60]
+
+function CalendarSection({ settings }: { settings: UserSettings }) {
+  const update = useUpdateUserSettings()
+
+  return (
+    <Section
+      id="calendar-heading"
+      title="Calendar"
+      description="A notice before each event starts, except those of the whole day. It needs a calendar, set up on the server. During quiet hours there is none."
+    >
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="event-notice" className="text-sm font-medium text-foreground">
+          Tell me before an event
+        </label>
+        <Select
+          id="event-notice"
+          value={settings.event_notice_minutes ?? ''}
+          disabled={update.isPending}
+          onChange={(event) =>
+            update.mutate({ event_notice_minutes: Number(event.target.value) || null })
+          }
+          className="sm:max-w-md"
+        >
+          <option value="">Never</option>
+          {NOTICE_MINUTES.map((minutes) => (
+            <option key={minutes} value={minutes}>
+              {minutes} minutes before
+            </option>
+          ))}
+        </Select>
+      </div>
+      {update.isError && (
+        <p role="alert" className="text-sm text-danger">
+          {errorMessage(update.error)}
+        </p>
+      )}
+    </Section>
+  )
+}
+
+/** For a lost phone, among others. */
+function AccountSection() {
+  const change = useChangePassword()
+  const signOut = useSignOutOthers()
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    signOut.reset()
+    change.mutate(
+      { current, new: next },
+      {
+        onSuccess: () => {
+          setCurrent('')
+          setNext('')
+        },
+      },
+    )
+  }
+
+  return (
+    <Section
+      id="account-heading"
+      title="Account"
+      description="If you lose a device, sign it out from here: it can no longer open CIELITH or get its notices. If someone could know your password, change it too."
+    >
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          variant="secondary"
+          disabled={signOut.isPending}
+          onClick={() => {
+            change.reset()
+            signOut.mutate()
+          }}
+        >
+          {signOut.isPending ? 'Signing out…' : 'Sign out my other devices'}
+        </Button>
+        {signOut.isSuccess && (
+          <span role="status" className="text-xs text-success">
+            Only this device is signed in
+          </span>
+        )}
+      </div>
+      <form onSubmit={submit} className="flex flex-col gap-5">
+        <div className="grid gap-5 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="current-password" className="text-sm font-medium text-foreground">
+              Current password
+            </label>
+            <Input
+              id="current-password"
+              type="password"
+              autoComplete="current-password"
+              required
+              value={current}
+              onChange={(event) => setCurrent(event.target.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="new-password" className="text-sm font-medium text-foreground">
+              New password
+            </label>
+            <Input
+              id="new-password"
+              type="password"
+              autoComplete="new-password"
+              required
+              minLength={NEW_PASSWORD.min}
+              maxLength={NEW_PASSWORD.max}
+              value={next}
+              onChange={(event) => setNext(event.target.value)}
+              aria-describedby="new-password-hint"
+            />
+            <p id="new-password-hint" className="text-xs text-subtle">
+              At least {NEW_PASSWORD.min} characters. Your other devices will have to sign in again.
+            </p>
+          </div>
+        </div>
+        {(change.error ?? signOut.error) && (
+          <p role="alert" className="text-sm text-danger">
+            {change.error instanceof ApiError && change.error.code === 'wrong_password'
+              ? change.error.message
+              : errorMessage(change.error ?? signOut.error)}
+          </p>
+        )}
+        <div className="flex items-center gap-3">
+          <Button
+            type="submit"
+            disabled={change.isPending || !current || next.length < NEW_PASSWORD.min}
+          >
+            {change.isPending ? 'Changing…' : 'Change password'}
+          </Button>
+          {change.isSuccess && !current && !next && (
+            <span role="status" className="text-xs text-success">
+              Password changed
+            </span>
+          )}
+        </div>
+      </form>
+    </Section>
+  )
+}
+
 function QuietHoursSection({ settings }: { settings: UserSettings }) {
   const update = useUpdateUserSettings()
-  const [timezone, setTimezone] = useState(settings.timezone)
-  const [quiet, setQuiet] = useState(settings.quiet_start !== null)
-  const [start, setStart] = useState(settings.quiet_start ?? '22:00')
-  const [end, setEnd] = useState(settings.quiet_end ?? '08:00')
+  const [timezone, setTimezone] = useEdited(settings.timezone)
+  const [start, setStart] = useEdited(settings.quiet_start)
+  const [end, setEnd] = useEdited(settings.quiet_end)
+  const quiet = start !== null && end !== null
+  const setQuiet = (on: boolean) => {
+    setStart(on ? (settings.quiet_start ?? '22:00') : null)
+    setEnd(on ? (settings.quiet_end ?? '08:00') : null)
+  }
   // The saved zone may be missing from the browser's list (UTC is, in some browsers).
   const zones = [...new Set([settings.timezone, ...Intl.supportedValuesOf('timeZone')])].sort()
 
+  // Both or none: they may come from two different changes.
   const changes = {
     timezone,
     quiet_start: quiet ? start : null,
@@ -722,12 +881,14 @@ function EmailSection({ settings }: { settings: AiSettings }) {
     settings.writer_model === null ? '' : `${settings.writer_provider}/${settings.writer_model}`
   const [writerChoice, setWriterChoice] = useState(savedWriter)
   const [daily, setDaily] = useState(String(settings.background_daily_eur))
+  const [autoDraft, setAutoDraft] = useState(settings.auto_draft)
   const { limits } = settings
   const chosen = choices.find((c) => c.key === choice)
   const writer = choices.find((c) => c.key === writerChoice)
   const dirty =
     choice !== saved ||
     writerChoice !== savedWriter ||
+    autoDraft !== settings.auto_draft ||
     Number(daily) !== settings.background_daily_eur
 
   const submit = (event: FormEvent) => {
@@ -742,6 +903,7 @@ function EmailSection({ settings }: { settings: AiSettings }) {
         writer_provider: writer?.provider.id ?? null,
         writer_model: writer?.model.id ?? null,
       }),
+      ...(autoDraft !== settings.auto_draft && { auto_draft: autoDraft }),
       background_daily_eur: Number(daily),
     })
   }
@@ -816,6 +978,24 @@ function EmailSection({ settings }: { settings: AiSettings }) {
             )}
           </div>
         )}
+        {chosen && (
+          <label className="flex items-start gap-3 text-sm text-foreground">
+            <input
+              type="checkbox"
+              checked={autoDraft}
+              onChange={(event) => setAutoDraft(event.target.checked)}
+              className="mt-0.5 size-4 accent-[var(--color-accent)]"
+            />
+            <span>
+              Write a draft for each email that needs a reply, before I ask
+              <span className="mt-0.5 block text-xs leading-relaxed text-subtle">
+                The text of the email and your name are sent to {(writer ?? chosen).provider.label}.
+                Nothing is sent to anyone else until you approve it. These drafts can use up to half
+                of the daily limit.
+              </span>
+            </span>
+          </label>
+        )}
         <div className="flex flex-col gap-1.5">
           <label htmlFor="email-daily" className="text-sm font-medium text-foreground">
             Daily limit (EUR)
@@ -834,9 +1014,9 @@ function EmailSection({ settings }: { settings: AiSettings }) {
             className="sm:max-w-40"
           />
           <p id="email-daily-hint" className="text-xs leading-relaxed text-subtle">
-            For sorting. It always applies, and what is spent also counts towards the monthly
-            budget. At the limit, email waits until the next day. Drafts you ask for only count
-            towards the monthly budget.
+            For sorting, and for the drafts you did not ask for. It always applies, and what is
+            spent also counts towards the monthly budget. At the limit, email waits until the next
+            day. Drafts you ask for only count towards the monthly budget.
           </p>
         </div>
 

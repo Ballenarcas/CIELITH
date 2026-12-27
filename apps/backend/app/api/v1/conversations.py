@@ -8,6 +8,7 @@ from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Receive, Scope, Send
 
+from app.ai.budget import release_chat
 from app.ai.orchestrator import (
     PreparedTurn,
     SessionOpener,
@@ -104,14 +105,16 @@ def list_messages(
 
 
 class ReplyStream(StreamingResponse):
-    """A reply as server-sent events, which frees the user's generation slot in every case.
+    """A reply as server-sent events, which frees the user's generation slot in every case, and
+    the money reserved for it.
 
-    `run_turn` frees the slot itself, but only once it has started. If the client goes away
+    `run_turn` frees them itself, but only once it has started. If the client goes away
     before the first event, the generator never runs and its `finally` never does either.
     """
 
     def __init__(self, turn: PreparedTurn, open_session: SessionOpener) -> None:
         self._turn = turn
+        self._open_session = open_session
         self._started = False
         super().__init__(
             self._events(open_session),
@@ -131,6 +134,10 @@ class ReplyStream(StreamingResponse):
         finally:
             if not self._started:
                 active_turns.release(self._turn.user_id)
+                # Not awaited, like in `run_turn`: this may be a cancelled request.
+                with self._open_session() as db:
+                    release_chat(db, self._turn.user_id)
+                    db.commit()
 
 
 @router.post("/{conversation_id}/messages/stream")

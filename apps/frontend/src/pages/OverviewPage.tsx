@@ -1,12 +1,15 @@
 import type { ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 
-import { buttonVariants } from '@/components/ui/Button'
+import { Button, buttonVariants } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
-import { ArrowRight, MessageSquare, Sunrise } from '@/components/ui/icons'
+import { ArrowRight, MessageSquare, Soundwave, Sunrise } from '@/components/ui/icons'
+import { useAiSettings } from '@/features/ai/useAi'
 import { AlsoToday } from '@/features/briefing/AlsoToday'
 import { useCurrentUser } from '@/features/auth/useAuth'
+import { canRecord } from '@/features/chat/microphone'
 import { StatusIndicator } from '@/features/health/StatusIndicator'
+import { Reminders } from '@/features/reminders/Reminders'
 import { QuickAddTask } from '@/features/tasks/QuickAddTask'
 import { TaskList } from '@/features/tasks/TaskList'
 import { useTasks } from '@/features/tasks/useTasks'
@@ -35,8 +38,8 @@ function Panel({
 }: {
   id: string
   title: string
-  to: string
-  linkLabel: string
+  to?: string
+  linkLabel?: string
   children: ReactNode
 }) {
   return (
@@ -45,10 +48,12 @@ function Panel({
         <h2 id={id} className="text-base font-medium text-foreground">
           {title}
         </h2>
-        <Link to={to} className={linkClass}>
-          {linkLabel}
-          <ArrowRight className="size-3.5" aria-hidden />
-        </Link>
+        {to && (
+          <Link to={to} className={linkClass}>
+            {linkLabel}
+            <ArrowRight className="size-3.5" aria-hidden />
+          </Link>
+        )}
       </div>
       {children}
     </section>
@@ -61,6 +66,9 @@ function quiet(message: string) {
 
 export function OverviewPage() {
   const { data } = useCurrentUser()
+  const { data: ai } = useAiSettings()
+  const navigate = useNavigate()
+  const canTalk = ai?.dictation_enabled && ai.dictation_available && canRecord()
   const displayName = data?.user.display_name
   const locale = data?.settings.locale
   const timezone = data?.settings.timezone
@@ -96,10 +104,21 @@ export function OverviewPage() {
           <p className="text-sm text-muted">{summary}</p>
           <StatusIndicator />
         </div>
-        <Link to="/assistant/new" className={buttonVariants()}>
-          <MessageSquare className="size-4" aria-hidden />
-          New chat
-        </Link>
+        <div className="flex gap-2">
+          {canTalk && (
+            <Button
+              variant="secondary"
+              onClick={() => void navigate('/assistant/new', { state: { talk: true } })}
+            >
+              <Soundwave className="size-4" aria-hidden />
+              Talk
+            </Button>
+          )}
+          <Link to="/assistant/new" className={buttonVariants()}>
+            <MessageSquare className="size-4" aria-hidden />
+            New chat
+          </Link>
+        </div>
       </header>
 
       {/* One column per block on a wide screen; two when nothing else is on today. */}
@@ -126,18 +145,23 @@ export function OverviewPage() {
 
         <div className="flex flex-col gap-10 2xl:contents">
           <AlsoToday />
-          <Panel
-            id="upcoming-heading"
-            title="Next 7 days"
-            to="/tasks?view=upcoming"
-            linkLabel="Upcoming"
-          >
-            <TaskList
-              params={upcomingParams}
-              label="Due in the next 7 days"
-              empty={quiet('Nothing scheduled for the coming week.')}
-            />
-          </Panel>
+          <div className="flex flex-col gap-10">
+            <Panel
+              id="upcoming-heading"
+              title="Next 7 days"
+              to="/tasks?view=upcoming"
+              linkLabel="Upcoming"
+            >
+              <TaskList
+                params={upcomingParams}
+                label="Due in the next 7 days"
+                empty={quiet('Nothing scheduled for the coming week.')}
+              />
+            </Panel>
+            <Panel id="reminders-heading" title="Reminders">
+              <Reminders />
+            </Panel>
+          </div>
         </div>
       </div>
     </div>

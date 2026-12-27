@@ -10,9 +10,11 @@
 |---|---|---|
 | `database` | `postgres:17-alpine` | Named volume `postgres_data`; `pg_isready` health check; host port bound to 127.0.0.1 |
 | `backend` | built from `infra/docker/backend.Dockerfile` | Python 3.12 + uv, runs as non-root, uvicorn with `--reload` added by the Compose file, waits for a healthy database |
-| `worker` | same image as `backend` | `python -m app.worker`: runs background jobs. Gets no provider keys. Does not reload: after a code change, `docker compose restart worker` |
+| `worker` | same image as `backend` | `python -m app.worker`: runs background jobs. Gets no provider keys, and the link of the calendar if there is one. Does not reload: after a code change, `docker compose restart worker` |
 | `mail` | same image as `backend` | `python -m app.mail_worker`: reads the owner's inbox. Only with `COMPOSE_PROFILES=mail`; the only one that gets the mailbox password. Does not reload either |
 | `frontend` | built from `infra/docker/frontend.Dockerfile`, stage `dev` | Node 22 + pnpm, Vite dev server, proxies `/api` to `http://backend:8000` |
+
+The base images are fixed by their digest, so the same commit always builds the same thing. Dependabot opens a pull request each month with the new ones.
 
 They all share the `internal` network and use `restart: unless-stopped`. Published ports are bound to `127.0.0.1` only; PostgreSQL is never exposed publicly.
 
