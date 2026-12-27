@@ -100,6 +100,7 @@ class AiSettingsOut(BaseModel):
     # The one that writes the drafts and looks again at unsure email; both null: the same one.
     writer_provider: str | None
     writer_model: str | None
+    auto_draft: bool
     talk_provider: str | None
     talk_model: str | None
     background_daily_eur: float
@@ -144,6 +145,7 @@ class AiSettingsUpdate(BaseModel):
         default=None, ge=MIN_BACKGROUND_DAILY_EUR, le=MAX_BACKGROUND_DAILY_EUR, decimal_places=2
     )
 
+    auto_draft: bool | None = None
     dictation_enabled: bool | None = None
     # Empty removes it.
     personality: Annotated[str, StringConstraints(strip_whitespace=True)] | None = Field(
@@ -160,6 +162,7 @@ class AiSettingsUpdate(BaseModel):
         "hard_limit_enabled",
         "max_output_tokens",
         "background_daily_eur",
+        "auto_draft",
         "dictation_enabled",
         "personality",
         "pronunciation",
@@ -273,6 +276,8 @@ class ApprovalOut(BaseModel):
     provenance: str
     label: str | None
     args: dict[str, Any]
+    # What the item has now in each value that would change; null if it is not a change of one.
+    before: dict[str, Any] | None = None
     args_hash: str
     status: Literal["pending", "approved", "denied", "expired", "failed"]
     created_at: UtcDatetime

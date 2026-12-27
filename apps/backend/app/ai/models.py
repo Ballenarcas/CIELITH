@@ -77,6 +77,8 @@ class AiSettings(Base):
     # Null: that same model.
     writer_provider: Mapped[str | None] = mapped_column(String(32), default=None)
     writer_model: Mapped[str | None] = mapped_column(String(100), default=None)
+    # Prepares a draft for each email that needs a reply, within the daily limit (ADR 0022).
+    auto_draft: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Answers when the owner talks. Both null: the model of the chat.
     talk_provider: Mapped[str | None] = mapped_column(String(32), default=None)
     talk_model: Mapped[str | None] = mapped_column(String(100), default=None)

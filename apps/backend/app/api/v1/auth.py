@@ -6,12 +6,13 @@ from app.core.config import Settings
 from app.modules.auth.schemas import (
     AuthStateResponse,
     LoginRequest,
+    PasswordChange,
     RegisterRequest,
     RegistrationStatus,
 )
+from app.modules.auth.service import change_password, revoke_other_sessions, revoke_session
 from app.modules.auth.service import login as do_login
 from app.modules.auth.service import register as do_register
-from app.modules.auth.service import revoke_session
 from app.modules.users.models import User
 from app.modules.users.schemas import UserOut, UserSettingsOut
 from app.modules.users.service import get_settings_for
@@ -119,6 +120,21 @@ def logout(request: Request, db: DbDep, settings: SettingsDep) -> Response:
         db.commit()
     _clear_cookie(response, settings)
     return response
+
+
+@router.post("/password", status_code=204)
+def password(body: PasswordChange, auth: AuthDep, db: DbDep) -> Response:
+    """Every other device has to sign in again with the new one."""
+    change_password(db, auth.user, auth.session, current=body.current, new=body.new)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/sign-out-others", status_code=204)
+def sign_out_others(auth: AuthDep, db: DbDep) -> Response:
+    revoke_other_sessions(db, auth.session)
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.get("/me", response_model=AuthStateResponse)

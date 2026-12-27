@@ -274,12 +274,20 @@ function LastRead({ status }: { status: MailStatus }) {
   ) : null
 }
 
+const NOT_SORTED: Record<NonNullable<MailStatus['sorting_error']>, string> = {
+  budget: 'the daily or the monthly limit is used up. It goes on when there is money again.',
+  model: 'the model you chose cannot be used.',
+  key: 'its provider rejected the API key. Check it on the server.',
+  provider: 'its provider does not answer. It is tried again every few minutes.',
+}
+
 /** What stops email from arriving or from being sorted; nothing when all is well. */
 function Problems({ status }: { status: MailStatus }) {
   const last = useLastRead(status)
   const { data: ai } = useAiSettings()
   const unsorted = ai?.background_model === null
-  if (status.last_error === null && !status.stopped && !unsorted) return null
+  const { last_error, stopped, sorting_error } = status
+  if (last_error === null && !stopped && !sorting_error && !unsorted) return null
   return (
     <div className="space-y-1 text-sm">
       {status.last_error !== null && (
@@ -294,6 +302,15 @@ function Problems({ status }: { status: MailStatus }) {
         <p role="alert" className="text-warning">
           {status.checked_at ? 'New email is not arriving.' : 'Your email is not being read.'} The
           mail process on the server is not running or is stuck: check the “mail” container. {last}
+        </p>
+      )}
+      {sorting_error && !unsorted && (
+        <p role="alert" className="text-warning">
+          New email is not being sorted, so nobody tells you if one needs a reply:{' '}
+          {NOT_SORTED[sorting_error]}{' '}
+          <Link to="/settings" className="underline underline-offset-4">
+            Open settings
+          </Link>
         </p>
       )}
       {unsorted && (

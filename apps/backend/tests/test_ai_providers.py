@@ -1085,6 +1085,14 @@ def test_openai_usage_parses_cache_counts(
         )
 
 
+@pytest.mark.parametrize("usage", [("10", 5), (10, None), (-1, 5), (10, -5), (True, 5)])
+def test_openai_malformed_token_counts_raise_unknown(usage: Any) -> None:
+    server = FakeOpenAI([delta("Hi"), final(usage=usage)])
+    with pytest.raises(ProviderError) as error:
+        collect(openai_provider(server), REQUEST)
+    assert error.value.kind == "unknown"
+
+
 @pytest.mark.parametrize(
     "details",
     [

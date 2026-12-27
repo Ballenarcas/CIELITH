@@ -2,12 +2,13 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom'
 
 import { Button } from '@/components/ui/Button'
 import { BrandMark } from '@/components/ui/Brand'
+import { ChatProvider } from '@/features/chat/ChatProvider'
 
 import { useCurrentUser } from './useAuth'
 
 /** Route guard: renders child routes only for an authenticated user. */
 export function RequireAuth() {
-  const { data, isPending, isError, refetch } = useCurrentUser()
+  const { data, isPending, refetch } = useCurrentUser()
   const location = useLocation()
 
   if (isPending) {
@@ -21,7 +22,8 @@ export function RequireAuth() {
     )
   }
 
-  if (isError) {
+  // Not when a later check fails: that would close the page the owner is using.
+  if (data === undefined) {
     return (
       <div
         role="alert"
@@ -43,6 +45,11 @@ export function RequireAuth() {
     )
   }
 
-  if (!data) return <Navigate to="/login" replace state={{ from: location.pathname }} />
-  return <Outlet />
+  if (!data)
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
+  return (
+    <ChatProvider>
+      <Outlet />
+    </ChatProvider>
+  )
 }

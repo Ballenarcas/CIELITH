@@ -71,3 +71,15 @@ export function formatDateTime(iso: string, locale?: string, timeZone?: string):
     return new Intl.DateTimeFormat(undefined, dateTime).format(date)
   }
 }
+
+/** A calendar day (YYYY-MM-DD) in the user's locale, or as it is if it is not one. */
+export function formatDay(day: string, locale?: string): string {
+  const date = new Date(`${day}T00:00:00Z`)
+  if (Number.isNaN(date.getTime())) return day
+  const options: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeZone: 'UTC' }
+  try {
+    return new Intl.DateTimeFormat(locale, options).format(date)
+  } catch {
+    return new Intl.DateTimeFormat(undefined, options).format(date)
+  }
+}

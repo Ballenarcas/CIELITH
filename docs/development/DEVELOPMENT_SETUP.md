@@ -35,7 +35,7 @@ Compose passes `ENVIRONMENT`, `LOG_LEVEL`, `LOG_JSON`, `POSTGRES_HOST` and `POST
 
 ### Calendar (optional)
 
-To let the assistant read your calendar: copy its private iCal subscription link (most calendar apps offer one), put it in `.env` as `CALENDAR_ICS_URL` (`https://`, `webcal://` and `webcals://` are accepted; separate several links with spaces), set `CALENDAR_ICS_USER_EMAIL` to the email of your CIELITH account, and restart the backend (`docker compose up -d backend`). Only that account gets the tool. The link is a secret: anyone who has it can read your calendar, so keep it in `.env` only and never commit or paste it anywhere. Leave both empty to turn it off.
+To let the assistant read your calendar, and to be told before an event starts: copy its private iCal subscription link (most calendar apps offer one), put it in `.env` as `CALENDAR_ICS_URL` (`https://`, `webcal://` and `webcals://` are accepted; separate several links with spaces), set `CALENDAR_ICS_USER_EMAIL` to the email of your CIELITH account, and restart the backend and the worker (`docker compose up -d backend worker`). Only that account gets the tool. The link is a secret: anyone who has it can read your calendar, so keep it in `.env` only and never commit or paste it anywhere. Leave both empty to turn it off.
 
 ### Email (optional)
 
@@ -44,7 +44,7 @@ CIELITH can read one inbox over IMAP, without changing it. It stores what arrive
 1. Create an app password at your mail provider. Gmail needs 2-Step Verification for it, and a work or school account may not allow it. Outlook.com does not accept passwords. The password opens the whole mailbox, so a separate account is safer.
 2. In `.env`, set `MAIL_IMAP_HOST` (for Gmail, `imap.gmail.com`), `MAIL_USERNAME`, `MAIL_PASSWORD` (without spaces), `MAIL_USER_EMAIL` (your CIELITH account) and `COMPOSE_PROFILES=mail`.
 3. Run `docker compose up -d` and then `docker compose logs mail`: it must say `Mail: connected`. If the password is rejected, the bell says so.
-4. To be told in the bell when an email needs a reply, choose a model under Email in Settings. New email is then sent to its provider; until you choose one, no model reads it. That model, or another you choose there, drafts replies when you ask on the Email page.
+4. To be told in the bell when an email needs a reply, choose a model under Email in Settings. New email is then sent to its provider; until you choose one, no model reads it. That model, or another you choose there, drafts replies when you ask on the Email page, or before you ask if you turn it on there.
 5. Only what arrives after connecting is read. To bring the last 7 or 30 days, press Import older email on the Email page.
 6. To send the replies you approve, set `MAIL_SMTP_HOST` (for Gmail, `smtp.gmail.com`), with your whole address as `MAIL_USERNAME`, and run `docker compose up -d` again. Without it you can only write drafts.
 

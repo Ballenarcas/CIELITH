@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
@@ -16,6 +16,7 @@ from app.modules.auth.errors import (
     InvalidRegistrationCodeError,
     RateLimitedError,
     RegistrationClosedError,
+    WrongPasswordError,
 )
 from app.modules.auth.models import UserSession
 from app.modules.auth.rate_limit import LoginRateLimiter
@@ -24,6 +25,7 @@ from app.modules.users.models import User
 from app.modules.users.passwords import (
     hash_password,
     needs_rehash,
+    validate_new_password,
     verify_dummy,
     verify_password,
 )
@@ -202,6 +204,47 @@ def revoke_session(db: Session, session: UserSession, now: datetime | None = Non
         session.revoked_at = now or utcnow()
         db.execute(delete(PushDevice).where(PushDevice.session_id == session.id))
         db.flush()
+
+
+def revoke_other_sessions(db: Session, session: UserSession, now: datetime | None = None) -> None:
+    """Sign out every other device of the user, a lost one too, and stop their notices."""
+    db.execute(
+        update(UserSession)
+        .where(
+            UserSession.user_id == session.user_id,
+            UserSession.id != session.id,
+            UserSession.revoked_at.is_(None),
+        )
+        .values(revoked_at=now or utcnow())
+    )
+    db.execute(
+        delete(PushDevice).where(
+            PushDevice.user_id == session.user_id,
+            # Without a session: it expired, and the device still gets notices.
+            or_(PushDevice.session_id.is_(None), PushDevice.session_id != session.id),
+        )
+    )
+    db.flush()
+
+
+def change_password(
+    db: Session, user: User, session: UserSession, *, current: str, new: str
+) -> None:
+    """It asks for the current one: an unlocked device must not be enough. Others sign out."""
+    limiter = get_login_limiter()
+    key = f"password:{user.id}"
+    wait = limiter.retry_after(key)
+    if wait:
+        raise RateLimitedError(
+            "Too many failed attempts. Try again later.", headers={"Retry-After": str(wait)}
+        )
+    if not verify_password(user.password_hash, current):
+        limiter.record_failure(key)
+        raise WrongPasswordError("The current password is not right.")
+    limiter.reset(key)
+    validate_new_password(new)
+    user.password_hash = hash_password(new)
+    revoke_other_sessions(db, session)
 
 
 def revoke_all_sessions(db: Session, user_id: object, now: datetime | None = None) -> None:

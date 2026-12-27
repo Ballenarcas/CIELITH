@@ -27,6 +27,8 @@ const NOTICES = {
   mail: ['An email needs a reply', '/mail'],
   approval: ['A change waits for your approval', '/assistant'],
   briefing: ['Your day is ready', '/'],
+  event: ['An event is about to start', '/'],
+  problem: ['Something in CIELITH needs you', '/'],
 }
 
 self.addEventListener('push', (event) => {

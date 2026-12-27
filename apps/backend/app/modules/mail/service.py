@@ -5,7 +5,7 @@ from contextlib import AbstractContextManager
 from datetime import timedelta
 from typing import NamedTuple
 
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.orm import Session, defer
 
 from app.core.time import as_utc, utcnow
@@ -35,6 +35,7 @@ JOB_KIND = "mail_notice"
 TEXT_KEPT = timedelta(days=30)
 # Older email is not sorted: a model chosen today must not announce last week's.
 SORTED_WITHIN = timedelta(days=2)
+SORTING_MAY_PASS = timedelta(hours=1)
 # Three checks of `app.mail_worker` in a row that did not happen.
 STOPPED_AFTER = timedelta(minutes=15)
 # In one import. Asking again brings the next ones.
@@ -84,7 +85,7 @@ def _start(db: Session, mailbox_id: uuid.UUID, uid_validity: int, last_uid: int)
             "The mail server renumbered your inbox. Email that arrived since the last check "
             "may be missing here: look at your mailbox."
         )
-        notify(db, mailbox.user_id, kind=NOTICE_KIND, text=text)
+        push.report_problem(db, mailbox.user_id, kind=NOTICE_KIND, text=text, link="/mail")
     mailbox.uid_validity = uid_validity
     mailbox.last_uid = last_uid
 
@@ -219,7 +220,7 @@ def _finish(db: Session, mailbox_id: uuid.UUID, error: str | None) -> None:
             "Your mail server rejected the user name or the password, so no email is being "
             "read. Check the MAIL_ variables in .env."
         )
-        notify(db, mailbox.user_id, kind=NOTICE_KIND, text=text)
+        push.report_problem(db, mailbox.user_id, kind=NOTICE_KIND, text=text, link="/mail")
     mailbox.last_error = error
     if error is None:
         mailbox.checked_at = utcnow()
@@ -271,8 +272,41 @@ def check(
     return error
 
 
+def sorting_stopped(db: Session, owner: User, error: str, *, may_pass: bool) -> None:
+    """Remember why new email is not being sorted, and tell the owner once.
+
+    `may_pass`: the provider may work again by itself, so it has an hour to do it.
+    """
+    mailbox = current_mailbox(db, owner)
+    if mailbox is None:
+        return
+    mailbox = _locked(db, mailbox.id)
+    mailbox.sorting_error = error
+    since = mailbox.sorting_error_since = mailbox.sorting_error_since or utcnow()
+    waited = as_utc(since) <= utcnow() - SORTING_MAY_PASS
+    if not mailbox.sorting_error_told and (waited or not may_pass):
+        mailbox.sorting_error_told = True
+        text = "New email is not being sorted, so nobody tells you if one needs a reply."
+        push.report_problem(db, owner.id, kind=NOTICE_KIND, text=text, link="/mail")
+    db.flush()
+
+
+def sorting_works(db: Session, owner: User) -> None:
+    db.execute(
+        update(Mailbox)
+        .where(Mailbox.user_id == owner.id, Mailbox.sorting_error_since.is_not(None))
+        .values(sorting_error=None, sorting_error_since=None, sorting_error_told=False)
+    )
+
+
 def unsorted(db: Session, owner: User) -> list[uuid.UUID]:
-    """The recent emails that a model has to read, newest first."""
+    """The recent emails that a model has to read, newest first.
+
+    Those that arrived while nothing could be sorted count as recent.
+    """
+    mailbox = current_mailbox(db, owner)
+    stopped = mailbox.sorting_error_since if mailbox is not None else None
+    since = (as_utc(stopped) if stopped is not None else utcnow()) - SORTED_WITHIN
     return list(
         db.scalars(
             scope_to_owner(select(Email.id), Email.user_id, owner)
@@ -280,8 +314,8 @@ def unsorted(db: Session, owner: User) -> list[uuid.UUID]:
                 Email.category.is_(None),
                 Email.bulk.is_(False),
                 Email.text.is_not(None),
-                Email.created_at > utcnow() - SORTED_WITHIN,
-                or_(Email.imported.is_(False), Email.received_at > utcnow() - SORTED_WITHIN),
+                Email.created_at > since,
+                or_(Email.imported.is_(False), Email.received_at > since),
             )
             .order_by(Email.received_at.desc(), Email.id)
         )
@@ -327,7 +361,7 @@ def deliver_notice(db: Session, job: Job) -> None:
     needs = "An urgent email needs a reply" if email.urgent else "An email needs a reply"
     sender = email.from_address[:150] or "an unknown sender"
     text = f"{needs}. From {sender}: “{email.subject[:200] or '(no subject)'}”"
-    notify(db, email.user_id, kind=NOTICE_KIND, text=text)
+    notify(db, email.user_id, kind=NOTICE_KIND, text=text, link=f"/mail/{email.id}")
     push.announce(db, email.user_id, "mail")
 
 
@@ -434,9 +468,42 @@ def save_draft(db: Session, user: User, email_id: uuid.UUID, text: str) -> Draft
         db.add(draft)
     else:
         draft.text = text
+        draft.proposed = False
         draft.updated_at = utcnow()
     db.flush()
     return draft
+
+
+def without_draft(db: Session, owner: User) -> list[uuid.UUID]:
+    """The recent emails that need a reply and nobody has started to answer, newest first."""
+    return list(
+        db.scalars(
+            scope_to_owner(select(Email.id), Email.user_id, owner)
+            .where(
+                Email.category == "reply",
+                Email.draft_tried.is_(False),
+                Email.text.is_not(None),
+                Email.created_at > utcnow() - SORTED_WITHIN,
+                ~exists().where(Draft.email_id == Email.id),
+                ~exists().where(DraftFile.email_id == Email.id),
+                ~exists().where(Reply.email_id == Email.id),
+            )
+            .order_by(Email.received_at.desc(), Email.id)
+        )
+    )
+
+
+def propose_draft(db: Session, owner: User, email_id: uuid.UUID, text: str | None) -> None:
+    """Keep the draft that CIELITH wrote by itself, never in place of something of the owner's.
+
+    Without a text, it only remembers that it could not.
+    """
+    lock_email(db, owner, email_id)
+    db.get_one(Email, email_id).draft_tried = True
+    started = get_draft(db, owner, email_id) is not None
+    if text and not started and latest_reply(db, email_id) is None:
+        db.add(Draft(user_id=owner.id, email_id=email_id, text=text, proposed=True))
+    db.flush()
 
 
 def delete_draft(db: Session, user: User, email_id: uuid.UUID) -> None:
@@ -453,6 +520,8 @@ def delete_draft(db: Session, user: User, email_id: uuid.UUID) -> None:
 def erase_old_content(db: Session) -> None:
     """Texts and files. An approved reply whose files are gone is not sent (`replies.claim`)."""
     db.execute(delete(DraftFile).where(DraftFile.created_at < utcnow() - TEXT_KEPT))
+    # A draft can quote the email. One that the owner still changes is kept.
+    db.execute(delete(Draft).where(Draft.updated_at < utcnow() - TEXT_KEPT))
     for model in (Email, Reply):
         db.execute(
             update(model)

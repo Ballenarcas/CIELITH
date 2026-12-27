@@ -1,6 +1,6 @@
 import uuid
 from datetime import time
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import (
     AfterValidator,
@@ -42,6 +42,7 @@ class UserSettingsOut(BaseModel):
     quiet_start: LocalTime | None
     quiet_end: LocalTime | None
     briefing_at: LocalTime | None
+    event_notice_minutes: int | None
 
 
 class UserSettingsUpdate(BaseModel):
@@ -52,6 +53,8 @@ class UserSettingsUpdate(BaseModel):
     quiet_start: LocalTime | None = None
     quiet_end: LocalTime | None = None
     briefing_at: LocalTime | None = None
+    # Before each event of the calendar; null turns it off.
+    event_notice_minutes: Literal[5, 10, 15, 30, 60] | None = None
 
     _required = field_validator("timezone")(reject_null)
 

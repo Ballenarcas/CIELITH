@@ -1,6 +1,7 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { useRef, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 
 import { ArrowUp, Microphone, Soundwave, Square } from '@/components/ui/icons'
+import { useDraft } from '@/lib/drafts'
 import { cn } from '@/lib/utils'
 
 import { MESSAGE_MAX_LENGTH } from './api'
@@ -8,10 +9,13 @@ import { canRecord } from './microphone'
 import { useDictation } from './useDictation'
 
 interface ComposerProps {
-  /** Resolves to false when nothing was sent, in which case the text is kept. */
-  onSend: (content: string) => Promise<boolean>
+  /** What is written here is kept under this name (`lib/drafts`). */
+  draftKey: string
+  onSend: (content: string) => void
   onStop: () => void
   isStreaming: boolean
+  /** Only one reply is written at a time, and it is that of another conversation. */
+  busyElsewhere: boolean
   /** Why sending is unavailable (missing API key, budget reached), if it is. */
   disabledReason?: string | undefined
   autoFocus?: boolean
@@ -27,46 +31,47 @@ const formatSeconds = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 
 export function Composer({
+  draftKey,
   onSend,
   onStop,
   isStreaming,
+  busyElsewhere,
   disabledReason,
   autoFocus,
   dictationSeconds,
   onTalk,
   children,
 }: ComposerProps) {
-  const [value, setValue] = useState('')
+  const [draft, setDraft] = useDraft(draftKey)
+  const value = draft ?? ''
   const box = useRef<HTMLTextAreaElement>(null)
   const dictation = useDictation(dictationSeconds ?? 0, (text) => {
-    setValue((current) =>
-      [current.trimEnd(), text].filter(Boolean).join(' ').slice(0, MESSAGE_MAX_LENGTH),
+    setDraft((current) =>
+      [current?.trimEnd(), text].filter(Boolean).join(' ').slice(0, MESSAGE_MAX_LENGTH),
     )
     box.current?.focus()
   })
   const recording = dictation.state === 'recording'
-  const canSend =
-    value.trim() !== '' && !isStreaming && !disabledReason && dictation.state === 'idle'
+  const cannotAsk = isStreaming || busyElsewhere || Boolean(disabledReason)
+  const canSend = value.trim() !== '' && !cannotAsk && dictation.state === 'idle'
 
-  const submit = async (event?: FormEvent) => {
+  const submit = (event?: FormEvent) => {
     event?.preventDefault()
     if (!canSend) return
-    const content = value.trim()
-    setValue('')
-    const sent = await onSend(content)
-    if (!sent) setValue((current) => current || content)
+    setDraft(null)
+    onSend(value.trim())
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // Enter sends; Shift+Enter makes a new line. Ignore Enter while an IME is composing.
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
-      void submit()
+      submit()
     }
   }
 
   return (
-    <form onSubmit={(event) => void submit(event)} className="mx-auto w-full max-w-3xl pt-2">
+    <form onSubmit={submit} className="mx-auto w-full max-w-3xl pt-2">
       {dictation.error && (
         <p role="alert" className="mb-2 text-sm text-danger">
           {dictation.error}
@@ -76,7 +81,7 @@ export function Composer({
         <textarea
           ref={box}
           value={value}
-          onChange={(event) => setValue(event.target.value)}
+          onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKeyDown}
           rows={1}
           maxLength={MESSAGE_MAX_LENGTH}
@@ -123,7 +128,7 @@ export function Composer({
                 <button
                   type="button"
                   onClick={onTalk}
-                  disabled={dictation.state !== 'idle' || isStreaming || Boolean(disabledReason)}
+                  disabled={dictation.state !== 'idle' || cannotAsk}
                   aria-label="Talk without hands"
                   title="Talk without hands: it answers aloud"
                   className="grid size-9 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-white/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"

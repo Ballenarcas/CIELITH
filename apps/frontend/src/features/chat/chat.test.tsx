@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { setCsrfToken } from '@/api/client'
@@ -286,6 +286,83 @@ describe('assistant', () => {
     await userEvent.type(await composer(), 'Hi{Enter}')
     expect(await screen.findByRole('alert')).toHaveTextContent('The connection was lost')
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  it('goes on with a reply while the owner looks at another page', async () => {
+    const c = conversation({ title: 'Trip' })
+    const other = conversation({ title: 'Other' })
+    const asked = message({ conversation_id: c.id, content: 'Long one' })
+    const answer = message({ conversation_id: c.id, role: 'assistant', content: 'All done' })
+    const api = fakeApi({ conversations: [c, other] })
+    let aborted = false
+    let finish = () => {}
+    const original = globalThis.fetch
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+      if (!input.endsWith('/messages/stream')) return original(input, init)
+      init?.signal?.addEventListener('abort', () => (aborted = true))
+      const encoder = new TextEncoder()
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const event = (name: string, data: unknown) =>
+            controller.enqueue(encoder.encode(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`))
+          event('message_started', {
+            conversation: c,
+            user_message: asked,
+            provider: 'a',
+            model: 'm',
+          })
+          event('content_delta', { text: 'Working on it' })
+          finish = () => {
+            api.db.messages.push(asked, answer)
+            event('message_completed', { message: answer, truncated: false, budget: null })
+            controller.close()
+          }
+        },
+      })
+      return Promise.resolve(new Response(body))
+    })
+    const router = renderApp(`/assistant/${c.id}`)
+    await userEvent.type(await composer(), 'Long one{Enter}')
+    await screen.findByText('Working on it')
+
+    // Another conversation: it can be written, but not sent until the first one ends.
+    await userEvent.click(screen.getByRole('link', { name: 'Other' }))
+    expect(await screen.findByText(/still answering in/)).toBeInTheDocument()
+    await userEvent.type(await composer(), 'Next{Enter}')
+    expect(await composer()).toHaveValue('Next')
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+
+    await act(() => router.navigate('/tasks'))
+    await act(() => router.navigate(`/assistant/${c.id}`))
+    expect(await screen.findByText('Working on it')).toBeInTheDocument()
+    expect(aborted).toBe(false)
+    act(() => finish())
+    expect(await screen.findByText('All done')).toBeInTheDocument()
+
+    await act(() => router.navigate(`/assistant/${other.id}`))
+    expect(await composer()).toHaveValue('Next')
+    expect(screen.queryByText(/still answering in/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled()
+  })
+
+  it.each([
+    ['the conversation cannot be created', 'POST /conversations'],
+    ['the message is refused', 'stream'],
+  ])('gives the first message back when %s', async (_, failing) => {
+    const c = conversation()
+    fakeApi(
+      {},
+      failing === 'stream'
+        ? {
+            'POST /conversations': () => Response.json(c, { status: 201 }),
+            [`POST /conversations/${c.id}/messages/stream`]: serverError,
+          }
+        : { [failing]: serverError },
+    )
+    renderApp('/assistant/new')
+    await userEvent.type(await composer(), 'My first question{Enter}')
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    await waitFor(async () => expect(await composer()).toHaveValue('My first question'))
   })
 
   it('lets a reply in progress be stopped', async () => {

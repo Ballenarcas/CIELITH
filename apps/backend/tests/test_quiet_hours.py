@@ -142,7 +142,8 @@ def test_settings_are_changed_and_read_back(client: TestClient, csrf: str) -> No
 
     quiet = {"quiet_start": "22:00", "quiet_end": "07:30"}
     saved = change({"timezone": "America/Bogota", **quiet})
-    assert saved == {"timezone": "America/Bogota", "locale": "es-ES", **quiet, "briefing_at": None}
+    others = {"locale": "es-ES", "briefing_at": None, "event_notice_minutes": 15}
+    assert saved == {"timezone": "America/Bogota", **others, **quiet}
     assert change({"timezone": "UTC"}) == {**saved, "timezone": "UTC"}  # the rest is kept
     assert change({"quiet_start": None, "quiet_end": None})["quiet_start"] is None
 

@@ -7,6 +7,7 @@ from app.modules.notifications import service
 from app.modules.notifications.schemas import (
     NotificationOut,
     NotificationPage,
+    NotificationsAllRead,
     NotificationsRead,
 )
 from app.modules.users.models import User
@@ -26,6 +27,13 @@ def list_notifications(
         limit=limit,
         offset=offset,
     )
+
+
+@router.post("/read-all", status_code=204)
+def mark_all_read(body: NotificationsAllRead, user: CurrentUser, db: DbDep) -> Response:
+    service.mark_all_read(db, user, body.until)
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.post("/read", status_code=204)

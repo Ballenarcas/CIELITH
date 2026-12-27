@@ -88,7 +88,7 @@ They are optional and off until you do this:
 2. On each device, open CIELITH (on Android, the app), go to Settings > Notifications on this device and choose Turn on. On iPhone and iPad (iOS 16.4 or later), only the app added to the Home Screen offers it.
 3. To try it, ask the assistant to remind you of something in two minutes and close the app.
 
-They travel through the push service of the browser's maker (Google, Mozilla, Apple or Microsoft), so the server needs to reach the internet. The device gets them without Tailscale, but opening one needs it. Signing out turns them off on that device. If you change the key, turn them on again on each one.
+They travel through the push service of the browser's maker (Google, Mozilla, Apple or Microsoft), so the server needs to reach the internet. The device gets them without Tailscale, but opening one needs it. Signing out turns them off on that device. If you lose one, choose Settings > Account > Sign out my other devices from another: it can no longer open CIELITH or get its notices. If you change the key, turn them on again on each one.
 
 The Windows app needs none of this. While it runs, also with its window closed, it asks the server every minute what waits, so it needs Tailscale. Right-click its icon next to the clock to turn notices off. If you do not use it for the time that ends a session (a day), it asks you to sign in again. If none appear, allow them in Settings > System > Notifications of Windows.
 

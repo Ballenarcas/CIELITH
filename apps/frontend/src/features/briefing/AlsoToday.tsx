@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 
 import { Bell, CalendarDays, Mail } from '@/components/ui/icons'
+import { BRIEFING_KEY } from '@/features/reminders/useReminders'
 
 import { fetchBriefing } from './api'
 
@@ -13,7 +14,7 @@ const ICONS = {
 /** The calendar, the reminders and the email of today. Nothing if there is none. */
 export function AlsoToday() {
   const { data, isError } = useQuery({
-    queryKey: ['briefing'],
+    queryKey: BRIEFING_KEY,
     queryFn: fetchBriefing,
     staleTime: 5 * 60_000, // each time, the server downloads the calendar
   })

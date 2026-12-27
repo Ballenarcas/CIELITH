@@ -200,8 +200,9 @@ def _usage(usage: dict[str, Any]) -> Usage:
     read, write = details.get("cached_tokens"), details.get("cache_write_tokens")
     read = 0 if read is None else read
     write = 0 if write is None else write
-    if type(read) is not int or type(write) is not int or min(read, write) < 0:
-        raise ValueError("cached token count is not a non-negative integer")
+    counts = (usage["input_tokens"], usage["output_tokens"], read, write)
+    if any(type(count) is not int or count < 0 for count in counts):
+        raise ValueError("a token count is not a non-negative integer")
     if read + write > usage["input_tokens"]:
         raise ValueError("more cached tokens than input tokens")
-    return Usage(usage["input_tokens"], usage["output_tokens"], read, write)
+    return Usage(*counts)

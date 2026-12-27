@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.core.time import utcnow
 from app.modules.events.models import MAX_ATTEMPTS, Job, JobStatus
 from app.modules.notifications.service import notify
+from app.modules.push import service as push
 from app.modules.users.models import UserSettings
 from app.modules.users.quiet_hours import quiet_until
 
@@ -37,7 +38,10 @@ def _quiet_until(db: Session, job: Job, now: datetime) -> datetime | None:
 
 def _notify_given_up(db: Session, job: Job) -> None:
     text = f"The background task “{job.kind}” was stopped. Failed attempts: {job.attempts}."
-    notify(db, job.user_id, kind="job_failed", text=text)
+    if job.kind == push.JOB_KIND:  # telling the devices would fail in the same way, for ever
+        notify(db, job.user_id, kind="job_failed", text=text)
+    else:
+        push.report_problem(db, job.user_id, kind="job_failed", text=text)
 
 
 def claim(db: Session) -> Job | None:

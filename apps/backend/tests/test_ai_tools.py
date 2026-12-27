@@ -303,8 +303,11 @@ def test_failure_on_a_later_call_keeps_what_was_already_said_and_paid(
     assert stream[-1][0] == "error" and stream[-1][1]["code"] == "provider_timeout"
     assert messages(db)[-1] == ("assistant", "Checking.", "error")
     records = db.scalars(select(UsageRecord)).all()
-    # The first call really happened and is accounted for; the failed one produced nothing.
-    assert [(r.usage_source, r.status) for r in records] == [("provider", "completed")]
+    # The provider may still charge for the one that ran out of time, so its worst case is kept.
+    assert [(r.usage_source, r.status) for r in records] == [
+        ("provider", "completed"),
+        ("estimated", "error"),
+    ]
 
 
 def test_tool_arguments_and_results_are_not_logged(

@@ -338,6 +338,24 @@ describe('AI settings', () => {
     )
   })
 
+  it('writes drafts before they are asked for only if it is turned on', async () => {
+    const api = fakeApi({
+      aiSettings: aiSettings({ background_provider: 'openai', background_model: 'gpt-6-luna' }),
+    })
+    renderApp('/settings')
+    const box = await screen.findByRole('checkbox', { name: /Write a draft for each email/ })
+    expect(box).not.toBeChecked()
+    expect(box).toHaveAccessibleName(/Nothing is sent to anyone else until you approve it/)
+    await userEvent.click(box)
+    await userEvent.click(screen.getByRole('button', { name: 'Save email settings' }))
+    await waitFor(() =>
+      expect(api.sent('PATCH', '/ai/settings')[0]?.body).toMatchObject({ auto_draft: true }),
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('checkbox', { name: /Write a draft for each email/ })).toBeChecked(),
+    )
+  })
+
   it('chooses another model to write, says what it gets, and goes back to the same one', async () => {
     const api = fakeApi({
       aiSettings: aiSettings({ background_provider: 'openai', background_model: 'gpt-6-luna' }),

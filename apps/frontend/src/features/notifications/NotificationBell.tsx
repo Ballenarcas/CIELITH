@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 
 import { Button } from '@/components/ui/Button'
 import { Dialog } from '@/components/ui/Dialog'
@@ -6,17 +7,24 @@ import { Bell } from '@/components/ui/icons'
 import { useCurrentUser } from '@/features/auth/useAuth'
 import { formatDateTime } from '@/lib/dates'
 
-import { useMarkNotificationsRead, useNotifications, usePush } from './useNotifications'
+import {
+  useMarkAllNotificationsRead,
+  useMarkNotificationsRead,
+  useNotifications,
+  usePush,
+} from './useNotifications'
 
 export function NotificationBell() {
   const [open, setOpen] = useState(false)
   const { data: auth } = useCurrentUser()
   const { data, isError } = useNotifications()
   const markRead = useMarkNotificationsRead()
+  const markAllRead = useMarkAllNotificationsRead()
   usePush() // here because the bell is on every page
   const items = data?.items ?? []
   const unread = data?.unread ?? 0
-  const unreadIds = items.filter((item) => item.read_at === null).map((item) => item.id)
+  // The unread ones come first, and the newest of them before the rest.
+  const newest = items.find((item) => item.read_at === null)?.created_at
 
   return (
     <>
@@ -61,7 +69,20 @@ export function NotificationBell() {
               <div className="min-w-0">
                 <p className={`break-words ${item.read_at ? 'text-muted' : 'text-foreground'}`}>
                   {item.read_at === null && <span className="sr-only">Unread: </span>}
-                  {item.text}
+                  {item.link ? (
+                    <Link
+                      to={item.link}
+                      onClick={() => {
+                        setOpen(false)
+                        if (item.read_at === null) markRead.mutate([item.id])
+                      }}
+                      className="rounded underline-offset-4 hover:text-accent hover:underline focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:outline-none"
+                    >
+                      {item.text}
+                    </Link>
+                  ) : (
+                    item.text
+                  )}
                 </p>
                 <time dateTime={item.created_at} className="text-xs text-subtle">
                   {formatDateTime(item.created_at, auth?.settings.locale, auth?.settings.timezone)}
@@ -70,16 +91,16 @@ export function NotificationBell() {
             </li>
           ))}
         </ul>
-        {unreadIds.length > 0 && (
+        {newest !== undefined && (
           <div className="mt-5 border-t border-border/70 pt-4">
             <Button
               variant="secondary"
-              disabled={markRead.isPending}
-              onClick={() => markRead.mutate(unreadIds)}
+              disabled={markAllRead.isPending}
+              onClick={() => markAllRead.mutate(newest)}
             >
-              Mark as read
+              Mark all as read
             </Button>
-            {markRead.isError && (
+            {markAllRead.isError && (
               <p role="alert" className="mt-2 text-sm text-danger">
                 Could not mark them as read.
               </p>

@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
-import { aiSettings, email, fakeApi, sentReply, serverError } from '@/test/fakeApi'
+import { AUTH, aiSettings, email, fakeApi, sentReply, serverError } from '@/test/fakeApi'
 import { renderApp } from '@/test/renderApp'
 
 import type { MailStatus } from './api'
@@ -10,6 +10,7 @@ const READ: MailStatus = {
   set_up: true,
   checked_at: '2026-12-22T09:00:00Z',
   last_error: null,
+  sorting_error: null,
   stopped: false,
   importing: false,
   import_count: null,
@@ -203,7 +204,9 @@ describe('email page', () => {
   })
 
   it('does not lose what was not saved, by leaving or by a failure', async () => {
-    const one = email({ draft: { text: 'Mine', updated_at: '2026-12-22T09:00:00Z' } })
+    const one = email({
+      draft: { text: 'Mine', proposed: false, updated_at: '2026-12-22T09:00:00Z' },
+    })
     const path = `/mail/emails/${one.id}/draft`
     fakeApi(
       { mailStatus: READ, emails: [one], aiSettings: withModel },
@@ -228,6 +231,54 @@ describe('email page', () => {
     await userEvent.click(screen.getByRole('link', { name: 'All email' }))
     await press('Leave')
     await waitFor(() => expect(router.state.location.pathname).toBe('/mail'))
+  })
+
+  it.each([
+    ['keeps', 'the same person', AUTH.user.id, 'Mine and more'],
+    ['forgets', 'another person', 'u2', 'Mine'],
+  ])('%s what was not saved when the session ends and %s signs in', async (_, __, id, text) => {
+    const one = email({
+      draft: { text: 'Mine', proposed: true, updated_at: '2026-12-22T09:00:00Z' },
+    })
+    let expired = false
+    const unauthorized = () =>
+      Response.json({ error: { code: 'not_authenticated', message: 'x' } }, { status: 401 })
+    const api = fakeApi(
+      { mailStatus: READ, emails: [one], aiSettings: withModel },
+      {
+        'GET /auth/me': () => (expired ? unauthorized() : Response.json(AUTH)),
+        'POST /auth/login': () => Response.json({ ...AUTH, user: { ...AUTH.user, id } }),
+        [`PUT /mail/emails/${one.id}/draft`]: () => {
+          expired = true
+          return unauthorized()
+        },
+      },
+    )
+    const router = renderApp(`/mail/${one.id}?q=lunch`)
+    expect(await screen.findByText(/CIELITH wrote this before you asked/)).toBeInTheDocument()
+    await userEvent.type(await draft(), ' and more')
+    expect(screen.queryByText(/CIELITH wrote this/)).not.toBeInTheDocument()
+    await press('Save draft')
+
+    const password = await screen.findByLabelText('Password')
+    await userEvent.type(screen.getByLabelText('Email'), 'ada@example.com')
+    await userEvent.type(password, 'secret-password')
+    expired = false
+    await press('Sign in')
+    expect(await draft()).toHaveValue(text)
+    expect(router.state.location.pathname + router.state.location.search).toBe(
+      `/mail/${one.id}?q=lunch`,
+    )
+    expect(api.sent('PUT', '/mail')).toHaveLength(1) // it is not saved by itself
+  })
+
+  it.each([
+    ['budget', /limit is used up/],
+    ['key', /rejected the API key/],
+  ] as const)('says why new email is not being sorted (%s)', async (sorting_error, reason) => {
+    fakeApi({ mailStatus: { ...READ, sorting_error }, emails: [], aiSettings: withModel })
+    renderApp('/mail')
+    expect(await screen.findByRole('alert')).toHaveTextContent(reason)
   })
 
   it('keeps the list next to the open email, and searching there leaves the draft alone', async () => {
@@ -277,7 +328,7 @@ describe('email page', () => {
     expect(screen.queryByText(/choose the one for email/)).not.toBeInTheDocument()
   })
 
-  const saved = { text: 'Yes!', updated_at: '2026-12-22T09:00:00Z' }
+  const saved = { text: 'Yes!', proposed: false, updated_at: '2026-12-22T09:00:00Z' }
 
   it('sends only what the owner reviewed and approved', async () => {
     const one = email({ draft: saved, can_send: true, reply_to: 'other@example.net' })

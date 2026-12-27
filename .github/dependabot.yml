@@ -1,0 +1,11 @@
+# The images are pinned by digest, so without this they would never get a security fix.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /infra/docker
+    target-branch: develop
+    schedule: { interval: monthly }
+  - package-ecosystem: docker-compose
+    directory: /
+    target-branch: develop
+    schedule: { interval: monthly }

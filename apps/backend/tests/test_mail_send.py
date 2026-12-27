@@ -187,6 +187,7 @@ def test_a_failure_is_never_retried_and_doubt_goes_to_review(
         assert private not in caplog.text
     if expected[0] == "sent":
         return
+    assert db.scalars(select(Notification.link)).all() == [f"/mail/{email.id}"]
 
     # The draft is still there, and the same words need a new approval.
     assert approve(client, csrf, email, first).json()["error"]["code"] == "reply_changed"
