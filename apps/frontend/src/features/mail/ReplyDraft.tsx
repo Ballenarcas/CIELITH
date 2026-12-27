@@ -6,6 +6,7 @@ import { Card } from '@/components/ui/Card'
 import { Dialog } from '@/components/ui/Dialog'
 import { Textarea } from '@/components/ui/Textarea'
 import { useAiSettings } from '@/features/ai/useAi'
+import { useDraft } from '@/lib/drafts'
 
 import { DraftFiles } from './DraftFiles'
 import { DRAFT_MAX, INSTRUCTIONS_MAX, isLeaving, type EmailDetail } from './api'
@@ -40,7 +41,7 @@ export function ReplyDraft({ email }: { email: EmailDetail }) {
   const removeFile = useRemoveFile(email.id)
   const changes = [ask, save, remove, addFiles, removeFile]
   const [instructions, setInstructions] = useState('')
-  const [edited, setEdited] = useState<string | null>(null) // null: as it is saved
+  const [edited, setEdited] = useDraft(`mail:${email.id}`) // null: as it is saved
   const [byHand, setByHand] = useState(false)
   const [confirming, setConfirming] = useState<'replace' | 'delete' | null>(null)
 
@@ -93,8 +94,10 @@ export function ReplyDraft({ email }: { email: EmailDetail }) {
   }
   const confirm = () => {
     setConfirming(null)
-    if (question === 'leave') blocker.proceed?.()
-    else if (question === 'replace') write()
+    if (question === 'leave') {
+      setEdited(null)
+      blocker.proceed?.()
+    } else if (question === 'replace') write()
     else {
       clearErrors()
       remove.mutate(undefined, { onSuccess: () => setEdited(null) })
@@ -165,6 +168,11 @@ export function ReplyDraft({ email }: { email: EmailDetail }) {
             <label htmlFor="draft-text" className="text-sm text-foreground">
               Draft
             </label>
+            {email.draft?.proposed && !unsaved && (
+              <p className="text-xs text-muted">
+                CIELITH wrote this before you asked. Read it before you approve it.
+              </p>
+            )}
             <Textarea
               id="draft-text"
               autoFocus={byHand}

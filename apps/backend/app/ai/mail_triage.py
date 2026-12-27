@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.ai.background import BackgroundModel
-from app.ai.errors import BackgroundOffError
+from app.ai.errors import BackgroundOffError, BudgetExceededError
 from app.ai.models import AiSettings
 from app.ai.orchestrator import SessionOpener
 from app.ai.providers.base import ProviderError
@@ -30,7 +30,7 @@ TEXT_CHARS = 6_000
 OUTPUT_TOKENS = 1_500
 MAX_ATTEMPTS = 3
 # Nothing to do with one email: all of them wait.
-_PROVIDER_DOWN = ("auth", "rate_limit", "unavailable")
+PROVIDER_DOWN = ("auth", "rate_limit", "unavailable")
 
 SYSTEM = f"""\
 You sort the email of one person, the owner of the mailbox. The user message is one email they \
@@ -108,6 +108,12 @@ def sort_new(
         pending = mail.unsorted(db, owner) if owner is not None else []
     if owner is None:
         return
+
+    def stopped(error: str, *, may_pass: bool) -> None:
+        with open_session() as db:
+            mail.sorting_stopped(db, owner, error, may_pass=may_pass)
+            db.commit()
+
     doubtful = []
     for number, email_id in enumerate(pending):
         if stopping():
@@ -122,12 +128,17 @@ def sort_new(
                 owner.id, system=SYSTEM, text=text, max_output_tokens=OUTPUT_TOKENS
             )
         except BackgroundOffError:
-            return
+            break
         except AppError as error:
             logger.warning("Mail: %d not sorted (%s)", len(pending) - number, error.code)
+            over = isinstance(error, BudgetExceededError)
+            # The chat may hold for a while the money that is missing.
+            stopped("budget" if over else "model", may_pass=over)
             return
         except ProviderError as error:
-            if error.kind in _PROVIDER_DOWN:
+            if error.kind in PROVIDER_DOWN:
+                rejected = error.kind == "auth"
+                stopped("key" if rejected else "provider", may_pass=not rejected)
                 return
             if not _failed_for_good(open_session, email_id):
                 continue
@@ -139,6 +150,9 @@ def sort_new(
         with open_session() as db:
             mail.save_sorting(db, email_id, **sorting.model_dump())
             db.commit()
+    with open_session() as db:
+        mail.sorting_works(db, owner)
+        db.commit()
     # Last, so that it never takes from the daily limit what sorting the rest needs.
     _look_again(open_session, model, owner.id, doubtful, stopping)
 
@@ -176,7 +190,7 @@ def _look_again(
             logger.warning("Mail: %d left unsure (%s)", len(doubtful) - number, error.code)
             return
         except ProviderError as error:
-            if error.kind in _PROVIDER_DOWN:
+            if error.kind in PROVIDER_DOWN:
                 return
             continue
         sorting = parse_answer(answer)

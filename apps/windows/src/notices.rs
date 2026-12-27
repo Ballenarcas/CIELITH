@@ -49,6 +49,8 @@ fn notice(kind: &str) -> Notice {
         "mail" => Notice("Something in your email waits for you", "/mail"),
         "approval" => Notice("A change waits for your approval", "/assistant"),
         "briefing" => Notice("Your day is ready", "/"),
+        "event_soon" => Notice("An event is about to start", "/"),
+        "backup" | "job_failed" => Notice("Something in CIELITH needs you", "/"),
         _ => Notice("Something waits for you", "/"),
     }
 }

@@ -128,17 +128,21 @@ def release_chat(db: Session, user_id: uuid.UUID) -> None:
 
 
 def check_background(
-    db: Session, user: User, settings: AiSettings, estimated_cost: Decimal
+    db: Session,
+    user: User,
+    settings: AiSettings,
+    estimated_cost: Decimal,
+    share: Decimal = Decimal(1),
 ) -> None:
     """Refuse background work over the daily limit, which nothing turns off, or the month's.
 
-    The caller holds `lock`.
+    `share` is the part of the day's limit that this work can reach. The caller holds `lock`.
     """
     today = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)  # UTC, like the month
     stmt = select(func.coalesce(func.sum(UsageRecord.cost), 0)).where(
         UsageRecord.user_id == user.id, UsageRecord.background, UsageRecord.created_at >= today
     )
-    limit = Decimal(settings.background_daily_eur)
+    limit = Decimal(settings.background_daily_eur) * share
     if Decimal(str(db.scalar(stmt) or 0)) + estimated_cost > limit:
         raise BudgetExceededError(f"The daily limit for background work (€{limit:.2f}) is used up.")
     check_beside_chat(db, user, settings, estimated_cost)

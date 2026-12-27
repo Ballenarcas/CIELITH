@@ -23,12 +23,12 @@ A self-hosted personal AI agent being built around four promises:
 | Tasks, by hand or through the assistant | Works; the assistant's changes can be undone, and it needs your approval to delete |
 | Memory | The assistant saves lasting facts you state; you can edit or undo them. Pinned ones go with every message, the others when they share words with it |
 | Activity | A read-only page with what the assistant did, what you approved or rejected, and whether the audit log is intact |
-| Reminders | Ask for one in the chat; it appears in the bell of the app at its time, while the worker is running, and on your devices if you turn notifications on. No repeating reminders |
+| Reminders | Ask for one in the chat or write it on the home page; it appears in the bell of the app at its time, while the worker is running, and on your devices if you turn notifications on. No repeating reminders |
 | Daily briefing | Optional, at the time you choose: how many tasks, reminders and emails wait, and which tasks are in progress. Written by code, not by a model |
 | App and notifications | On Windows and Android, an app you download from the release. Elsewhere, it installs from the browser. Each device can get notices with the app closed. They never say who wrote or what it says, and nothing can be approved from them |
 | Background jobs | Survive a crash, are retried and wait for the end of your quiet hours, except reminders |
-| Calendar | Optional, read-only, from one or more iCal links. Repeating events appear on each of their dates, except those with rules that calendar apps do not usually offer |
-| Email | Optional: stores the text of new email from one inbox over IMAP, without changing it. A model you choose sorts it, and the bell says when one needs a reply. You read it as plain text on the Email page, and the assistant can list it but never sees the text. You can import the last 7 or 30 days, which no model reads on its own. That model, or another you choose, drafts a reply when you ask, for you to edit. It is sent over SMTP only after you approve the exact recipient, subject, text and files, and never twice by itself |
+| Calendar | Optional, read-only, from one or more iCal links. The bell and your devices tell you before an event starts. Repeating events appear on each of their dates, except those with rules that calendar apps do not usually offer |
+| Email | Optional: stores the text of new email from one inbox over IMAP, without changing it. A model you choose sorts it, and the bell says when one needs a reply. You read it as plain text on the Email page, and the assistant can list it but never sees the text. You can import the last 7 or 30 days, which no model reads on its own. That model, or another you choose, drafts a reply when you ask, or before you do if you turn it on, for you to edit. It is sent over SMTP only after you approve the exact recipient, subject, text and files, and never twice by itself |
 | Accounts | Server-side sessions, CSRF protection, login limits and invite-only registration |
 | Production deployment | On a private server with Portainer and Tailscale, updated by each release, with a copy of the database every day: [how](docs/deployment/HOMELAB.md) |
 
@@ -83,6 +83,7 @@ Open http://localhost:5173. To use the assistant, set `OPENAI_API_KEY` or `ANTHR
 | v0.9.0 (released) | An app for Android, with its own notifications |
 | v0.9.1 (released) | An app for Windows, with its own notifications |
 | v0.10.0 (released) | Copies of the database every day that are restored as a test, a database role that cannot change the audit log, and limits of speed and memory measured with each change |
+| v0.11.0 (released) | Failures that reach your devices, a lost device signed out from Settings, notices before events, drafts before you ask for them, and what a change takes the place of on its approval |
 | v1.0.0 | The whole loop, stable |
 
 ## Documentation

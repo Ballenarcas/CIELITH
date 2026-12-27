@@ -9,12 +9,14 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from sqlalchemy import select
+from fastapi.testclient import TestClient
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import mail_worker
 from app.ai.background import BackgroundModel
 from app.ai.mail_triage import MAX_ATTEMPTS, TEXT_CHARS, parse_answer, sort_new
+from app.ai.mail_writer import propose_drafts
 from app.ai.models import AiSettings, UsageRecord
 from app.ai.providers.base import ProviderError
 from app.ai.providers.registry import ProviderRegistry
@@ -24,7 +26,7 @@ from app.core.config import Settings, get_settings
 from app.core.time import utcnow
 from app.modules.events.models import Job
 from app.modules.mail import service as mail
-from app.modules.mail.models import Email, Mailbox
+from app.modules.mail.models import Draft, Email, Mailbox
 from app.modules.notifications.models import Notification
 from app.modules.push import service as push
 from app.modules.users.models import User
@@ -692,3 +694,178 @@ def test_stopping_is_checked_before_each_second_look(
     _run_sort(db, sorter, writer, stopping=lambda: next(turns))
     assert len(sorter.requests) == 2 and len(writer.requests) == 1
     assert (e2.category, e1.category) == ("info", "unsure")
+
+
+# --- when it stops ---------------------------------------------------------------------------
+
+
+def told(db: Session) -> list[str]:
+    return list(db.scalars(select(Notification.text)))
+
+
+@pytest.mark.parametrize("wait", [False, True])
+def test_the_owner_is_told_once_that_email_is_not_being_sorted(
+    db: Session, settings: AiSettings, mailbox: Mailbox, sort: Sort, wait: bool
+) -> None:
+    """A key that is refused, at once. A provider that is down, only if it goes on for an hour."""
+    failure = ProviderError("unavailable" if wait else "auth", "anthropic")
+    add(db, mailbox)
+    sort(failure)
+    assert mailbox.sorting_error == ("provider" if wait else "key")
+    assert len(told(db)) == (not wait)
+    mailbox.sorting_error_since = utcnow() - timedelta(hours=1, minutes=1)
+    sort(failure)
+    sort(failure)
+    (text,) = told(db)
+    assert "not being sorted" in text
+
+    sort()
+    assert mailbox.sorting_error is None and mailbox.sorting_error_since is None
+    add(db, mailbox, 2)
+    sort(ProviderError("auth", "anthropic"))
+    assert len(told(db)) == 2  # it had worked: this is another problem
+
+
+def test_what_arrived_while_nothing_was_sorted_is_sorted_later(
+    db: Session, settings: AiSettings, mailbox: Mailbox, sort: Sort
+) -> None:
+    day = timedelta(days=1)
+    waiting = add(db, mailbox, 1)
+    sort(ProviderError("auth", "anthropic"))
+    before = add(db, mailbox, 2, created_at=utcnow() - 12 * day)
+    waiting.created_at = utcnow() - 9 * day
+    mailbox.sorting_error_since = utcnow() - 9 * day
+    sort()
+    assert (waiting.category, before.category) == ("reply", None)
+
+
+def test_the_status_says_why_email_is_not_sorted(
+    client: TestClient, csrf: str, db: Session, settings: AiSettings, mailbox: Mailbox, sort: Sort
+) -> None:
+    _spend_now(
+        sessionmaker(bind=db.get_bind()),
+        settings.user_id,
+        Decimal(settings.background_daily_eur),
+        background=True,
+    )
+    add(db, mailbox)
+    sort()
+    assert client.get("/api/v1/mail/status").json()["sorting_error"] == "budget"
+
+
+# --- drafts that nobody asked for ------------------------------------------------------------
+
+
+def propose(db: Session, *providers: FakeProvider) -> None:
+    open_session = sessionmaker(bind=db.get_bind(), expire_on_commit=False)
+    model = BackgroundModel(
+        open_session,
+        config=get_settings(),
+        registry=cast(ProviderRegistry, FakeRegistry(*providers)),
+        load_catalog=lambda: get_catalog(get_settings()),
+    )
+    try:
+        db.commit()
+        propose_drafts(open_session, model, EMAIL, lambda: False)
+    finally:
+        model.close()
+    db.expire_all()
+
+
+def drafts(db: Session) -> dict[str, tuple[str, bool]]:
+    rows = db.execute(select(Email.subject, Draft.text, Draft.proposed).join(Email))
+    return {subject: (text, proposed) for subject, text, proposed in rows}
+
+
+@pytest.fixture
+def auto(db: Session, settings: AiSettings) -> AiSettings:
+    settings.auto_draft = True
+    settings.writer_provider, settings.writer_model = "openai", "gpt-6.1-terra"
+    db.commit()
+    return settings
+
+
+def test_a_draft_is_proposed_only_for_a_recent_email_that_needs_a_reply(
+    db: Session, user: User, auto: AiSettings, mailbox: Mailbox
+) -> None:
+    add(db, mailbox, 1, subject="Reply", category="reply")
+    add(db, mailbox, 2, subject="Info", category="info")
+    add(db, mailbox, 3, subject="Unsorted")
+    add(db, mailbox, 4, subject="Old", category="reply", created_at=utcnow() - timedelta(days=3))
+    mine = add(db, mailbox, 5, subject="Mine", category="reply")
+    mail.save_draft(db, user, mine.id, "My words")
+    writer = _provider("openai", "Friday works.")
+    propose(db, writer)
+    (request,) = writer.requests
+    assert request.tools == () and "When can we meet?" in request.messages[0].content
+    assert drafts(db) == {"Reply": ("Friday works.", True), "Mine": ("My words", False)}
+    assert db.scalars(select(Job)).all() == []  # it sends nothing and tells nobody
+
+    # The owner deletes it: CIELITH does not insist.
+    mail.delete_draft(db, user, db.scalars(select(Email.id).where(Email.subject == "Reply")).one())
+    propose(db, writer)
+    assert len(writer.requests) == 1
+
+
+def test_no_draft_is_proposed_until_the_owner_turns_it_on(
+    db: Session, auto: AiSettings, mailbox: Mailbox
+) -> None:
+    auto.auto_draft = False
+    add(db, mailbox, category="reply")
+    writer = _provider("openai", "Friday works.")
+    propose(db, writer)
+    assert writer.requests == [] and drafts(db) == {}
+
+
+def test_proposed_drafts_leave_half_of_the_day_for_sorting(
+    db: Session, auto: AiSettings, mailbox: Mailbox
+) -> None:
+    spent = Decimal(auto.background_daily_eur) / 2
+    _spend_now(sessionmaker(bind=db.get_bind()), auto.user_id, spent, background=True)
+    email = add(db, mailbox, category="reply")
+    writer = _provider("openai", "Friday works.")
+    propose(db, writer)
+    assert writer.requests == [] and not email.draft_tried  # tomorrow
+    add(db, mailbox, 2)
+    sorter = _provider("anthropic", said("info"))
+    _run_sort(db, sorter)
+    assert len(sorter.requests) == 1
+
+
+def test_a_draft_that_fails_is_tried_once_and_a_provider_that_is_down_again(
+    db: Session, auto: AiSettings, mailbox: Mailbox
+) -> None:
+    email = add(db, mailbox, category="reply")
+    propose(db, _provider("openai", ProviderError("unavailable", "openai")))
+    assert not email.draft_tried
+    propose(db, _provider("openai", ProviderError("invalid_request", "openai")))
+    assert email.draft_tried and drafts(db) == {}
+
+
+def test_a_proposed_draft_never_replaces_what_the_owner_wrote_meanwhile(
+    db: Session, user: User, auto: AiSettings, mailbox: Mailbox
+) -> None:
+    email = add(db, mailbox, category="reply")
+    open_session = sessionmaker(bind=db.get_bind(), expire_on_commit=False)
+
+    def write(*_: Any) -> None:
+        with open_session() as own:
+            mail.save_draft(own, user, email.id, "My words")
+            own.commit()
+
+    propose(db, HookProvider("openai", [reply("Friday works.")], write))
+    assert drafts(db) == {"Subject 1": ("My words", False)}
+
+
+def test_a_draft_that_the_owner_changes_is_theirs_and_an_old_one_is_erased(
+    db: Session, user: User, auto: AiSettings, mailbox: Mailbox
+) -> None:
+    email = add(db, mailbox, category="reply")
+    propose(db, _provider("openai", "Friday works."))
+    mail.save_draft(db, user, email.id, "Friday works. Ana")
+    assert drafts(db) == {"Subject 1": ("Friday works. Ana", False)}
+    for days, left in ((29, 1), (31, 0)):
+        db.execute(update(Draft).values(updated_at=utcnow() - timedelta(days=days)))
+        db.expunge_all()
+        mail.erase_old_content(db)
+        assert len(db.scalars(select(Draft)).all()) == left

@@ -63,7 +63,7 @@ def deliver(db: Session, job: Job) -> None:
     if as_utc(settings.briefing_next).isoformat() != job.payload["due"]:
         return
     user = db.get_one(User, job.user_id)
-    notify(db, user.id, kind=JOB_KIND, text=summary(db, user))
+    notify(db, user.id, kind=JOB_KIND, text=summary(db, user), link="/")
     push.announce(db, user.id, "briefing")
     schedule(db, user)
 

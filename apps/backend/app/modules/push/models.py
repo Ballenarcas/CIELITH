@@ -12,7 +12,7 @@ class PushDevice(Base):
     """A browser where the owner turned notifications on, and where to reach it (ADR 0013).
 
     It belongs to the session that turned them on: signing out deletes it. A session that only
-    expired keeps it, or nothing would arrive after a day without opening the app.
+    expired leaves it without one, or nothing would arrive until the owner signs in again there.
     """
 
     __tablename__ = "push_devices"
@@ -21,8 +21,8 @@ class PushDevice(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
-    session_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid, ForeignKey("sessions.id", ondelete="CASCADE"), unique=True
+    session_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("sessions.id", ondelete="SET NULL"), unique=True
     )
     endpoint: Mapped[str] = mapped_column(String(2048), unique=True)
     # What the browser gives to encrypt for it: its public key and a value that only it knows.

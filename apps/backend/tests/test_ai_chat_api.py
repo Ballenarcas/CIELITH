@@ -308,23 +308,24 @@ def test_provider_failure_before_output_then_retry(
     assert again.status_code == 409 and again.json()["error"]["code"] == "nothing_to_answer"
 
 
+@pytest.mark.parametrize("kind", ["timeout", "unavailable"])
 def test_failure_mid_stream_keeps_partial_reply_marked_as_error(
-    client: TestClient, csrf: str, db: Session
+    client: TestClient, csrf: str, db: Session, kind: Any
 ) -> None:
-    use(
-        client,
-        FakeProvider(script=[TextDelta("Partial ans"), ProviderError("timeout", "openai")]),
-    )
+    script = [TextDelta("Partial ans"), ProviderError(kind, "openai")]
+    use(client, FakeProvider(script=script))
     conversation = new_conversation(client, csrf)
     stream = events(send(client, csrf, conversation))
 
     assert [n for n, _ in stream] == ["message_started", "content_delta", "usage", "error"]
-    assert stream[-1][1]["code"] == "provider_timeout"
+    assert stream[-1][1]["code"] == f"provider_{kind}"
     assert stream[-1][1]["message_saved"]["status"] == "error"
     assert messages(db)[-1] == ("assistant", "Partial ans", "error")
     usage = stream[-2][1]
     assert usage["usage_source"] == "estimated" and usage["status"] == "error"
-    assert usage["output_tokens"] == 4  # ceil(11 characters / 3)
+    # ceil(11 characters / 3). After a timeout, all it could: what it thought was billed too.
+    limit = db.scalars(select(AiSettings.max_output_tokens)).one()
+    assert usage["output_tokens"] == (limit if kind == "timeout" else 4)
 
     # A broken reply is not replayed to the model on the next turn.
     provider = FakeProvider()
@@ -428,6 +429,8 @@ def test_client_gone_before_the_stream_starts_frees_the_slot(
 ) -> None:
     turn = _prepared(db, user, FakeProvider())
     active_turns.acquire(user.id, stale_after=60)
+    reserved = select(AiSettings.chat_reserved_eur)
+    assert db.scalars(reserved).one() is not None
 
     async def receive() -> dict[str, Any]:
         return {"type": "http.disconnect"}
@@ -442,6 +445,7 @@ def test_client_gone_before_the_stream_starts_frees_the_slot(
     with pytest.raises((ClientDisconnect, OSError)):
         asyncio.run(serve())
     assert not active_turns._started  # the next message is not refused as "in progress"
+    assert db.scalars(reserved).one() is None  # nor its cost counted until it expires
     assert messages(db) == [("user", "Count", "completed")]  # the provider was never called
 
 

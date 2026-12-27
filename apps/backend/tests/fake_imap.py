@@ -22,6 +22,7 @@ class FakeInbox:
     uid_validity: int = 1
     # The next FETCH of this message fails: "NO" answers so, "drop" closes the connection.
     failing: dict[int, str] = field(default_factory=dict)
+    search_fails: bool = False
     commands: list[str] = field(default_factory=list)
     port: int = 0
 
@@ -65,6 +66,8 @@ class _Handler(socketserver.StreamRequestHandler):
                 f"* OK [UIDNEXT {following}] ok\r\n".encode()
             )
             return "OK [READ-ONLY] done"
+        elif command.startswith("UID SEARCH") and inbox.search_fails:
+            return "NO try later"
         elif match := re.fullmatch(r"UID SEARCH UID (\d+):\*", command):
             # Like a real server: `*` is the last message, and the range works both ways.
             last = max(inbox.messages, default=0)

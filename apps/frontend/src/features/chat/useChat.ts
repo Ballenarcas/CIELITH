@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { createContext, use, useCallback, useEffect, useRef, useState } from 'react'
 
 import { ApiError } from '@/api/client'
 import { AI_USAGE_KEY } from '@/features/ai/useAi'
 import { MEMORIES_KEY } from '@/features/memory/useMemories'
+import { BRIEFING_KEY, REMINDERS_KEY } from '@/features/reminders/useReminders'
 import { TASKS_KEY } from '@/features/tasks/useTasks'
 
 import {
@@ -36,7 +37,7 @@ const approvalsKey = (id: string) => ['ai', 'approvals', id] as const
 
 /** Assistant writes change items, so every list that shows them is refreshed. */
 function refreshLists(client: QueryClient) {
-  for (const queryKey of [TASKS_KEY, MEMORIES_KEY, ['search']]) {
+  for (const queryKey of [TASKS_KEY, MEMORIES_KEY, REMINDERS_KEY, BRIEFING_KEY, ['search']]) {
     void client.invalidateQueries({ queryKey })
   }
 }
@@ -156,7 +157,6 @@ export interface ChatStream {
     options?: { spoken?: boolean; onText?: (piece: string) => void },
   ) => Promise<boolean>
   stop: () => void
-  dismissError: () => void
 }
 
 function describe(error: unknown): ChatError {
@@ -174,6 +174,15 @@ function describe(error: unknown): ChatError {
     restoreDraft: false,
     code: 'connection_lost',
   }
+}
+
+export const ChatContext = createContext<ChatStream | null>(null)
+
+/** The reply being written, in whichever conversation. It needs `ChatProvider`. */
+export function useChat(): ChatStream {
+  const chat = use(ChatContext)
+  if (!chat) throw new Error('useChat needs ChatProvider')
+  return chat
 }
 
 /** Sends messages and tracks the reply being streamed. One generation at a time. */
@@ -300,7 +309,6 @@ export function useChatStream(): ChatStream {
   )
 
   const stop = useCallback(() => controller.current?.abort(), [])
-  const dismissError = useCallback(() => setError(null), [])
 
-  return { conversationId, pending, text, isStreaming, error, send, stop, dismissError }
+  return { conversationId, pending, text, isStreaming, error, send, stop }
 }

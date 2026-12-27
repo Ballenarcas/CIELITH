@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { fetchNotifications, markNotificationsRead } from './api'
+import { fetchNotifications, markAllNotificationsRead, markNotificationsRead } from './api'
 import { fetchPushState, turnPushOff, turnPushOn } from './push'
 
 const NOTIFICATIONS_KEY = ['notifications'] as const
@@ -16,13 +16,16 @@ export function useNotifications() {
   })
 }
 
-export function useMarkNotificationsRead() {
+function useMarkRead<V>(mutationFn: (what: V) => Promise<void>) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: markNotificationsRead,
+    mutationFn,
     onSuccess: () => client.invalidateQueries({ queryKey: NOTIFICATIONS_KEY }),
   })
 }
+
+export const useMarkNotificationsRead = () => useMarkRead(markNotificationsRead)
+export const useMarkAllNotificationsRead = () => useMarkRead(markAllNotificationsRead)
 
 /** Asked each time the app opens, which also tells the server the current address. */
 export function usePush() {

@@ -294,6 +294,19 @@ describe('talking without hands', () => {
     expect(api.sent('POST', '/ai/transcriptions').length).toBeLessThanOrEqual(16)
   })
 
+  it('starts from the home page, once', async () => {
+    browser()
+    fakeApi({ aiSettings: aiSettings({ dictation_enabled: true }) })
+    const router = renderApp('/')
+    await userEvent.click(await screen.findByRole('button', { name: 'Talk' }))
+    await screen.findByText(/^Listening\. /)
+    await userEvent.click(screen.getByRole('button', { name: 'End' }))
+    await act(() => router.navigate('/'))
+    await act(() => router.navigate(-1))
+    expect(await screen.findByRole('button', talk)).toBeEnabled()
+    expect(screen.queryByText(/^(Listening|Starting)/)).not.toBeInTheDocument()
+  })
+
   it('ends when another conversation is opened', async () => {
     browser()
     const other = conversation({ title: 'Other' })

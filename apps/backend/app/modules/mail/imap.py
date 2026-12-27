@@ -50,15 +50,19 @@ class Inbox:
         value = self._connection.response(name)[1][0]
         return int(value) if value else None
 
+    def _search(self, what: str) -> list[int]:
+        status, data = self._connection.uid("SEARCH", what)
+        if status != "OK":  # not the same as finding nothing
+            raise MailError("connection")
+        return sorted(map(int, (data[0] or b"").split()))
+
     def new_uids(self, after: int) -> list[int]:
-        _, data = self._connection.uid("SEARCH", f"UID {after + 1}:*")
         # `n:*` always includes the last message, even if its number is below n.
-        return sorted(uid for uid in map(int, (data[0] or b"").split()) if uid > after)
+        return [uid for uid in self._search(f"UID {after + 1}:*") if uid > after]
 
     def uids_since(self, day: date) -> list[int]:
         """Those the server received on that day or later."""
-        _, data = self._connection.uid("SEARCH", f"SINCE {day:%d-%b-%Y}")
-        return sorted(map(int, (data[0] or b"").split()))
+        return self._search(f"SINCE {day:%d-%b-%Y}")
 
     def fetch(self, uid: int) -> Fetched | None:
         """None if the message is no longer there."""

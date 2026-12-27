@@ -26,8 +26,10 @@ CIELITH uses opaque, server-side sessions carried in an HttpOnly cookie. There i
 | POST | `/api/v1/auth/register` | none | Body `{email, password, display_name, code}`. 201, creates the account, sets the session cookie, same body as login |
 | POST | `/api/v1/auth/logout` | cookie + `X-CSRF-Token` | Revokes the session, clears the cookie, 204. Idempotent without a session |
 | GET | `/api/v1/auth/me` | cookie | Same body as login; also how the SPA recovers its CSRF token after a reload |
+| POST | `/api/v1/auth/password` | cookie + `X-CSRF-Token` | Body `{current, new}`. 204. Every other session of the user is revoked |
+| POST | `/api/v1/auth/sign-out-others` | cookie + `X-CSRF-Token` | Revokes every other session of the user, 204 |
 
-Errors use the standard envelope. Codes: `invalid_credentials` (401, the same message for unknown email, wrong password and inactive account), `not_authenticated` (401), `csrf_failed` (403), `rate_limited` (429 with `Retry-After`). Registration adds `registration_closed` (403), `invalid_registration_code` (403), `email_taken` (409, only after a correct code) and `validation_error` (422).
+Errors use the standard envelope. Codes: `invalid_credentials` (401, the same message for unknown email, wrong password and inactive account), `not_authenticated` (401), `csrf_failed` (403), `rate_limited` (429 with `Retry-After`). Registration adds `registration_closed` (403), `invalid_registration_code` (403), `email_taken` (409, only after a correct code) and `validation_error` (422). Changing the password adds `wrong_password` (422, not 401, which would end the session in the page).
 
 ## Session lifecycle
 
@@ -37,7 +39,8 @@ Errors use the standard envelope. Codes: `invalid_credentials` (401, the same me
 3. **Each request**: the cookie is hashed and looked up. It is accepted only if the session is not revoked, `expires_at` is in the future, `last_seen_at` plus the idle timeout is in the future, and the user is active. `last_seen_at` is refreshed at most once a minute, except by `GET /notifications`: the page repeats it by itself, so it is not activity.
 4. **Expiry**: absolute (`SESSION_TTL_MINUTES`) and idle (`SESSION_IDLE_TIMEOUT_MINUTES`). Expiry is not extended by activity beyond the absolute limit.
 5. **Logout**: `sessions.revoked_at` is set, so a replayed copy of the cookie stops working immediately; the device stops getting notifications; the cookie is cleared in the browser.
-6. **Deactivation**: setting `users.is_active = false` invalidates all of that user's sessions on their next request.
+6. **A lost device**: "Sign out my other devices" in Settings revokes every session except the one in use and deletes the addresses of the other devices, so they stop getting notices too. Changing the password does the same. It asks for the current one, with the limits of the login, so an unlocked device is not enough to take the account.
+7. **Deactivation**: setting `users.is_active = false` invalidates all of that user's sessions on their next request.
 
 ## Cookie
 
@@ -63,4 +66,4 @@ def list_things(user: CurrentUser, db: DbDep):
 
 ## Frontend
 
-`apiFetch` sends cookies (`credentials: same-origin`) and attaches `X-CSRF-Token` on unsafe methods. `useCurrentUser` (TanStack Query, key `['auth','me']`) is the single source of auth state; `RequireAuth` guards routes. A `not_authenticated` response from any request after sign-in clears the auth state, shows "Your session has expired" and routes to `/login`. Nothing is stored in `localStorage` or `sessionStorage`.
+`apiFetch` sends cookies (`credentials: same-origin`) and attaches `X-CSRF-Token` on unsafe methods. `useCurrentUser` (TanStack Query, key `['auth','me']`) is the single source of auth state; `RequireAuth` guards routes. A `not_authenticated` response from any request after sign-in clears the auth state, shows "Your session has expired" and routes to `/login`; signing in again returns to the same page, with what was being written. What another person was writing is forgotten. Nothing is stored in `localStorage` or `sessionStorage`.

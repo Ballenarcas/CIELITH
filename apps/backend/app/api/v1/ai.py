@@ -98,6 +98,7 @@ def _out(
         background_model=settings.background_model,
         writer_provider=settings.writer_provider,
         writer_model=settings.writer_model,
+        auto_draft=settings.auto_draft,
         talk_provider=settings.talk_provider,
         talk_model=settings.talk_model,
         background_daily_eur=float(settings.background_daily_eur),
@@ -265,7 +266,8 @@ def list_approvals(
 ) -> Page[ApprovalOut]:
     """What the assistant asked to do in one conversation, decided or not, oldest first."""
     items, total = approvals.list_approvals(db, user, conversation_id, limit=limit, offset=offset)
-    return Page(items=[approvals.to_out(a) for a in items], total=total, limit=limit, offset=offset)
+    out = [tools.approval_out(db, user, a) for a in items]
+    return Page(items=out, total=total, limit=limit, offset=offset)
 
 
 @router.get("/approvals/waiting", response_model=ApprovalsWaiting)

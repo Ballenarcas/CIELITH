@@ -180,6 +180,19 @@ def test_a_rejected_password_is_told_once_and_never_logged(
     assert db.scalars(select(Mailbox.last_error)).one() is None
 
 
+def test_a_search_that_fails_is_not_an_empty_inbox(
+    db: Session, user: User, inbox: FakeInbox
+) -> None:
+    check(db, inbox)
+    inbox.add(message("New"))
+    inbox.search_fails = True
+    check(db, inbox)
+    assert db.scalars(select(Mailbox.last_error)).one() == "connection"
+    inbox.search_fails = False
+    check(db, inbox)
+    assert subjects(db) == ["New"]
+
+
 def test_a_server_that_is_down_is_not_a_notice(db: Session, user: User, inbox: FakeInbox) -> None:
     assert check(db, inbox, mail_imap_port=1) == mail_worker.CHECK_SECONDS
     assert notices(db) == []

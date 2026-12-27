@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { ApiError } from '@/api/client'
 import { Button } from '@/components/ui/Button'
 import { useCurrentUser } from '@/features/auth/useAuth'
-import { formatDateTime } from '@/lib/dates'
+import { formatDateTime, formatDay } from '@/lib/dates'
 
 import { provenanceText, type Approval } from './api'
 import { useDecideApproval } from './useChat'
@@ -21,14 +21,37 @@ function describe({ tool, label, args }: Approval): string {
   return words[0]!.toUpperCase() + words.slice(1) + (typeof name === 'string' ? ` “${name}”` : '')
 }
 
+function show(key: string, value: unknown, locale: string | undefined): string {
+  if (typeof value !== 'string') return JSON.stringify(value)
+  if (key === 'due_date') return formatDay(value, locale)
+  // A local time without a zone: as UTC it is shown as it is written.
+  if (key === 'at' && !Number.isNaN(Date.parse(`${value}Z`))) {
+    return formatDateTime(`${value}Z`, locale, 'UTC')
+  }
+  return value
+}
+
+interface Detail {
+  name: string
+  /** What the item has now. Undefined if this does not change an item. */
+  before: string | undefined
+  after: string
+}
+
 /** Every value that would run; the id is left out because the title names its item. */
-function details({ args }: Approval): [string, string][] {
+function details({ args, before }: Approval, locale: string | undefined): Detail[] {
   return Object.entries(args)
     .filter(([key]) => key !== 'id')
-    .map(([key, value]) => [
-      key.replaceAll('_', ' '),
-      value === null ? '(cleared)' : typeof value === 'string' ? value : JSON.stringify(value),
-    ])
+    .map(([key, value]) => ({
+      name: key.replaceAll('_', ' '),
+      before:
+        before === null
+          ? undefined
+          : before[key] == null
+            ? '(empty)'
+            : show(key, before[key], locale),
+      after: value === null ? '(cleared)' : show(key, value, locale),
+    }))
 }
 
 /** True once `iso` has passed, without waiting for a refetch. */
@@ -49,6 +72,7 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
   const status = approval.status === 'pending' && late ? 'expired' : approval.status
   const text = describe(approval)
   const why = provenanceText(approval.provenance)
+  const values = details(approval, auth?.settings.locale)
   const reason = decide.data?.error
   const failure = decide.error instanceof ApiError ? decide.error.message : undefined
   return (
@@ -59,12 +83,20 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
           Asked {why}, so it may come from somebody else. Check that you want this.
         </p>
       )}
-      {details(approval).length > 0 && (
+      {values.length > 0 && (
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
-          {details(approval).map(([key, value]) => (
-            <div key={key} className="contents">
-              <dt className="text-subtle">{key}</dt>
-              <dd className="break-words whitespace-pre-wrap text-foreground/90">{value}</dd>
+          {values.map(({ name, before, after }) => (
+            <div key={name} className="contents">
+              <dt className="text-subtle">{name}</dt>
+              <dd className="break-words whitespace-pre-wrap text-foreground/90">
+                {before !== undefined && before !== after && (
+                  <del className="block text-subtle">
+                    <span className="sr-only">Now: </span>
+                    {before}
+                  </del>
+                )}
+                {after}
+              </dd>
             </div>
           ))}
         </dl>

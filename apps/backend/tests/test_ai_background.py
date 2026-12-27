@@ -178,6 +178,11 @@ def test_what_a_reply_in_progress_may_cost_is_not_available(
             [TextDelta("x" * 30), ProviderError("unavailable", "anthropic")],
             [("error", "estimated", 3, 10)],
         ),
+        # What it thought was billed too, and nobody saw it.
+        (
+            [TextDelta("x" * 30), ProviderError("timeout", "anthropic")],
+            [("error", "estimated", 3, 100)],
+        ),
     ],
 )
 def test_a_failure_costs_only_what_it_may_have_used(

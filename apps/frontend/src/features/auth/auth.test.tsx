@@ -16,6 +16,7 @@ const AUTH = {
     quiet_start: null,
     quiet_end: null,
     briefing_at: null,
+    event_notice_minutes: 15,
   },
   csrf_token: 'csrf-1',
 }

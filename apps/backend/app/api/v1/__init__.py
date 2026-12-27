@@ -11,6 +11,7 @@ from app.api.v1 import (
     memories,
     notifications,
     push,
+    reminders,
     search,
     settings,
     tasks,
@@ -29,4 +30,5 @@ api_router.include_router(settings.router)
 api_router.include_router(notifications.router)
 api_router.include_router(push.router)
 api_router.include_router(briefing.router)
+api_router.include_router(reminders.router)
 api_router.include_router(mail.router)

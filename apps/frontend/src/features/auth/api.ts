@@ -10,6 +10,8 @@ const userSettingsSchema = z.object({
   quiet_end: z.string().nullable(),
   /** Local time of the daily briefing; null when it is off. */
   briefing_at: z.string().nullable(),
+  /** Minutes before an event of the calendar; null when it is off. */
+  event_notice_minutes: z.number().nullable(),
 })
 
 export type UserSettings = z.infer<typeof userSettingsSchema>
@@ -29,10 +31,16 @@ export const loginSchema = z.object({
 
 export type LoginInput = z.infer<typeof loginSchema>
 
+/** The same limits as the server. */
+export const NEW_PASSWORD = { min: 12, max: 128 }
+
 export const registerSchema = z.object({
   display_name: z.string().trim().min(1, 'Enter your name.').max(100, 'Name is too long.'),
   email: loginSchema.shape.email,
-  password: z.string().min(12, 'Use at least 12 characters.').max(128, 'Password is too long.'),
+  password: z
+    .string()
+    .min(NEW_PASSWORD.min, `Use at least ${NEW_PASSWORD.min} characters.`)
+    .max(NEW_PASSWORD.max, 'Password is too long.'),
   code: z.string().trim().min(1, 'Enter the registration code.'),
 })
 
@@ -81,6 +89,16 @@ export async function login(input: LoginInput): Promise<AuthState> {
   return accept(
     await apiFetch<unknown>('/auth/login', { method: 'POST', body: JSON.stringify(input) }),
   )
+}
+
+/** The other devices have to sign in again with the new one. */
+export async function changePassword(passwords: { current: string; new: string }): Promise<void> {
+  const init = { method: 'POST', body: JSON.stringify(passwords) }
+  await apiFetch<void>('/auth/password', init)
+}
+
+export async function signOutOthers(): Promise<void> {
+  await apiFetch<void>('/auth/sign-out-others', { method: 'POST' })
 }
 
 export async function logout(): Promise<void> {

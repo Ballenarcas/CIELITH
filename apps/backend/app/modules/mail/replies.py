@@ -24,7 +24,7 @@ from app.modules.mail.errors import (
 )
 from app.modules.mail.models import APPROVAL_TTL, Draft, DraftFile, Email, Mailbox, Reply
 from app.modules.mail.parsing import one_line
-from app.modules.notifications.service import notify
+from app.modules.push import service as push
 from app.modules.users.models import User
 from app.modules.users.service import scope_to_owner
 
@@ -216,6 +216,7 @@ def _end(db: Session, reply: Reply, status: str, error: str | None) -> None:
     reply.status, reply.error, reply.updated_at = status, error, utcnow()
     _log(db, reply, actor="assistant", outcome=_OUTCOMES[status])
     to = reply.recipient[:150]
+    link = f"/mail/{reply.email_id}"
     if status == "sent":
         draft = db.scalar(select(Draft).where(Draft.email_id == reply.email_id))
         if draft is not None and draft.text == reply.text:
@@ -224,13 +225,13 @@ def _end(db: Session, reply: Reply, status: str, error: str | None) -> None:
         db.execute(delete(DraftFile).where(DraftFile.id.in_(sent)))
     elif status == "failed":
         text = f"Your reply to {to} was not sent. Open the email to see why."
-        notify(db, reply.user_id, kind=service.NOTICE_KIND, text=text)
+        push.report_problem(db, reply.user_id, kind=service.NOTICE_KIND, text=text, link=link)
     else:
         text = (
             f"Your reply to {to} may or may not have been sent. Look in the Sent folder of "
             "your mailbox, or ask them, before you send it again."
         )
-        notify(db, reply.user_id, kind=service.NOTICE_KIND, text=text)
+        push.report_problem(db, reply.user_id, kind=service.NOTICE_KIND, text=text, link=link)
     db.flush()
 
 

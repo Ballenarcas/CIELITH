@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import Sequence
+from datetime import datetime
 
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
@@ -10,8 +11,10 @@ from app.modules.users.models import User
 from app.modules.users.service import scope_to_owner
 
 
-def notify(db: Session, user_id: uuid.UUID, *, kind: str, text: str) -> Notification:
-    notification = Notification(user_id=user_id, kind=kind, text=text)
+def notify(
+    db: Session, user_id: uuid.UUID, *, kind: str, text: str, link: str | None = None
+) -> Notification:
+    notification = Notification(user_id=user_id, kind=kind, text=text, link=link)
     db.add(notification)
     db.flush()
     return notification
@@ -40,6 +43,19 @@ def list_notifications(
         .offset(offset)
     )
     return list(db.scalars(page)), total, unread
+
+
+def mark_all_read(db: Session, user: User, until: datetime) -> None:
+    """Those that existed at `until`: one that has just arrived has not been seen."""
+    db.execute(
+        update(Notification)
+        .where(
+            Notification.user_id == user.id,
+            Notification.created_at <= until,
+            Notification.read_at.is_(None),
+        )
+        .values(read_at=utcnow())
+    )
 
 
 def mark_read(db: Session, user: User, ids: Sequence[uuid.UUID]) -> None:

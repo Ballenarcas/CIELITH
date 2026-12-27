@@ -98,6 +98,32 @@ describe('approval cards', () => {
     expect(reply.queryByText('hidden-id')).not.toBeInTheDocument()
   })
 
+  it('shows what a change takes the place of, with dates that can be read', async () => {
+    open({
+      tool: 'update_task',
+      tier: 'L1',
+      label: 'Pay rent',
+      args: { id: 'x', title: 'Pay all', due_date: '2026-12-31', priority: 'high' },
+      before: { title: 'Pay rent', due_date: null, priority: 'high' },
+    })
+    const reply = await inReply()
+    await reply.findByText('Update task “Pay rent”')
+    const value = (name: string) => reply.getByText(name).nextSibling
+    expect(value('title')).toHaveTextContent('Now: Pay rentPay all')
+    expect(value('due date')).toHaveTextContent('Now: (empty)31 Dec 2026')
+    expect(value('priority')).toHaveTextContent(/^high$/)
+  })
+
+  it('shows the time of a new reminder as it was asked', async () => {
+    open({
+      tool: 'create_reminder',
+      tier: 'L1',
+      label: null,
+      args: { text: 'Call Ada', at: '2026-12-31T09:30' },
+    })
+    expect(await (await inReply()).findByText(/31 Dec 2026, 09:30/)).toBeInTheDocument()
+  })
+
   it('names a new item by its own title', async () => {
     open({ tool: 'create_task', tier: 'L1', label: null, args: { title: 'Call Ada' } })
     expect(await (await inReply()).findByText('Create task “Call Ada”')).toBeInTheDocument()

@@ -16,6 +16,8 @@ class MailStatusOut(BaseModel):
     set_up: bool
     checked_at: UtcDatetime | None = None
     last_error: Literal["auth", "connection"] | None = None
+    # Why new email is not being sorted: a limit, the model, its key or its provider.
+    sorting_error: Literal["budget", "model", "key", "provider"] | None = None
     # Nothing has read it for a while, and without an error: the mail process is not running.
     stopped: bool = False
     # Of older email: whether one is under way, how many the last one added (null if there was
@@ -65,6 +67,7 @@ class DraftAsk(BaseModel):
 class DraftOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     text: str
+    proposed: bool
     updated_at: UtcDatetime
 
 

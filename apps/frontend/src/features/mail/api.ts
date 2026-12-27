@@ -8,6 +8,8 @@ const statusSchema = z.object({
   set_up: z.boolean(),
   checked_at: isoDateTime.nullable(),
   last_error: z.enum(['auth', 'connection']).nullable(),
+  // Why no model sorts what arrives, although one is chosen.
+  sorting_error: z.enum(['budget', 'model', 'key', 'provider']).nullable(),
   stopped: z.boolean(),
   // Older email the owner asked for: null if they never did.
   importing: z.boolean(),
@@ -35,7 +37,12 @@ export type Email = z.infer<typeof emailSchema>
 export const DRAFT_MAX = 20_000
 export const INSTRUCTIONS_MAX = 2_000
 
-const draftSchema = z.object({ text: z.string(), updated_at: isoDateTime })
+const draftSchema = z.object({
+  text: z.string(),
+  // CIELITH wrote it before the owner asked, and nobody has changed it.
+  proposed: z.boolean(),
+  updated_at: isoDateTime,
+})
 export type Draft = z.infer<typeof draftSchema>
 
 // For all the files of a reply together.
