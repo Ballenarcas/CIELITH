@@ -4,6 +4,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-27
+
 It tells you when something stops working, and does more of the work before you ask.
 
 On a homelab with Portainer it installs itself, after saving a copy of the database. On your computer, pull, run `docker compose up --build -d` and then `docker compose exec backend alembic upgrade head`: there is one migration, `0033`, which adds columns and changes how a device is tied to its session. There are no new variables. The Android app has two new kinds of notification: install `cielith.apk` again to see what they are, or they only say that something waits for you.
