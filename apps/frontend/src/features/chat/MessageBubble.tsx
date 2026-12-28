@@ -17,7 +17,7 @@ interface MessageBubbleProps {
   status?: Message['status']
   /** A reply still being generated. */
   streaming?: boolean
-  /** What the reply did or asks to do. */
+  /** What the reply did or asks to do. Before the text, which is written after it. */
   cards?: ReactNode
   /** Controls shown under a stored message, e.g. "Save to memory". */
   actions?: ReactNode
@@ -50,6 +50,7 @@ export function MessageBubble({
     <li className="message flex justify-start">
       <div className="max-w-full min-w-0 text-sm break-words text-foreground/90 sm:max-w-[92%]">
         <span className="sr-only">Assistant: </span>
+        {cards && <div className="mb-2 empty:hidden">{cards}</div>}
         {content ? (
           <div id={contentId}>
             <MarkdownContent content={content} />
@@ -69,7 +70,6 @@ export function MessageBubble({
             {note}
           </p>
         )}
-        {cards && <div className="mt-2 empty:hidden">{cards}</div>}
         {!streaming && (content || actions) && (
           <div className="message-actions mt-1 -ml-2 flex flex-wrap items-center gap-2">
             {content && <CopyButton targetId={contentId} label="Copy" />}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FocusEvent, type FormEvent } from 'react'
+import { Fragment, useEffect, useRef, useState, type FocusEvent, type FormEvent } from 'react'
 import { Link, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
@@ -86,7 +86,7 @@ export function AssistantPage() {
   const scrollerRef = useRef<HTMLDivElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const messageCount = messages.data?.length ?? 0
-  // Cards land after their reply; the buttons of the last one must be in view too.
+  // A card can arrive without a new word; it must be in view too.
   const cardCount =
     (useApprovals(conversationId).data?.length ?? 0) +
     (useActions(conversationId).data?.length ?? 0)
@@ -337,19 +337,26 @@ export function AssistantPage() {
             </div>
           ) : (
             <ul aria-label="Messages" className="mx-auto flex max-w-3xl flex-col gap-3 pb-4">
-              {messages.data?.map((message) => (
-                <MessageBubble
-                  key={message.id}
-                  role={message.role}
-                  content={message.content}
-                  status={message.status}
-                  cards={
-                    message.role === 'assistant' && (
-                      <ActionCards conversationId={conversationId} messageId={message.id} />
-                    )
-                  }
-                  actions={message.content && <SaveToMemoryButton content={message.content} />}
-                />
+              {messages.data?.map((message, index) => (
+                <Fragment key={message.id}>
+                  <MessageBubble
+                    role={message.role}
+                    content={message.content}
+                    status={message.status}
+                    cards={
+                      message.role === 'assistant' && (
+                        <ActionCards conversationId={conversationId} messageId={message.id} />
+                      )
+                    }
+                    actions={message.content && <SaveToMemoryButton content={message.content} />}
+                  />
+                  <ActionCards
+                    conversationId={conversationId}
+                    messageId={null}
+                    from={index === 0 ? undefined : message.created_at}
+                    until={messages.data[index + 1]?.created_at}
+                  />
+                </Fragment>
               ))}
               {streamingHere && chat.pending && (
                 <MessageBubble role="user" content={chat.pending} />
@@ -357,7 +364,6 @@ export function AssistantPage() {
               {streamingHere && chat.isStreaming && (
                 <MessageBubble role="assistant" content={chat.text} streaming />
               )}
-              <ActionCards conversationId={conversationId} messageId={null} />
             </ul>
           )}
           <div ref={endRef} aria-hidden className="h-px w-px" />
