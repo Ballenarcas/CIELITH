@@ -57,7 +57,7 @@ Provider specifics:
 | Retention | Provider default | `store: false` |
 | Usage | `input_tokens` + `cache_creation_input_tokens` + `cache_read_input_tokens`, and `output_tokens`, from `message_start`, replaced by the totals in `message_delta` | `input_tokens` (cached ones included), `input_tokens_details` and `output_tokens` from the completed event |
 
-**Connection** (`transport.py`): 10 seconds to connect, `AI_REQUEST_TIMEOUT_SECONDS` for each read and twice that for the whole call, retries included. A call is sent again once, and only if no answer had started: after a connection error, a timeout, or a 408, 409, 429 or 5xx status, unless `x-should-retry` says otherwise. `Retry-After` is respected up to 2 minutes. Redirects are not followed. Anthropic can also report an error in the middle of a reply; its type decides the `ProviderError.kind`, and it is not retried.
+**Connection** (`transport.py`): 10 seconds to connect, the request's `timeout_seconds` for each read and twice that for the whole call, retries included. In the chat it is 10 minutes (`CHAT_TIMEOUT_SECONDS`), because a model that thinks a lot can send nothing for minutes and the owner can stop it; in the rest it is `AI_REQUEST_TIMEOUT_SECONDS`. A call is sent again once, and only if no answer had started: after a connection error, a timeout, or a 408, 409, 429 or 5xx status, unless `x-should-retry` says otherwise. `Retry-After` is respected up to 2 minutes. Redirects are not followed. Anthropic can also report an error in the middle of a reply; its type decides the `ProviderError.kind`, and it is not retried.
 
 Reasoning tokens are billed as output tokens by both providers and count against the output limit.
 
@@ -74,7 +74,7 @@ API keys are read from the server environment only. They are never stored in the
 | `AI_ANTHROPIC_MODEL` | `claude-opus-5-6` | Default Anthropic model. Must be in the catalog and verified when Anthropic is the default provider; otherwise tolerated (Anthropic then has no default) |
 | `AI_OPENAI_MODEL` | `gpt-6-luna` | Default OpenAI model. Must be in the catalog and verified while OpenAI is the default provider, or the backend refuses to start |
 | `AI_MAX_OUTPUT_TOKENS` | `4096` | Default output limit per reply (256–32 000) |
-| `AI_REQUEST_TIMEOUT_SECONDS` | `120` | How long to wait for the provider each time it is silent. A whole call can take twice that |
+| `AI_REQUEST_TIMEOUT_SECONDS` | `120` | How long to wait for the provider each time it is silent, except in the chat, which waits 10 minutes. A whole call can take twice that |
 | `AI_TEMPERATURE` | unset | See the table above |
 | `AI_CONTEXT_MAX_CHARS` | `24000` | Memories (at most a quarter) plus history sent with each request |
 | `AI_REQUESTS_PER_MINUTE` | `20` | Per-user request throttle |

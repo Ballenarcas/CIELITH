@@ -128,7 +128,7 @@ describe('assistant action cards', () => {
     })
     await userEvent.click(screen.getByText('send'))
     expect(await screen.findByText('Created task “Buy milk”')).toBeInTheDocument()
-    // After the stream the refetch assigns the stored message id: it sits under the reply.
+    // After the stream the refetch assigns the stored message id: it sits with the reply.
     await waitFor(() => {
       const li = screen.getByText('Created task “Buy milk”').closest('[data-testid]')
       expect(li).toHaveTextContent('Hello')
@@ -181,11 +181,36 @@ describe('assistant page', () => {
       'Add a task to buy milk{Enter}',
     )
 
-    // Once the reply is stored the card sits under it; click that one, not the streaming copy.
+    // Once the reply is stored the card is part of it; click that one, not the streaming copy.
     const reply = (await screen.findByText('Added it.')).closest('li')!
     const undo = await within(reply).findByRole('button', { name: 'Undo: Created task “Buy milk”' })
+    // The text was written after the change, so it goes after it.
+    expect(reply.textContent).toMatch(/Created task “Buy milk”.*Added it\./)
     await userEvent.click(undo)
     expect(await within(reply).findByText('Undone')).toBeInTheDocument()
     expect(api.sent('POST', '/ai/actions')).toHaveLength(1)
+  })
+
+  it('keeps the change of a reply that was lost next to its question', async () => {
+    const c = conversation()
+    const at = (minute: number) => ({
+      conversation_id: c.id,
+      created_at: `2026-11-01T09:0${minute}:00Z`,
+    })
+    fakeApi({
+      conversations: [c],
+      messages: [
+        message({ ...at(0), content: 'Add milk' }),
+        message({ ...at(2), content: 'And now?' }),
+        message({ ...at(3), role: 'assistant', content: 'All done.' }),
+      ],
+      actions: [chatAction({ ...at(1), label: 'Buy milk' })],
+    })
+    renderApp(`/assistant/${c.id}`)
+
+    const thread = await screen.findByRole('list', { name: 'Messages' }, { timeout: 10_000 })
+    await within(thread).findByText('Created task “Buy milk”')
+    expect(thread.textContent).toMatch(/Add milk.*Created task.*And now\?.*All done\./)
+    expect(within(thread).getAllByText('Created task “Buy milk”')).toHaveLength(1)
   })
 })

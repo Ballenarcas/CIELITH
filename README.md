@@ -84,6 +84,7 @@ Open http://localhost:5173. To use the assistant, set `OPENAI_API_KEY` or `ANTHR
 | v0.9.1 (released) | An app for Windows, with its own notifications |
 | v0.10.0 (released) | Copies of the database every day that are restored as a test, a database role that cannot change the audit log, and limits of speed and memory measured with each change |
 | v0.11.0 (released) | Failures that reach your devices, a lost device signed out from Settings, notices before events, drafts before you ask for them, and what a change takes the place of on its approval |
+| v0.11.1 (released) | Answers that are not cut while the model thinks, and changes in their place in the chat |
 | v1.0.0 | The whole loop, stable |
 
 ## Documentation

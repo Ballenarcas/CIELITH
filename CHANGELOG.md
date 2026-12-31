@@ -4,6 +4,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-28
+
+On a homelab with Portainer it installs itself. On your computer, pull and run `docker compose up --build -d`. There are no migrations, no new variables and no new version of the apps.
+
+### Fixed
+
+- An answer was cut after 2 minutes of silence, or 4 in all, although the model was still thinking. Now it can think for 10 minutes without a word, and you can stop it whenever you want.
+- In the chat, what the assistant changed or asks you to approve goes before the text that it writes afterwards, not under it. A change whose answer was lost stays next to its question instead of at the end of the conversation for ever.
+
 ## [0.11.0] - 2026-12-27
 
 It tells you when something stops working, and does more of the work before you ask.

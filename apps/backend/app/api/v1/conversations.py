@@ -156,7 +156,7 @@ async def stream_message(
     Anything that can refuse the request (ownership, budget, missing API key, limits)
     is reported as a normal JSON error before the stream starts.
     """
-    active_turns.acquire(user.id, stale_after=longest_turn_seconds(settings))
+    active_turns.acquire(user.id, stale_after=longest_turn_seconds())
     try:
         turn = await run_in_threadpool(
             prepare_turn,
