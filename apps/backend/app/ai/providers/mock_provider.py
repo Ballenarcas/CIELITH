@@ -177,15 +177,15 @@ def _describe(result: ToolResult) -> str:
     if "error" in data:
         return f"That did not work: {data['error']}"
     if "needs_approval" in data:
-        return "Nothing has changed yet. Approve or reject it below."
+        return "Nothing has changed yet. Approve or reject it above."
     if "tasks" in data:
         if not data["tasks"]:
             return "You have no open tasks."
         rows = (f"- **{t['title']}**, due {t['due_date'] or 'any time'}" for t in data["tasks"])
         return f"You have {data['total']} open tasks:\n\n" + "\n".join(rows)
     if "task" in data:
-        return f"I added the task **{data['task']['title']}**. You can undo it below."
+        return f"I added the task **{data['task']['title']}**. You can undo it above."
     if "reminder" in data:
         at = data["reminder"]["at"].replace("T", " ")
-        return f"I will remind you at **{at}**: {data['reminder']['text']}. You can undo it below."
-    return "Saved to memory. You can undo it below."
+        return f"I will remind you at **{at}**: {data['reminder']['text']}. You can undo it above."
+    return "Saved to memory. You can undo it above."

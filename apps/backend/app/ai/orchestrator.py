@@ -90,6 +90,10 @@ Event = tuple[str, dict[str, Any]]
 # How much history is loaded before the character budget is applied.
 _HISTORY_LIMIT = 200
 
+# How long a reply may stay silent, and twice this in all. A model that thinks a lot says nothing
+# for minutes, and the owner can stop it; other work keeps AI_REQUEST_TIMEOUT_SECONDS.
+CHAT_TIMEOUT_SECONDS = 600.0
+
 
 def _worst_case_usage(estimated_input_tokens: int, max_output_tokens: int, cache: bool) -> Usage:
     """The most one turn can use: every allowed call, each re-sending what came before.
@@ -153,10 +157,10 @@ class _ActiveTurns:
 active_turns = _ActiveTurns()
 
 
-def longest_turn_seconds(config: Settings) -> float:
+def longest_turn_seconds() -> float:
     """After this, a turn that is still open was lost, not slow."""
     calls = MAX_TOOL_ROUNDS + 1
-    return calls * longest_call_seconds(config.ai_request_timeout_seconds) + 60
+    return calls * longest_call_seconds(CHAT_TIMEOUT_SECONDS) + 60
 
 
 # --- prepare ------------------------------------------------------------------------
@@ -266,7 +270,7 @@ def prepare_turn(
     elif effort not in efforts:
         effort = price.default_reasoning_effort
     # If the reply never starts, this runs out by itself.
-    budget.reserve_chat(settings, worst_case, timedelta(seconds=longest_turn_seconds(config)))
+    budget.reserve_chat(settings, worst_case, timedelta(seconds=longest_turn_seconds()))
 
     count_request(user.id)
     user_message = (
@@ -287,7 +291,7 @@ def prepare_turn(
             system=system,
             messages=context,
             max_output_tokens=settings.max_output_tokens,
-            timeout_seconds=float(config.ai_request_timeout_seconds),
+            timeout_seconds=CHAT_TIMEOUT_SECONDS,
             temperature=config.ai_temperature if price.supports_temperature else None,
             reasoning_effort=effort,
             tools=tools,
@@ -480,7 +484,7 @@ def _finalize(
             )
             action_ids = [*action_ids, *(a for a in db.scalars(approved) if a is not None)]
         if message is not None and action_ids:
-            # The cards belong under this reply; same transaction as the message.
+            # The cards belong to this reply; same transaction as the message.
             db.execute(
                 update(AssistantAction)
                 .where(AssistantAction.id.in_(action_ids), AssistantAction.user_id == turn.user_id)

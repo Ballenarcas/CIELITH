@@ -255,7 +255,8 @@ def test_provider_receives_bounded_alternating_context(
         "delete_reminder",
     ]
     assert request.model == "gpt-6-luna" and request.max_output_tokens == 4096
-    assert request.timeout_seconds == 120.0
+    # Not AI_REQUEST_TIMEOUT_SECONDS (120): a model can think in silence for longer than that.
+    assert request.timeout_seconds == 600.0
     assert request.temperature is None  # the model does not accept it
     assert request.reasoning_effort == "medium"  # from the catalog, sent explicitly
 

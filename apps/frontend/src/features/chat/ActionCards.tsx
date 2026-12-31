@@ -1,7 +1,7 @@
 import { ApiError } from '@/api/client'
 import { Button } from '@/components/ui/Button'
 
-import type { Action } from './api'
+import type { Action, Approval } from './api'
 import { ApprovalCard } from './ApprovalCard'
 import { useActions, useApprovals, useUndoAction } from './useChat'
 
@@ -46,22 +46,28 @@ function ActionCard({ action }: { action: Action }) {
 
 /**
  * The changes the assistant made in one reply, after those that wait for the owner.
- * `messageId` null selects those not tied to a
- * stored reply (still streaming, or the reply was not stored).
+ * `messageId` null selects those not tied to a stored reply (still streaming, or the reply was
+ * not stored), made from `from` until just before `until`.
  */
 export function ActionCards({
   conversationId,
   messageId,
+  from,
+  until,
 }: {
   conversationId: string | undefined
   messageId: string | null
+  from?: string | undefined
+  until?: string | undefined
 }) {
-  const mine = useActions(conversationId).data?.filter((a) => a.message_id === messageId) ?? []
+  const belongs = (item: Action | Approval) =>
+    item.message_id === messageId &&
+    (!from || Date.parse(item.created_at) >= Date.parse(from)) &&
+    (!until || Date.parse(item.created_at) < Date.parse(until))
+  const mine = useActions(conversationId).data?.filter(belongs) ?? []
   // An approved change is shown by the card of what it did, with Undo.
   const asked =
-    useApprovals(conversationId).data?.filter(
-      (a) => a.message_id === messageId && a.status !== 'approved',
-    ) ?? []
+    useApprovals(conversationId).data?.filter((a) => belongs(a) && a.status !== 'approved') ?? []
   if (mine.length + asked.length === 0) return null
   const list = (
     <div className="flex w-full flex-col gap-1.5">
@@ -81,6 +87,6 @@ export function ActionCards({
       )}
     </div>
   )
-  // Unattached cards sit in the message list itself, after the last message.
+  // Unattached cards sit in the message list itself, after the message that asked for them.
   return messageId === null ? <li>{list}</li> : list
 }
