@@ -6,7 +6,7 @@ x-logging: &logging
   options: { max-size: 10m, max-file: "3" }
 
 x-app: &app
-  image: ghcr.io/ballenarcas/cielith-backend@sha256:6d97e1fcb696159b6ec6a48432025102075f313599185b06d4980e90191308b6
+  image: ghcr.io/ballenarcas/cielith-backend@sha256:650fe17cf5d3f82ccec9b4edd0a216fcbbcdc569ded04510f746b22eb1866d7a
   restart: unless-stopped
   read_only: true
   tmpfs: [/tmp]
@@ -221,7 +221,7 @@ services:
       MAIL_USER_EMAIL: ${MAIL_USER_EMAIL:-}
 
   frontend:
-    image: ghcr.io/ballenarcas/cielith-frontend@sha256:e070cbda06eafc1da63dee6e31e17ee0be1821a35212c15184a9dbbdbae481fd
+    image: ghcr.io/ballenarcas/cielith-frontend@sha256:1e92816baa86d7d7c558f97469f95b4d500b987cafe53fb7ea2df4eb903e9a01
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp]
